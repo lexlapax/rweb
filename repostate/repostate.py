@@ -15,6 +15,9 @@ Commands:
   handoff [add|list|resolve]          Manage repo-local outbound cross-cluster handoff records
   bridge status [--cluster C] [--json] Compute live cross-cluster handoff and drift state
   guard pre-commit [--strict-receipt] Enforce attribution, privacy, trust, and checks/receipt
+  guard pre-edit --path FILE          Enforce IFC trust, worktree policy, and workflow entry before editing
+  prompt-route --text TEXT            Evaluate deterministic repo/skill routing hints for a prompt
+  hook HARNESS EVENT                  Stdin/stdout harness hook adapter (antigravity|claude|codex)
   land [--pause REASON | --abort]     Clean teardown or durable pause handoff
   verify [--write-snapshot]           Validate schema, reachability, guards, workflows, and snapshots
   diagram                             Emit a Mermaid stateDiagram-v2 from the resolved machine
@@ -32,27 +35,45 @@ import os
 import re
 import subprocess
 import sys
+import tomllib
 from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-ENGINE_VERSION = "1.2.0"
+ENGINE_VERSION = "1.4.2"
 
 PRIVACY_LEVELS = ("general", "personal", "private")
 VISIBILITY_LEVELS = ("public", "private")
 TRUST_LEVELS = ("trusted", "web_tainted", "outside_tainted")
 SESSION_ENV_KEYS = (
+    "REX_BLOCK",
     "REX_PANE_ID",
     "REX_SESSION_ID",
-    "CLAUDE_SESSION_ID",
-    "CODEX_SESSION_ID",
+    "ANTIGRAVITY_CONVERSATION_ID",
     "AGY_CONVERSATION_ID",
+    "CLAUDE_SESSION_ID",
+    "CODEX_THREAD_ID",
+    "CODEX_SESSION_ID",
     "PI_SESSION_ID",
     "TMUX_PANE",
     "TERM_SESSION_ID",
     "KITTY_WINDOW_ID",
     "WEZTERM_PANE",
     "WINDOWID",
+)
+AGENT_SESSION_ENV_KEYS = (
+    "ANTIGRAVITY_CONVERSATION_ID",
+    "ANTIGRAVITY_AGENT",
+    "AGY_CONVERSATION_ID",
+    "CLAUDE_SESSION_ID",
+    "CLAUDECODE",
+    "CLAUDE_CODE_ENTRYPOINT",
+    "CLAUDE_CODE_SSE_PORT",
+    "CODEX_THREAD_ID",
+    "CODEX_SESSION_ID",
+    "CODEX_SANDBOX",
+    "CODEX_TOOL_CALL_ID",
+    "PI_SESSION_ID",
 )
 DEFAULT_SESSION_TTL_HOURS = 24
 
@@ -140,6 +161,13 @@ def is_linked_worktree(repo: Path) -> bool:
 def current_branch(repo: Path) -> str:
     proc = run_git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
     return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def current_head_sha(repo: Path) -> str:
+    proc = run_git(repo, "rev-parse", "--verify", "HEAD")
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
 
 
 def staged_tree_sha(repo: Path) -> str:
@@ -439,32 +467,67 @@ def runtime_state_path(repo: Path, workflow: str | None = None) -> Path:
     return runtime_dir(repo) / "state.json"
 
 
+def _non_runtime_status_lines(repo: Path) -> list[str]:
+    return [
+        line
+        for line in worktree_status_lines(repo)
+        if not line[3:].strip().startswith("repostate/.runtime")
+    ]
+
+
+def _is_stale_main_state(repo: Path, data: dict[str, Any]) -> bool:
+    """Detect main lifecycle state left behind after plain git commits or external syncs."""
+    cur = str(data.get("state") or "")
+    if not cur or cur == "unstarted" or cur == "paused" or cur.startswith("awaiting_") or cur == "release_log_pending":
+        return False
+    recorded_head = data.get("head_sha")
+    head_moved = False
+    if isinstance(recorded_head, str) and recorded_head:
+        live_head = current_head_sha(repo)
+        head_moved = bool(live_head and live_head != recorded_head)
+    dirty_lines = _non_runtime_status_lines(repo)
+    if cur == "verified" or cur.startswith("verified."):
+        has_staged = bool(run_git(repo, "diff", "--cached", "--name-only").stdout.strip())
+        if not has_staged and (head_moved or not dirty_lines):
+            return True
+        return False
+    if head_moved and not dirty_lines:
+        return True
+    return False
+
+
 def load_runtime_state(repo: Path, machine: dict[str, Any], workflow: str | None = None) -> dict[str, Any]:
     wf = workflow or machine.get("workflow")
     path = runtime_state_path(repo, workflow=wf)
     flat = flatten_states(machine["states"])
     initial = resolve_initial_state(flat, machine["initial"])
+    fresh = {
+        "version": 1,
+        "repo": machine["repo"],
+        "cluster": machine["cluster"],
+        "workflow": wf,
+        "state": initial,
+        "context": {},
+        "worktree": str(repo),
+        "head_sha": current_head_sha(repo) if not wf else "",
+        "updated_at": utc_now(),
+    }
     if not path.is_file():
-        return {
-            "version": 1,
-            "repo": machine["repo"],
-            "cluster": machine["cluster"],
-            "workflow": wf,
-            "state": initial,
-            "context": {},
-            "worktree": str(repo),
-            "updated_at": utc_now(),
-        }
+        return fresh
     data = read_json(path)
     if data.get("state") not in flat:
         data["context"] = dict(data.get("context") or {})
         data["context"]["recovered_from_unknown_state"] = data.get("state")
         data["state"] = initial
+    elif not wf and _is_stale_main_state(repo, data):
+        return fresh
     return data
 
 
 def save_runtime_state(repo: Path, state_data: dict[str, Any], workflow: str | None = None) -> None:
     wf = workflow or state_data.get("workflow")
+    if not wf:
+        state_data["head_sha"] = current_head_sha(repo)
     state_data["updated_at"] = utc_now()
     write_json(runtime_state_path(repo, workflow=wf), state_data)
 
@@ -588,6 +651,8 @@ def guard_no_attribution_in_staged(ctx: EvalContext) -> tuple[bool, str]:
 def guard_no_attribution_in_message(ctx: EvalContext) -> tuple[bool, str]:
     msg = ctx.args.get("message", "")
     if not msg.strip():
+        if ctx.dry_run:
+            return True, "commit message checked on send"
         return False, "missing --arg message=<commit message>"
     match = ATTRIBUTION_RE.search(msg)
     if match:
@@ -722,6 +787,515 @@ def guard_all_precommit_gates(ctx: EvalContext) -> tuple[bool, str]:
     return True, "all pre-commit gates passed"
 
 
+def _active_agent_env() -> str | None:
+    for key in AGENT_SESSION_ENV_KEYS:
+        if os.environ.get(key):
+            return key
+    return None
+
+
+def _repostate_invocation(repo: Path) -> str:
+    if (repo / "repostate" / "repostate.py").is_file():
+        return "python3 repostate/repostate.py"
+    return "repostate"
+
+
+def find_enclosing_repostate_repo(target_path: Path) -> Path | None:
+    """Walk upward from target_path to find the nearest repo containing repostate/machine.json."""
+    cur = target_path.expanduser()
+    try:
+        cur = cur.resolve(strict=False)
+    except OSError:
+        cur = cur.absolute()
+    if cur.is_file() or not cur.exists():
+        cur = cur.parent
+    for parent in (cur, *cur.parents):
+        if (parent / "repostate" / "machine.json").is_file() and (parent / ".git").exists():
+            return parent
+    return None
+
+
+def is_writable_workflow_state(state_id: str) -> bool:
+    return state_id == "working" or state_id.startswith("working.")
+
+
+def guard_pre_edit(
+    target_path: Path,
+    clusters_dir: Path | None = None,
+    session_id: str | None = None,
+) -> tuple[bool, str]:
+    """Deterministic pre-edit gate: enforces IFC trust, worktree policy, and workflow entry."""
+    repo = find_enclosing_repostate_repo(target_path)
+    if repo is None:
+        return True, "outside repostate-managed repository"
+
+    try:
+        rel = target_path.expanduser().resolve(strict=False).relative_to(repo.resolve())
+        if rel.parts[:2] == ("repostate", ".runtime"):
+            return True, "runtime metadata path"
+    except ValueError:
+        pass
+
+    prev_session = os.environ.get("REPOSTATE_SESSION_ID")
+    if session_id:
+        os.environ["REPOSTATE_SESSION_ID"] = session_id
+    try:
+        machine = load_machine(repo, clusters_dir=clusters_dir)
+        trust = load_trust_state()
+        runtime = load_runtime_state(repo, machine)
+    finally:
+        if session_id:
+            if prev_session is None:
+                os.environ.pop("REPOSTATE_SESSION_ID", None)
+            else:
+                os.environ["REPOSTATE_SESSION_ID"] = prev_session
+
+    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=True)
+    if not ok_ifc:
+        return False, ifc_msg
+
+    policy = machine.get("policy") or {}
+    cli = _repostate_invocation(repo)
+    repo_name = machine.get("repo", repo.name)
+
+    if (
+        policy.get("worktree_required")
+        and not policy.get("allow_one_step_main_commit")
+        and not is_linked_worktree(repo)
+    ):
+        return (
+            False,
+            f"'{repo_name}' requires a linked git worktree; main checkout must stay clean. "
+            f"Create one with 'git -C {repo} worktree add <worktree-path> -b wt/<topic>', "
+            f"then run '{cli} --repo <worktree-path> send START && {cli} --repo <worktree-path> send BEGIN_WORK'.",
+        )
+
+    cur = runtime.get("state", "unstarted")
+    if not is_writable_workflow_state(cur):
+        flat = flatten_states(machine["states"])
+        events = list(effective_events(flat, cur).keys())
+        if cur == "unstarted":
+            return (
+                False,
+                f"'{repo_name}' is still in state 'unstarted'. "
+                f"Run '{cli} --repo {repo} status' and '{cli} --repo {repo} send START' "
+                f"(then BEGIN_WORK or SELECT_TASK) before editing files.",
+            )
+        if cur == "synced":
+            preferred = next((e for e in ("BEGIN_WORK", "SELECT_TASK", "MAINTENANCE") if e in events), events[0] if events else "BEGIN_WORK")
+            return (
+                False,
+                f"'{repo_name}' is in state 'synced'. "
+                f"Run '{cli} --repo {repo} send {preferred}' before editing files.",
+            )
+        if cur == "verified" or cur.startswith("verified."):
+            return (
+                False,
+                f"'{repo_name}' is in state '{cur}'; "
+                f"run '{cli} --repo {repo} send EDIT' before editing files (clears stale check receipts).",
+            )
+        hint = f" Allowed events: {', '.join(events)}." if events else ""
+        return (
+            False,
+            f"'{repo_name}' is in non-writable state '{cur}'; advance or resume workflow before editing.{hint}",
+        )
+
+    return True, f"pre-edit ok ({repo_name}: {cur})"
+
+
+def _format_session_start_banner(repo: Path, clusters_dir: Path | None = None, session_id: str | None = None) -> str:
+    prev_session = os.environ.get("REPOSTATE_SESSION_ID")
+    if session_id:
+        os.environ["REPOSTATE_SESSION_ID"] = session_id
+    try:
+        st = build_status(repo, clusters_dir=clusters_dir)
+    finally:
+        if session_id:
+            if prev_session is None:
+                os.environ.pop("REPOSTATE_SESSION_ID", None)
+            else:
+                os.environ["REPOSTATE_SESSION_ID"] = prev_session
+
+    cli = _repostate_invocation(repo)
+    lines = [
+        f"repostate SessionStart | repo: {st['repo']} | cluster: {st['cluster']} | branch: {st['branch']} | worktree: {st['in_worktree']}",
+        f"trust: {st['trust']['integrity']} | state: {st['state']} | dirty: {st['dirty_paths']}",
+    ]
+    if st["read_now"]:
+        lines.append("read_now: " + ", ".join(st["read_now"]))
+    if st.get("available_workflows"):
+        lines.append("workflows: " + ", ".join(st["available_workflows"]))
+    ready_events = [info["event"] for info in st["allowed_events"] if info.get("ready")]
+    ready = [
+        f"{info['event']} -> {info['target']}"
+        for info in st["allowed_events"]
+        if info.get("ready")
+    ]
+    if ready:
+        lines.append("allowed_events: " + "; ".join(ready))
+    cur = st["state"]
+    if cur == "unstarted":
+        lines.append(
+            f"Pre-edit gate active: before editing files here or in any other repostate-managed repo, "
+            f"run '{cli} --repo <path> send START' and BEGIN_WORK/SELECT_TASK (inside a linked worktree when required)."
+        )
+    elif is_writable_workflow_state(cur):
+        lines.append(
+            f"Pre-edit gate active: workflow is in writable state '{cur}' here; before editing files in any other "
+            f"repostate-managed repo, run START and BEGIN_WORK/SELECT_TASK (inside a linked worktree when required)."
+        )
+    elif cur == "synced":
+        preferred = next(
+            (e for e in ("BEGIN_WORK", "SELECT_TASK", "MAINTENANCE") if e in ready_events),
+            ready_events[0] if ready_events else "BEGIN_WORK",
+        )
+        lines.append(
+            f"Pre-edit gate active: before editing files here, run '{cli} --repo {repo} send {preferred}' "
+            f"(inside a linked worktree when required); in other repos run START then BEGIN_WORK/SELECT_TASK."
+        )
+    else:
+        ev_hint = ", ".join(ready_events) if ready_events else "status"
+        lines.append(
+            f"Pre-edit gate active: repo is in non-writable state '{cur}' (ready: {ev_hint}); "
+            f"advance to a working state before editing here, or run START then BEGIN_WORK/SELECT_TASK in other repos."
+        )
+    return "\n".join(lines)
+
+
+SHORT_CONFIRMATIONS = frozenset({
+    "y", "n", "yes", "no", "ok", "okay", "go", "continue", "proceed",
+    "push", "commit", "done", "thanks", "thank you", "lgtm", "sure", "yep", "nope",
+})
+
+
+def find_router_config(explicit: Path | None = None) -> Path | None:
+    candidates: list[Path] = []
+    if explicit:
+        candidates.append(explicit)
+    env_cfg = os.environ.get("REPOSTATE_ROUTER_CONFIG")
+    if env_cfg:
+        candidates.append(Path(env_cfg))
+    candidates.append(Path(__file__).resolve().parent.parent / "repostate" / "router.json")
+    for p in candidates:
+        if p.is_file():
+            return p
+    return None
+
+
+def _word_boundary_match(text: str, term: str) -> bool:
+    escaped = re.escape(term.strip().lower())
+    if not escaped:
+        return False
+    return bool(re.search(rf"(?<![a-z0-9_-]){escaped}(?![a-z0-9_-])", text))
+
+
+def _prompt_route_already_seen(conversation_id: str | None, prompt_text: str) -> bool:
+    """Deduplicate Antigravity PreInvocation so each new user prompt routes at most once."""
+    if not conversation_id:
+        return False
+    seen_dir = Path(os.environ.get("REPOSTATE_SESSION_DIR", str(DEFAULT_SESSION_DIR))) / "prompt-route-seen"
+    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", conversation_id)
+    marker = seen_dir / f"{safe}.sha"
+    digest = sha256_bytes(prompt_text.strip().encode("utf-8"))
+    try:
+        if marker.is_file() and marker.read_text(encoding="utf-8").strip() == digest:
+            return True
+        seen_dir.mkdir(parents=True, exist_ok=True)
+        marker.write_text(digest + "\n", encoding="utf-8")
+    except OSError:
+        return False
+    return False
+
+
+def route_prompt(
+    prompt: str,
+    cwd: Path,
+    router_path: Path | None = None,
+    clusters_dir: Path | None = None,
+    session_id: str | None = None,
+) -> list[str]:
+    """Return concise deterministic repo/skill/IFC routing lines for a user prompt, or []."""
+    clean = prompt.strip()
+    if len(clean) < 4 or clean.startswith("/") or clean.lower().rstrip(".!?") in SHORT_CONFIRMATIONS:
+        return []
+
+    cfg_path = find_router_config(router_path)
+    if cfg_path is None:
+        return []
+    try:
+        cfg = read_json(cfg_path)
+    except (OSError, RepostateError, ValueError):
+        return []
+
+    cfg_root = cfg_path.parent.parent
+    projects_root = (cfg_root / cfg.get("projects_root", "..")).resolve()
+    text_lower = clean.lower()
+
+    prev_session = os.environ.get("REPOSTATE_SESSION_ID")
+    if session_id:
+        os.environ["REPOSTATE_SESSION_ID"] = session_id
+    try:
+        trust = load_trust_state()
+    finally:
+        if session_id:
+            if prev_session is None:
+                os.environ.pop("REPOSTATE_SESSION_ID", None)
+            else:
+                os.environ["REPOSTATE_SESSION_ID"] = prev_session
+
+    current_repo = find_enclosing_repostate_repo(cwd)
+    current_repo_name: str | None = None
+    if current_repo is not None:
+        try:
+            cur_m = load_machine(current_repo, clusters_dir=clusters_dir)
+            current_repo_name = cur_m.get("repo", current_repo.name)
+        except Exception:
+            current_repo_name = current_repo.name
+
+    concierge_repo = cfg.get("concierge_repo")
+    in_concierge = bool(
+        (isinstance(concierge_repo, str) and concierge_repo and current_repo_name == concierge_repo)
+        or current_repo_name is None
+    )
+    ambiguous_names = {
+        s.strip().lower()
+        for s in (cfg.get("ambiguous_repo_names") or [])
+        if isinstance(s, str) and s.strip()
+    }
+
+    lines: list[str] = []
+
+    # 1. Dynamic repo matching from repos.toml + curated aliases (no broad keyword false positives)
+    repos_toml_rel = cfg.get("repos_toml")
+    aliases_map = cfg.get("extra_repo_aliases") or {}
+    if repos_toml_rel:
+        toml_path = cfg_root / repos_toml_rel
+        if toml_path.is_file():
+            try:
+                parsed = tomllib.loads(toml_path.read_text(encoding="utf-8"))
+                repos_list = parsed.get("repo") or []
+            except Exception:
+                repos_list = []
+
+            scored: list[tuple[int, str, dict[str, Any]]] = []
+            for entry in repos_list:
+                if not isinstance(entry, dict):
+                    continue
+                if entry.get("status") in ("archived", "legacy"):
+                    continue
+                name = str(entry.get("name") or "")
+                if not name or name == current_repo_name:
+                    continue
+                repo_dir_name = str(entry.get("dir") or name)
+                score = 0
+                if name.lower() not in ambiguous_names and (
+                    _word_boundary_match(text_lower, name)
+                    or (repo_dir_name != name and _word_boundary_match(text_lower, repo_dir_name))
+                ):
+                    score += 10
+                if in_concierge:
+                    for alias in aliases_map.get(name, []):
+                        if isinstance(alias, str) and len(alias) >= 4 and _word_boundary_match(text_lower, alias):
+                            score += 6
+                            break
+                if score > 0:
+                    scored.append((score, name, entry))
+
+            scored.sort(key=lambda item: (-item[0], item[1]))
+            for _score, name, entry in scored[:3]:
+                repo_dir = projects_root / str(entry.get("dir") or name)
+                privacy = str(entry.get("privacy") or "general")
+                state_note = "not cloned"
+                wt_note = ""
+                cli_hint = "repostate"
+                ifc_warn = ""
+                if (repo_dir / "repostate" / "machine.json").is_file():
+                    try:
+                        m = load_machine(repo_dir, clusters_dir=clusters_dir)
+                        r = load_runtime_state(repo_dir, m)
+                        state_note = f"state={r.get('state', 'unstarted')}"
+                        if (m.get("policy") or {}).get("worktree_required"):
+                            wt_note = " | worktree_required=true"
+                        cli_hint = _repostate_invocation(repo_dir)
+                        ok_ifc, ifc_msg = check_ifc_access(m, trust, write=False)
+                        if not ok_ifc:
+                            ifc_warn = f" | IFC BLOCKED: {ifc_msg}"
+                    except Exception:
+                        state_note = "repostate present"
+                elif privacy == "private" and trust.get("integrity") != "trusted":
+                    ifc_warn = f" | IFC WARNING: session is {trust.get('integrity')}; do not open private repo '{name}'"
+                lines.append(
+                    f"- Repo match: {name} ({repo_dir}) | {state_note}{wt_note}{ifc_warn} | "
+                    f"run '{cli_hint} --repo {repo_dir} status' and read AGENTS.md first."
+                )
+
+    # 2. Skill trigger matching
+    skill_hits = 0
+    for skill in cfg.get("skills") or []:
+        if skill_hits >= 2 or not isinstance(skill, dict):
+            break
+        sname = skill.get("name")
+        hint = skill.get("hint", "")
+        triggers = skill.get("triggers") or []
+        if not sname or not triggers:
+            continue
+        if any(re.search(pat, text_lower) for pat in triggers if isinstance(pat, str)):
+            lines.append(f"- Skill match: {sname} — {hint}")
+            skill_hits += 1
+
+    return lines
+
+
+def _extract_apply_patch_paths(targs: Any) -> list[str]:
+    """Extract target file paths from Codex apply_patch payloads (structured operations or patch text)."""
+    paths: list[str] = []
+    if isinstance(targs, str):
+        for pat in (
+            r"^\*\*\*\s+(?:Update|Add|Delete)\s+File:\s+(.+?)\s*$",
+            r"^\*\*\*\s+Move\s+to:\s+(.+?)\s*$",
+        ):
+            for match in re.findall(pat, targs, flags=re.MULTILINE):
+                if match.strip() and match.strip() not in paths:
+                    paths.append(match.strip())
+        return paths
+    if not isinstance(targs, dict):
+        return paths
+    ops = targs.get("operations")
+    if isinstance(ops, list):
+        for op in ops:
+            if not isinstance(op, dict):
+                continue
+            for key in ("path", "file_path", "move_path"):
+                val = op.get(key)
+                if isinstance(val, str) and val.strip() and val.strip() not in paths:
+                    paths.append(val.strip())
+    for key in ("command", "patch", "input", "diff", "content"):
+        raw = targs.get(key)
+        if isinstance(raw, str) and raw.strip():
+            for p in _extract_apply_patch_paths(raw):
+                if p not in paths:
+                    paths.append(p)
+    for key in ("file_path", "path"):
+        val = targs.get(key)
+        if isinstance(val, str) and val.strip() and val.strip() not in paths:
+            paths.append(val.strip())
+    raw_paths = targs.get("paths")
+    if isinstance(raw_paths, list):
+        for val in raw_paths:
+            if isinstance(val, str) and val.strip() and val.strip() not in paths:
+                paths.append(val.strip())
+    return paths
+
+
+def handle_harness_hook(
+    harness: str,
+    event: str,
+    stdin_text: str,
+    clusters_dir: Path | None = None,
+    router_path: Path | None = None,
+) -> tuple[int, str, str]:
+    """Handle harness lifecycle hooks (SessionStart / PreToolUse / PromptRoute) over stdin/stdout JSON."""
+    payload: dict[str, Any] = {}
+    if stdin_text.strip():
+        try:
+            parsed = json.loads(stdin_text)
+            if isinstance(parsed, dict):
+                payload = parsed
+        except json.JSONDecodeError:
+            payload = {}
+
+    session_id = payload.get("conversationId") or payload.get("session_id")
+    if not isinstance(session_id, str) or not session_id.strip():
+        session_id = None
+
+    if event == "prompt-route":
+        prompt_text = (
+            payload.get("prompt")
+            or payload.get("lastUserInput")
+            or payload.get("user_prompt")
+            or ""
+        )
+        if not isinstance(prompt_text, str) or not prompt_text.strip():
+            return (0, "{}\n", "") if harness == "antigravity" else (0, "", "")
+        if harness == "antigravity" and _prompt_route_already_seen(session_id, prompt_text):
+            return 0, "{}\n", ""
+        cwd_raw = payload.get("cwd")
+        if not cwd_raw and isinstance(payload.get("workspacePaths"), list) and payload["workspacePaths"]:
+            cwd_raw = payload["workspacePaths"][0]
+        cwd = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else Path.cwd()
+        hints = route_prompt(
+            prompt_text,
+            cwd,
+            router_path=router_path,
+            clusters_dir=clusters_dir,
+            session_id=session_id,
+        )
+        if not hints:
+            return (0, "{}\n", "") if harness == "antigravity" else (0, "", "")
+        banner = "repostate PromptRoute:\n" + "\n".join(hints)
+        if harness == "antigravity":
+            out = json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": banner}}]}) + "\n"
+            return 0, out, ""
+        return 0, banner + "\n", ""
+
+    if event == "session-start":
+        cwd_raw = payload.get("cwd")
+        if not cwd_raw and isinstance(payload.get("workspacePaths"), list) and payload["workspacePaths"]:
+            cwd_raw = payload["workspacePaths"][0]
+        cwd = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else Path.cwd()
+        repo = find_enclosing_repostate_repo(cwd)
+        if repo is None:
+            return (0, "{}\n", "") if harness == "antigravity" else (0, "", "")
+        banner = _format_session_start_banner(repo, clusters_dir=clusters_dir, session_id=session_id)
+        if harness == "antigravity":
+            out = json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": banner}}]}) + "\n"
+            return 0, out, ""
+        return 0, banner + "\n", ""
+
+    if event == "pre-tool-use":
+        target_paths: list[str] = []
+        if harness == "antigravity":
+            tc = payload.get("toolCall") or {}
+            tname = str(tc.get("name") or "")
+            targs = tc.get("args") or {}
+            if tname in ("edit_file", "write_file"):
+                p = targs.get("Path") or targs.get("path")
+                if isinstance(p, str) and p.strip():
+                    target_paths.append(p)
+        else:
+            tname = str(payload.get("tool_name") or "")
+            targs = payload.get("tool_input")
+            if tname == "apply_patch":
+                target_paths.extend(_extract_apply_patch_paths(targs))
+            elif tname in ("Edit", "Write", "MultiEdit", "NotebookEdit") and isinstance(targs, dict):
+                for key in ("file_path", "path", "notebook_path"):
+                    p = targs.get(key)
+                    if isinstance(p, str) and p.strip():
+                        target_paths.append(p)
+                        break
+
+        cwd_raw = payload.get("cwd")
+        base_dir = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else Path.cwd()
+        if not target_paths and tname == "apply_patch":
+            target_paths.append(str(base_dir))
+        for raw_p in target_paths:
+            candidate = Path(raw_p).expanduser()
+            if not candidate.is_absolute():
+                candidate = base_dir / candidate
+            ok, msg = guard_pre_edit(candidate, clusters_dir=clusters_dir, session_id=session_id)
+            if not ok:
+                reason = f"repostate pre-edit BLOCKED: {msg}"
+                if harness == "antigravity":
+                    return 0, json.dumps({"decision": "deny", "reason": reason}) + "\n", ""
+                return 2, "", reason + "\n"
+
+        if harness == "antigravity":
+            return 0, json.dumps({"decision": "allow"}) + "\n", ""
+        return 0, "", ""
+
+    raise RepostateError(f"Unsupported hook event '{event}'")
+
+
 def guard_smart_precommit(ctx: EvalContext, strict_receipt: bool = False) -> tuple[bool, str]:
     """Enforce hard invariants always; reuse SHA-bound receipt or run checks on demand."""
     for fn in (
@@ -734,6 +1308,19 @@ def guard_smart_precommit(ctx: EvalContext, strict_receipt: bool = False) -> tup
         ok, msg = fn(ctx)
         if not ok:
             return False, msg
+
+    policy = ctx.machine.get("policy") or {}
+    if (
+        _active_agent_env()
+        and ctx.runtime.get("state") == "unstarted"
+        and not policy.get("allow_one_step_main_commit")
+    ):
+        cli = _repostate_invocation(ctx.repo)
+        return (
+            False,
+            f"agent session never initialized repostate (state is still 'unstarted'); "
+            f"run '{cli} status' and advance through START -> BEGIN_WORK/SELECT_TASK -> CHECK before committing",
+        )
 
     ok_receipt, receipt_msg = guard_staged_matches_check_receipt(ctx)
     if ok_receipt:
@@ -991,7 +1578,8 @@ def build_status(
         )
     receipts = load_receipts(repo)
     tree = staged_tree_sha(repo)
-    receipt_valid = bool((receipts.get("checks") or {}).get(tree, {}).get("passed")) if tree else False
+    has_staged = bool(run_git(repo, "diff", "--cached", "--name-only").stdout.strip())
+    receipt_valid = bool(has_staged and tree and (receipts.get("checks") or {}).get(tree, {}).get("passed"))
     return {
         "repo": machine["repo"],
         "cluster": machine["cluster"],
@@ -1544,6 +2132,18 @@ def main(argv: list[str] | None = None) -> int:
     p_guard_sub = p_guard.add_subparsers(dest="guard_cmd", required=True)
     p_gp = p_guard_sub.add_parser("pre-commit", help="Verify staged batch against attribution, privacy, trust, and checks/receipt")
     p_gp.add_argument("--strict-receipt", action="store_true", help="Require a pre-existing check receipt instead of running checks on demand")
+    p_ge = p_guard_sub.add_parser("pre-edit", help="Verify IFC trust, worktree policy, and workflow entry before editing a file")
+    p_ge.add_argument("--path", required=True, dest="target_path", help="File path about to be edited or written")
+
+    p_pr = sub.add_parser("prompt-route", help="Evaluate deterministic repo/skill routing hints for a user prompt")
+    p_pr.add_argument("--text", required=True, help="User prompt text")
+    p_pr.add_argument("--cwd", help="Working directory (default: current directory)")
+    p_pr.add_argument("--router-config", help="Override path to router.json")
+
+    p_hook = sub.add_parser("hook", help="Harness lifecycle hook adapter reading stdin JSON")
+    p_hook.add_argument("harness", choices=("antigravity", "claude", "codex"), help="Target agent harness")
+    p_hook.add_argument("hook_event", choices=("session-start", "pre-tool-use", "prompt-route"), help="Lifecycle hook event")
+    p_hook.add_argument("--router-config", help="Override path to router.json")
 
     p_land = sub.add_parser("land", help="Cleanly pause or abort an active session ('Land the Plane')")
     p_land.add_argument("--pause", help="Record a pause handoff reason")
@@ -1609,6 +2209,36 @@ def main(argv: list[str] | None = None) -> int:
                     p.unlink()
                 print("trust: reset to trusted")
                 return 0
+
+        if ns.cmd == "guard" and ns.guard_cmd == "pre-edit":
+            ok, msg = guard_pre_edit(Path(ns.target_path), clusters_dir=clusters_dir)
+            if not ok:
+                print(f"repostate guard pre-edit BLOCKED: {msg}", file=sys.stderr)
+                return 2
+            print(f"repostate guard pre-edit ok: {msg}")
+            return 0
+
+        if ns.cmd == "prompt-route":
+            rpath = Path(ns.router_config).resolve() if ns.router_config else None
+            cwd = Path(ns.cwd).resolve() if ns.cwd else Path.cwd()
+            hints = route_prompt(ns.text, cwd, router_path=rpath, clusters_dir=clusters_dir)
+            if hints:
+                print("repostate PromptRoute:")
+                for line in hints:
+                    print(line)
+            return 0
+
+        if ns.cmd == "hook":
+            stdin_text = "" if sys.stdin.isatty() else sys.stdin.read()
+            rpath = Path(ns.router_config).resolve() if getattr(ns, "router_config", None) else None
+            rc, out, err = handle_harness_hook(
+                ns.harness, ns.hook_event, stdin_text, clusters_dir=clusters_dir, router_path=rpath
+            )
+            if out:
+                sys.stdout.write(out)
+            if err:
+                sys.stderr.write(err)
+            return rc
 
         repo = find_repo_root(Path(ns.repo) if ns.repo else None)
 
