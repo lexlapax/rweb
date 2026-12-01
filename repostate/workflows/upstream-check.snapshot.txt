@@ -1,0 +1,15 @@
+# Transition snapshot for rweb (cluster: engineering)
+initial: unstarted
+
+[done] [terminal]
+  NEW_CHECK: -> unstarted / clear_runtime_context
+[network_checked]
+  PAUSE: -> paused / record_context
+  TRIAGE_RECORDED: -> done
+[paused]
+  RESUME: -> rex_checked
+[rex_checked]
+  NETWORK_CHECKED: -> network_checked / record_context
+  PAUSE: -> paused / record_context
+[unstarted]
+  REX_CHECKED: -> rex_checked / record_context

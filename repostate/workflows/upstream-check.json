@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "about": "Mandatory post-release upstream check workflow for rweb: run tools/upstream-check.sh rex locally and tools/upstream-check.sh network in the job sandbox, then triage every reported change in docs/upstream-check.md.",
+  "initial": "unstarted",
+  "states": {
+    "unstarted": {
+      "read": [
+        "docs/upstream-check.md"
+      ],
+      "on": {
+        "REX_CHECKED": { "target": "rex_checked", "actions": ["record_context"] }
+      }
+    },
+    "rex_checked": {
+      "on": {
+        "NETWORK_CHECKED": { "target": "network_checked", "actions": ["record_context"] },
+        "PAUSE": { "target": "paused", "actions": ["record_context"] }
+      }
+    },
+    "network_checked": {
+      "on": {
+        "TRIAGE_RECORDED": "done",
+        "PAUSE": { "target": "paused", "actions": ["record_context"] }
+      }
+    },
+    "paused": {
+      "pause": true,
+      "on": {
+        "RESUME": "rex_checked"
+      }
+    },
+    "done": {
+      "terminal": true,
+      "on": {
+        "NEW_CHECK": { "target": "unstarted", "actions": ["clear_runtime_context"] }
+      }
+    }
+  }
+}

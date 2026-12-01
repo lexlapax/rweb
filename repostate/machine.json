@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "repo": "rweb",
+  "extends": "cluster:engineering@1",
+  "about": "Workflow statechart for rweb (public Zig + TypeScript Rex web bridge; worktree-required, signed releases, packaging and post-release upstream checks).",
+  "policy": {
+    "visibility": "public",
+    "privacy": "general",
+    "worktree_required": true,
+    "default_branch": "main",
+    "attribution_scan": true
+  },
+  "guards": {
+    "checks": [
+      "zig fmt --check src build.zig tools",
+      "python3 repostate/repostate.py verify"
+    ],
+    "forbidden_public_patterns": [
+      "(?!example\\.ts\\.net)[a-z0-9-]+\\.[a-z0-9-]+\\.ts\\.net",
+      "-----BEGIN (OPENSSH|RSA|EC|PRIVATE) KEY-----"
+    ],
+    "default_approval_scope": "release"
+  }
+}

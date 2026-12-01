@@ -5,7 +5,7 @@ socket.
 
 ## Start here; load context lazily
 
-1. Read [agent-context-map.md](agent-context-map.md) before planning or editing.
+1. Read [repostate/context-map.md](repostate/context-map.md) and run `python3 repostate/repostate.py status` before planning or editing. `repostate/repostate.py` is self-contained inside this repo and tracks worktree discipline, checks, release/upstream-check sub-workflows, and packaging bridges.
 2. Inspect `git status` and the files relevant to the task. Preserve unrelated work.
 3. Follow the map's links only as needed; do not load every document by default.
    [docs/PLAN.md](docs/PLAN.md) holds the phases and the owner's decisions;
@@ -130,10 +130,10 @@ stands against it and what is still open.
 
 ## Before EVERY commit (including amend/fixup)
 
-1. Update **agent-context-map.md in the same commit** with current state, changed areas, checks
+1. Update **repostate/context-map.md in the same commit** with current state, changed areas, checks
    actually run, blockers, decisions and next actions. Keep it concise; link durable details in
    `docs/` instead of copying them. Update it even for docs-only work.
-2. Run the appropriate checks and inspect the staged diff and commit message for scope, secrets,
+2. Run the appropriate checks (including `zig fmt --check src build.zig tools` and `python3 repostate/repostate.py verify`) and inspect the staged diff and commit message for scope, secrets,
    captured terminal output, agent attribution and misleading status claims.
 3. Confirm the staged context-map update is present. Never commit without it.
 4. Commit messages: `<area>: <change>`. Ask before `git push`, creating releases or changing

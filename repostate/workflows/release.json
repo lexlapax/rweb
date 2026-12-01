@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "about": "Sub-workflow for rweb signed releases: version/changelog -> tools/release.sh (signed) -> live Serve/simulator verification -> explicit release approval -> tag & GitHub Release -> tools/packaging.sh (Homebrew + AUR) -> mandatory post-release upstream check.",
+  "guards": {
+    "checks": [
+      "zig fmt --check src build.zig tools",
+      "python3 repostate/repostate.py verify"
+    ],
+    "default_approval_scope": "release"
+  },
+  "initial": "preparing_release",
+  "states": {
+    "preparing_release": {
+      "read": [
+        "AGENTS.md",
+        "repostate/context-map.md",
+        "packaging/README.md",
+        "docs/upstream-check.md"
+      ],
+      "on": {
+        "ARCHIVES_SIGNED": { "target": "archives_signed", "actions": ["record_context"] },
+        "PAUSE": { "target": "paused", "actions": ["record_context"] }
+      }
+    },
+    "archives_signed": {
+      "on": {
+        "LIVE_CHECKED": { "target": "awaiting_release_auth", "actions": ["record_context"] },
+        "REBUILD": "preparing_release"
+      }
+    },
+    "awaiting_release_auth": {
+      "pause": true,
+      "on": {
+        "RELEASE_APPROVED": [
+          { "guard": "has_approval_receipt", "target": "tagged_and_published" },
+          { "target": "awaiting_release_auth" }
+        ],
+        "CANCEL_RELEASE": "preparing_release"
+      }
+    },
+    "tagged_and_published": {
+      "on": {
+        "PACKAGING_PUBLISHED": { "target": "upstream_check_pending", "actions": ["record_context"] },
+        "COMPENSATE_HOLD": "preparing_release"
+      }
+    },
+    "upstream_check_pending": {
+      "read": [
+        "docs/upstream-check.md"
+      ],
+      "on": {
+        "UPSTREAM_CHECK_RECORDED": "done"
+      }
+    },
+    "paused": {
+      "pause": true,
+      "on": {
+        "RESUME": "preparing_release"
+      }
+    },
+    "done": {
+      "terminal": true,
+      "on": {
+        "NEW_RELEASE": { "target": "preparing_release", "actions": ["clear_runtime_context"] }
+      }
+    }
+  }
+}

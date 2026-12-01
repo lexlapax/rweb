@@ -1,0 +1,21 @@
+# Transition snapshot for rweb (cluster: engineering)
+initial: preparing_release
+
+[archives_signed]
+  LIVE_CHECKED: -> awaiting_release_auth / record_context
+  REBUILD: -> preparing_release
+[awaiting_release_auth]
+  CANCEL_RELEASE: -> preparing_release
+  RELEASE_APPROVED: [has_approval_receipt] -> tagged_and_published | -> awaiting_release_auth
+[done] [terminal]
+  NEW_RELEASE: -> preparing_release / clear_runtime_context
+[paused]
+  RESUME: -> preparing_release
+[preparing_release]
+  ARCHIVES_SIGNED: -> archives_signed / record_context
+  PAUSE: -> paused / record_context
+[tagged_and_published]
+  COMPENSATE_HOLD: -> preparing_release
+  PACKAGING_PUBLISHED: -> upstream_check_pending / record_context
+[upstream_check_pending]
+  UPSTREAM_CHECK_RECORDED: -> done

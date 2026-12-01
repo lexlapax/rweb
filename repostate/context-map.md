@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-11-27 (0.2.0 released; Phase 6 work and the update checker done; next: the owner's review round 7, then the release).
+Last updated: 2026-11-30 (0.2.0 released; Phase 6 work and the update checker done; next: the owner's review round 7, then the release).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,10 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-11-30: self-contained workflow state machine
+
+Moved `agent-context-map.md` to `repostate/context-map.md` and vendored the public-safe, self-contained `repostate/repostate.py` (`1.2.0`), `repostate/machine.json`, `repostate/cluster.json`, `repostate/bridges.json`, `repostate/workflows/release.json`, `repostate/workflows/upstream-check.json`, and `.githooks/pre-commit`. Checks: `zig fmt --check src build.zig tools`, `python3 repostate/repostate.py verify`, `repostate vendor --public --check`, and `sh .githooks/pre-commit`. Next: no code changes; release 0.3.1 stands.
 
 ## 2026-11-26: links to rweb's page (owner)
 
@@ -48,7 +52,7 @@ a 4-second `echo` loop, upright again after it.
   X.Y.Z), `textContent`; tests: hub "mode frame names this rweb's version", web test; `menu.png` retaken
   showing 0.3.1 (a binary built with the version set to 0.3.1 for the picture only).
 - **Upstream check (owner, 2026-11-27):** `tools/upstream-check.sh rex|network`, `tools/upstream.lock`,
-  [docs/upstream-check.md](docs/upstream-check.md); AGENTS.md makes it the first step after each release.
+  [docs/upstream-check.md](../docs/upstream-check.md); AGENTS.md makes it the first step after each release.
   First run: Rex preview.25 / revision 24 and its `llms.txt` unchanged on laptop-mac and linux-box;
   network half in the sandbox's job profile (proposal `20261127-123921-job-shell/rweb-upstream-check`):
   Ghostty `vt-1.0.2` was out (pinned `vt-1.0.1`): **taken for 0.3.1** (2026-11-27; docs/upstream-check.md); esbuild 0.28.2 is
@@ -73,7 +77,7 @@ a 4-second `echo` loop, upright again after it.
   Rex statements stand). Release steps: `tools/release.sh` signed (owner approves in 1Password), a live run,
   push, tag `v0.3.0`, GitHub Release with `SHA256SUMS.sig`, `tools/packaging.sh`, tap and AUR, then the
   close-out commit with the upstream check (owner, 2026-11-27), then setup-repo on upstream binaries.
-- **Round 7 done** ([docs/security-review-2026-11-27-round7.md](docs/security-review-2026-11-27-round7.md)):
+- **Round 7 done** ([docs/security-review-2026-11-27-round7.md](../docs/security-review-2026-11-27-round7.md)):
   the external scan, agy's readiness review and an internal review of `1779bea`, all items checked against the
   code. Fixed: the Origin compared on scheme, name and port with the scheme from the configuration
   (`access.pageScheme`, `requestHost`, `originMatches`; `X-Forwarded-Host` only behind Serve); redirects
@@ -89,9 +93,9 @@ a 4-second `echo` loop, upright again after it.
   463 + 15, `web-test` 46/46, `dist`. Not run: a browser through a real Serve entry (the release's live run). **Next:** the
   0.3.0 release (above).
 - 0.2.0 is released (GitHub Release `v0.2.0`, commit `010e057`) and runs on the owner's four machines;
-  the repository is public. Phase 5 is done; Phase 6's steps' status is in [docs/PLAN.md](docs/PLAN.md)
+  the repository is public. Phase 5 is done; Phase 6's steps' status is in [docs/PLAN.md](../docs/PLAN.md)
   ("Phase 6"): channels, `doctor`, signed checksums and the update check are in 0.3.0.
-- **Phase B** of [docs/zig-idiom-audit-2026-11-26.md](docs/zig-idiom-audit-2026-11-26.md) (section 4):
+- **Phase B** of [docs/zig-idiom-audit-2026-11-26.md](../docs/zig-idiom-audit-2026-11-26.md) (section 4):
   **step 1 done** (typed JSON in the Rex client; allocations per call down 57 to 74 %; results and the
   `.{}`-is-a-list trap the fake hid, in the audit). `src/rex/measure.zig` measures the client
   (`RWEB_MEASURE=1`). **Step 2 done**: the release allocator stays std's `SafeAllocator`, now stated in `main` and
@@ -150,7 +154,7 @@ a 4-second `echo` loop, upright again after it.
   certificates, the Serve entry (the secret compared in memory, never printed) and Funnel. Checked on
   laptop-mac (all pass; the ssh layout and a wrong Rex socket fail with fixes) and linux-box (all pass,
   no log line); macOS live 458/5 skip, linux-box live suite passed. Rebuildable browser code done
-  (`tools/vendor/`, [docs/vendored-browser-code.md](docs/vendored-browser-code.md)): all eight vendored files
+  (`tools/vendor/`, [docs/vendored-browser-code.md](../docs/vendored-browser-code.md)): all eight vendored files
   rebuild byte-identical from integrity-checked npm packages on macOS and Linux; `ghostty-vt.wasm` is
   wterm's own module (69 exports of its own; the pinned Ghostty's wasm build exports its C API), so it is
   checked against its package, not built (the owner asked to try; stopped and reported as agreed). Run
@@ -248,7 +252,7 @@ with a new cache). Not yet decided: whether rweb's build should do this itself.
 
 ## 2026-11-26: round six + follow-up hardening (pushed on `main`; not yet deployed)
 
-Record: [docs/security-review-2026-11-26-round6.md](docs/security-review-2026-11-26-round6.md) (tally,
+Record: [docs/security-review-2026-11-26-round6.md](../docs/security-review-2026-11-26-round6.md) (tally,
 fixes by mechanism, follow-up review of `449812a`, tests, checks, what is not verified).
 
 - **Inputs on `1908e25` (committed as `449812a`):** a scan (Medium: a paste could
@@ -356,8 +360,8 @@ fixes by mechanism, follow-up review of `449812a`, tests, checks, what is not ve
 
 ## 2026-11-26: round five (in progress, not merged, not released)
 
-Record: [docs/security-review-2026-11-26-round5.md](docs/security-review-2026-11-26-round5.md); the
-owner's decisions are in [docs/PLAN.md](docs/PLAN.md) ("Owner's decisions (2026-11-26)").
+Record: [docs/security-review-2026-11-26-round5.md](../docs/security-review-2026-11-26-round5.md); the
+owner's decisions are in [docs/PLAN.md](../docs/PLAN.md) ("Owner's decisions (2026-11-26)").
 
 - **What it changed.** Two commands, `rweb tailscale` and `rweb ssh`, set everything up (secret, token,
   folders; `--config-dir`, `--port`) and print the one step left; the old options stay as "Advanced".
@@ -391,7 +395,7 @@ owner's decisions are in [docs/PLAN.md](docs/PLAN.md) ("Owner's decisions (2026-
 ## 2026-11-26: logo
 
 The owner chose concept A ("prompt in a window", Terminal green: tile `#181818`, foreground `#ececec`,
-accent `#3fb950`). Sources, colours, sizes and spacing in [assets/logo/README.md](assets/logo/README.md);
+accent `#3fb950`). Sources, colours, sizes and spacing in [assets/logo/README.md](../assets/logo/README.md);
 `assets/logo/build.sh` exports every raster with headless Chrome (byte-identical on a rerun) and
 `ico.py` packs `favicon.ico`. The page serves `icons/` (favicon SVG and ICO, apple-touch-icon, 192, 512,
 maskable 512) and `manifest.webmanifest` (relative URLs, `display: standalone`), with links in
@@ -418,7 +422,7 @@ final candidate was run live (that run comes before each release and is recorded
 A readiness review on linux-box (hold: a startup race made two round-3 hub tests fail on Linux), an external
 rescan (Linux ACL writer on `tailscale`, unterminated control strings, the CDN-loading spike) and a
 four-part internal review (25 more) were checked against the code. Tally, plan, fixes, tests, checks and
-what is left: [docs/security-review-2026-11-25-round4.md](docs/security-review-2026-11-25-round4.md). The
+what is left: [docs/security-review-2026-11-25-round4.md](../docs/security-review-2026-11-25-round4.md). The
 worst: round 3's server-side paste cleaning broke every paste with characters such as `’ € ß` or emoji;
 kitty graphics in the mirror (unbounded placements, 400 MB image loads). Fixed by mechanism: the mirror is
 a renderer (kitty/glyph off, 64 KiB control strings, scrollback and redraw/Copy byte budgets); paste and
@@ -456,7 +460,7 @@ release; desktop-mac and gateway-box still run 0.1.0.
 An independent readiness review on linux-box (Linux, live Rex: ready for the 0.1.1 release commit; three
 observations), an external static rescan (one High, two Medium) and a four-part internal adversarial
 review (31 more) were each checked against the code. Tally, plan, fixes, tests, checks and what is left:
-[docs/security-review-2026-11-25-round3.md](docs/security-review-2026-11-25-round3.md). The worst: an
+[docs/security-review-2026-11-25-round3.md](../docs/security-review-2026-11-25-round3.md). The worst: an
 open refused by the rate limit (a round-2 regression) left the bridge on the old terminal while the page
 showed the new one, so typing could go elsewhere; and test bridges used a fixed token, including the live
 test against the real Rex. Fixed by mechanism: one terminal on both sides; budgets for every queue and
@@ -479,7 +483,7 @@ An external static scan rescanned `ded0668` (11 findings); an internal adversari
 Rex library, hub concurrency, page and release) added 42 more, among them a deadlock and use-after-free
 crashes in the hub. Every finding was checked against the code; D4 was partly refuted (bounded recursion)
 but hid a real byte-reordering bug. Verdicts, the plan by mechanism, each fix and its tests, checks and
-what is left: [docs/security-review-2026-11-25-round2.md](docs/security-review-2026-11-25-round2.md).
+what is left: [docs/security-review-2026-11-25-round2.md](../docs/security-review-2026-11-25-round2.md).
 In short: terminals are reference-counted and nothing waits on Rex under `Hub.mu` (the restart residual
 below is fixed); every viewer queue, Rex event queue, input queue, history redraw and Copy text is
 bounded; the Rex library has message, token, depth and handshake limits and ownership fixes; the rex1
@@ -498,7 +502,7 @@ look at the fix commit; no version, GitHub Release or deployment until the owner
 
 Two independent reviews ran on `7a53f54` (an independent release-readiness review on linux-box; an external
 static security scan). Every finding was checked against the code and accepted; fixes, verdicts and tests are
-in [docs/release-review-2026-11-25.md](docs/release-review-2026-11-25.md): private release folder
+in [docs/release-review-2026-11-25.md](../docs/release-review-2026-11-25.md): private release folder
 (`tools/release-base.test.sh`), SSH-tunnel cookie scoped to `/s/<id>/` with a redirect (the page uses
 relative addresses), `--own-address` validated and fail-closed, snapshot framed and decoded once plus
 terminal open outside `Hub.mu`, eviction of the oldest idle pending connection, version-agnostic README,
@@ -511,11 +515,11 @@ Left on purpose then: a stream restart (supervisor) still opened under `Hub.mu`;
 ## 2026-11-25: next work agreed
 
 **Work in worktrees** (`~/projects/lexlapax/.worktrees/rweb/<topic>`, branch `wt/<topic>`), not in the
-main checkout; see [AGENTS.md](AGENTS.md#worktrees-owner-2026-11-25).
+main checkout; see [AGENTS.md](../AGENTS.md#worktrees-owner-2026-11-25).
 
-Item 1 (Enter first) done and checked in Chrome on laptop-mac, not deployed (needs a setup-repo pin bump). Order: feedback items 1 and 2 ([docs/feedback.md](docs/feedback.md)); the name (decided: keep `rweb`, see PLAN Phase 5 step 0); then Phase 5 (release builds for the owner's
+Item 1 (Enter first) done and checked in Chrome on laptop-mac, not deployed (needs a setup-repo pin bump). Order: feedback items 1 and 2 ([docs/feedback.md](../docs/feedback.md)); the name (decided: keep `rweb`, see PLAN Phase 5 step 0); then Phase 5 (release builds for the owner's
 machines) and Phase 6 (distribution to other people, behind Superlogical's answer, a licence and a
-cleaned public repo). Owner's decision: distribution means both. See [docs/PLAN.md](docs/PLAN.md#phase-5-release-builds-for-the-owners-machines).
+cleaned public repo). Owner's decision: distribution means both. See [docs/PLAN.md](../docs/PLAN.md#phase-5-release-builds-for-the-owners-machines).
 
 ## Handover (2026-11-23): the week of daily use has started
 
@@ -530,8 +534,8 @@ to resume **inside a Rex session**, so:
 - State: both hosts serve rweb at `https://<host>.example.ts.net:12443/` (linux-box on a unix
   socket, desktop-mac on loopback plus secret), started by the `rweb` setup-repo module; file transfer is on.
   Everything is committed and pushed (rweb and setup-repo). Phases 0 to 4 are done
-  ([docs/phase4-result.md](docs/phase4-result.md)); the week is Phase 3's exit and is the owner's to judge.
-- **Feedback log (2026-11-23):** the owner's notes from daily use go in [docs/feedback.md](docs/feedback.md). 1 Enter first: done 2026-11-25, not deployed. 2 no scrolling up on the phone: done (full-screen programs now get wheel reports or Up/Down keys from a drag), confirmed on the owner's phone; live test setup removed. Both deployed 2026-11-25: setup-repo pin `4b8dc92` (commit `329142c`, record `2026-11-25-rweb-pin-4b8dc92`) applied on laptop-mac, desktop-mac and linux-box. gateway-box waits for Phase 5's release binaries. Next: Phase 5. **Phase 5 in progress** in worktree `~/projects/lexlapax/.worktrees/rweb/phase5-release` (branch `wt/phase5-release`): steps 1-3 done (version 0.1.0, `rweb --version`, `zig build dist` with static Linux and third-party notices, `tools/release.sh`, proven on linux-box; [docs/phase5-result.md](docs/phase5-result.md)). **0.1.0 release binaries (`a744ead`) run on laptop-mac, desktop-mac, linux-box and gateway-box** through setup-repo's archive install (step 5); the first three confirmed on the owner's phone; gateway-box waits for the owner's `rweb-serve on` (sudo). No GitHub Release yet (step 4, owner's word). **gateway-box is a tagged Tailscale node** (`tag:gateway`): `--owner-from-tailscale` cannot work there, so setup-repo names the owner (`hosts/gateway-box/rweb/identity`, like Ovis's explicit owner); reachable and checked through Serve 2026-11-25. **0.1.1 (not deployed):** rweb refuses `--owner-from-tailscale` on a tagged node with a clear message; user guide notes tagged machines. Zig pin measured (docs/phase5-result.md, "Pinning Zig"): official Zig 0.17.1 makes same-platform builds reproducible; across host platforms 31 bytes (Highway's embedded cache path) still differ. Release builds use official Zig 0.17.1 (`zig-0.17.1`, setup-repo module `zig-release`, on laptop-mac and desktop-mac) through `tools/release.sh`; both Macs build byte-identical archives for the same commit (checked on `5ad9b59`). **Docs for users (2026-11-25):** README (why, what, how, quick start), [docs/user-guide.md](docs/user-guide.md) (Tailscale and SSH-tunnel setup, services, several machines, the page, troubleshooting), [docs/architecture.md](docs/architecture.md) (Mermaid diagrams), [docs/README.md](docs/README.md) (index); shipped in the archive. Owner's rules for them: generic for anyone, no owner deployment details (setup-repo, host names); purpose is quick responses from a phone or tablet, one rweb per machine; Windows later. Add new items there; do not act on them until asked.
+  ([docs/phase4-result.md](../docs/phase4-result.md)); the week is Phase 3's exit and is the owner's to judge.
+- **Feedback log (2026-11-23):** the owner's notes from daily use go in [docs/feedback.md](../docs/feedback.md). 1 Enter first: done 2026-11-25, not deployed. 2 no scrolling up on the phone: done (full-screen programs now get wheel reports or Up/Down keys from a drag), confirmed on the owner's phone; live test setup removed. Both deployed 2026-11-25: setup-repo pin `4b8dc92` (commit `329142c`, record `2026-11-25-rweb-pin-4b8dc92`) applied on laptop-mac, desktop-mac and linux-box. gateway-box waits for Phase 5's release binaries. Next: Phase 5. **Phase 5 in progress** in worktree `~/projects/lexlapax/.worktrees/rweb/phase5-release` (branch `wt/phase5-release`): steps 1-3 done (version 0.1.0, `rweb --version`, `zig build dist` with static Linux and third-party notices, `tools/release.sh`, proven on linux-box; [docs/phase5-result.md](../docs/phase5-result.md)). **0.1.0 release binaries (`a744ead`) run on laptop-mac, desktop-mac, linux-box and gateway-box** through setup-repo's archive install (step 5); the first three confirmed on the owner's phone; gateway-box waits for the owner's `rweb-serve on` (sudo). No GitHub Release yet (step 4, owner's word). **gateway-box is a tagged Tailscale node** (`tag:gateway`): `--owner-from-tailscale` cannot work there, so setup-repo names the owner (`hosts/gateway-box/rweb/identity`, like Ovis's explicit owner); reachable and checked through Serve 2026-11-25. **0.1.1 (not deployed):** rweb refuses `--owner-from-tailscale` on a tagged node with a clear message; user guide notes tagged machines. Zig pin measured (docs/phase5-result.md, "Pinning Zig"): official Zig 0.17.1 makes same-platform builds reproducible; across host platforms 31 bytes (Highway's embedded cache path) still differ. Release builds use official Zig 0.17.1 (`zig-0.17.1`, setup-repo module `zig-release`, on laptop-mac and desktop-mac) through `tools/release.sh`; both Macs build byte-identical archives for the same commit (checked on `5ad9b59`). **Docs for users (2026-11-25):** README (why, what, how, quick start), [docs/user-guide.md](../docs/user-guide.md) (Tailscale and SSH-tunnel setup, services, several machines, the page, troubleshooting), [docs/architecture.md](../docs/architecture.md) (Mermaid diagrams), [docs/README.md](../docs/README.md) (index); shipped in the archive. Owner's rules for them: generic for anyone, no owner deployment details (setup-repo, host names); purpose is quick responses from a phone or tablet, one rweb per machine; Windows later. Add new items there; do not act on them until asked.
 - linux-box's reboot check on the unix-socket setup: done 2026-11-25 (setup-repo record
   `2026-11-25-linux-box-reboot-cleanup`). Skipped by the owner: a link
   between the two hosts' pages. Paused: a folder allow-list for downloads.
@@ -542,7 +546,7 @@ to resume **inside a Rex session**, so:
 ## Handover (2026-11-22), picked up on desktop-mac
 
 Phase 0 is finished and pushed. Phase 1 is in progress, steps 1 to 9 done: **Phase 1 exit met** (2026-11-22). The owner's grant for
-desktop-mac and linux-box is in [AGENTS.md](AGENTS.md).
+desktop-mac and linux-box is in [AGENTS.md](../AGENTS.md).
 
 desktop-mac facts checked 2026-11-22: Zig 0.17.1 (`/opt/homebrew/bin/zig`); Rex.app
 `0.1.0-preview.21`, commit `202b1b3f`, API revision 18 (supports 0 to 18); socket
@@ -552,13 +556,13 @@ Ghostty fetched). `spike/`'s Python probes remain Linux-only (`XDG_RUNTIME_DIR`,
 
 ## Current state
 
-- **2026-11-23, where things stand:** the bridge runs on both hosts behind Tailscale Serve (`https://<host>.example.ts.net:12443/`), deployed by the `rweb` module in setup-repo (runbook `docs/runbooks/rweb.md`), with file transfer on. The security review and hardening are done ([docs/security-hardening-2026-11-23.md](docs/security-hardening-2026-11-23.md)); the Phase 4 record is [docs/phase4-result.md](docs/phase4-result.md). **Next:** at linux-box's next reboot, check `rweb-serve status` and the address, then record it in setup-repo. Skipped by the owner: a link between the two hosts. Paused: a download folder allow-list.
+- **2026-11-23, where things stand:** the bridge runs on both hosts behind Tailscale Serve (`https://<host>.example.ts.net:12443/`), deployed by the `rweb` module in setup-repo (runbook `docs/runbooks/rweb.md`), with file transfer on. The security review and hardening are done ([docs/security-hardening-2026-11-23.md](../docs/security-hardening-2026-11-23.md)); the Phase 4 record is [docs/phase4-result.md](../docs/phase4-result.md). **Next:** at linux-box's next reboot, check `rweb-serve status` and the address, then record it in setup-repo. Skipped by the owner: a link between the two hosts. Paused: a download folder allow-list.
 
 - **Phase 0 done; the gate passed (2026-11-21).** A libghostty-vt mirror in a Zig spike shows a
   live Rex terminal in xterm.js correctly: prompt, colours, wide and combining characters, vim
   and the alternate screen, mouse, resize, theme, paste, Kitty keyboard (hybrid input),
   reconnect, 300k lines of output, program exit, a second viewer joining mid-vim. Each was
-  compared row for row with Rex's own capture. Evidence: [docs/phase0-result.md](docs/phase0-result.md).
+  compared row for row with Rex's own capture. Evidence: [docs/phase0-result.md](../docs/phase0-result.md).
 - Checked on 2026-11-22 with the owner's approval:
   - Rex server restart: sessions and block IDs survive; programs and screens do not; tokens
     from before are refused (finding 11).
@@ -577,7 +581,7 @@ Ghostty fetched). `spike/`'s Python probes remain Linux-only (`XDG_RUNTIME_DIR`,
 
 ## Owner decisions (2026-11-21)
 
-Recorded in [docs/PLAN.md](docs/PLAN.md#decisions-made-by-the-owner-2026-11-21):
+Recorded in [docs/PLAN.md](../docs/PLAN.md#decisions-made-by-the-owner-2026-11-21):
 
 1. Shape: a bridge running as the user next to Rex's unix socket, with Tailscale Serve in front.
 2. Server in Zig (changed from Rust on 2026-11-21), one static binary per platform.
@@ -587,7 +591,7 @@ Recorded in [docs/PLAN.md](docs/PLAN.md#decisions-made-by-the-owner-2026-11-21):
 
 ## Decisions after the design research (2026-11-21)
 
-Recorded in [docs/PLAN.md](docs/PLAN.md#decisions-made-after-the-design-research-2026-11-21):
+Recorded in [docs/PLAN.md](../docs/PLAN.md#decisions-made-after-the-design-research-2026-11-21):
 
 1. Bridge in Zig, importing libghostty-vt directly; `ReleaseSafe`, fuzzed parsers, few pinned dependencies.
 2. Zig: installed on all three machines by setup-repo (0.17.1 on linux-box).
@@ -608,7 +612,7 @@ Recorded in [docs/PLAN.md](docs/PLAN.md#decisions-made-after-the-design-research
 
 ## Next actions, in order
 
-1. **Phase 1: Rex client library in Zig**, as in [docs/PLAN.md](docs/PLAN.md#phase-1-rex-client-library-zig),
+1. **Phase 1: Rex client library in Zig**, as in [docs/PLAN.md](../docs/PLAN.md#phase-1-rex-client-library-zig),
    built fresh at the repository root, in this order:
    1. DONE: `build.zig`/`build.zig.zon` (Ghostty `vt-1.0.1` pinned), `src/rex/root.zig`,
       `src/rex/ws.zig` (pure `parseHeader`, size limits, fragmentation rules, fuzz test).
@@ -648,17 +652,17 @@ Recorded in [docs/PLAN.md](docs/PLAN.md#decisions-made-after-the-design-research
       coalesced; invalid UTF-8 refused, 1 MiB backlog cap (`Backpressure`); a failed call loses
       that input only; input during a disconnect is dropped, not replayed. `Sender` abstracts
       the call so tests can record. Not yet: a viewer-facing size limit on keys/events.
-   7. DONE: `src/rex/api.zig` typed calls (see [docs/phase1-result.md](docs/phase1-result.md)).
+   7. DONE: `src/rex/api.zig` typed calls (see [docs/phase1-result.md](../docs/phase1-result.md)).
       Ownership answered live: track the owner from `block_owner_changed`; the `resize`
       message's `owner` is only the owner at that size change.
    8. DONE: `src/rex/fuzz.zig` + `wire.zig`; `zig build fuzz --fuzz` (needs
       `mkdir -p .zig-cache/tmp`); 90 s smoke run clean. Not a campaign.
    9. DONE: live tests pass on desktop-mac (preview.21, rev 18) and linux-box (preview.22, rev 19),
       59/59 each; see docs/phase1-result.md.
-2. **Phase 3 (frontend) is built; see [docs/phase3-result.md](docs/phase3-result.md).** Its exit (a week of daily use on a phone and a laptop) is the owner's. **Next: Phase 4**, whose first step is the security review. `Control` now asks for revisions 18 to 19 (desktop-mac gets 18, linux-box 19) and surfaces
+2. **Phase 3 (frontend) is built; see [docs/phase3-result.md](../docs/phase3-result.md).** Its exit (a week of daily use on a phone and a laptop) is the owner's. **Next: Phase 4**, whose first step is the security review. `Control` now asks for revisions 18 to 19 (desktop-mac gets 18, linux-box 19) and surfaces
    `event_dropped` as `Event.dropped`: the bridge must re-read state on it (Phase 2). Large
    requests should be sent fragmented at 19; ours are small. `focus_history.reverse` unused. The real restart test is done on both machines.
-   Phases 2–4 follow [docs/PLAN.md](docs/PLAN.md#phases).
+   Phases 2–4 follow [docs/PLAN.md](../docs/PLAN.md#phases).
 
 ## Phase 2 (bridge, `src/bridge/`): exit met; owner's sign-off pending
 
@@ -668,7 +672,7 @@ default, plus a bridge-wide locked `--observe-only`. Built: `access.zig`, `proto
 `hub.zig`, `server.zig`, `assets.zig` + `web/` (page, vendored xterm.js), `cli.zig`, `main.zig`
 (`zig build run -- --listen-tcp 0 --random-token`; since 0.1.1 the token's address is printed only to a
 terminal). Evidence, findings, limits:
-[docs/phase2-result.md](docs/phase2-result.md). Checked on desktop-mac in Chrome, through Serve
+[docs/phase2-result.md](../docs/phase2-result.md). Checked on desktop-mac in Chrome, through Serve
 port 11443 (each refusal shown), and on the owner's Android tablet (Samsung Keyboard and Gboard
 both work); linux-box ran the full suite including live tests. Phone typing works since the owner turned off the phone Tailscale app's power saving (it had
 stalled the tailnet path; evidence in Findings 5). Test infrastructure is all removed (bridge stopped,
@@ -759,7 +763,7 @@ Phone layout reworked (slide-over menu). Tip: run tests with output to a file; p
   against Rex preview.21 / revision 18. No sessions were created or touched.
 
 - Phase 0 spike runs 1–10 against Rex preview.22 / revision 19 on linux-box, Chrome 157, as listed
-  in [docs/phase0-result.md](docs/phase0-result.md). Every run destroyed its `rweb-test-` session;
+  in [docs/phase0-result.md](../docs/phase0-result.md). Every run destroyed its `rweb-test-` session;
   one crashed run's session was closed with `rex session kill`; `rex ls` ends with only the
   owner's session. Captures are in the session scratchpad, not in Git.
 - `zig build -Doptimize=ReleaseSafe` in `spike/` succeeds with Zig 0.17.1.
@@ -773,12 +777,12 @@ Phone layout reworked (slide-over menu). Tip: run tests with output to a file; p
 
 | Need | Load |
 | --- | --- |
-| Owner's running feedback from daily use (numbered, with status) | [docs/feedback.md](docs/feedback.md) |
-| Phases, architecture, constraints, risks | [docs/PLAN.md](docs/PLAN.md) |
-| What Phase 0 showed, and why the design is as it is | [docs/phase0-result.md](docs/phase0-result.md) |
-| Snapshot format, libghostty-vt, browser terminals, Serve identity, machine facts | [docs/design-research.md](docs/design-research.md) |
-| Rex protocol, streams, revisions; Ovis and herdr background | [docs/rex-web-research.md](docs/rex-web-research.md) |
-| What Phase 1 built, findings, limits | [docs/phase1-result.md](docs/phase1-result.md) |
+| Owner's running feedback from daily use (numbered, with status) | [docs/feedback.md](../docs/feedback.md) |
+| Phases, architecture, constraints, risks | [docs/PLAN.md](../docs/PLAN.md) |
+| What Phase 0 showed, and why the design is as it is | [docs/phase0-result.md](../docs/phase0-result.md) |
+| Snapshot format, libghostty-vt, browser terminals, Serve identity, machine facts | [docs/design-research.md](../docs/design-research.md) |
+| Rex protocol, streams, revisions; Ovis and herdr background | [docs/rex-web-research.md](../docs/rex-web-research.md) |
+| What Phase 1 built, findings, limits | [docs/phase1-result.md](../docs/phase1-result.md) |
 | Working example of every Rex call the bridge needs | `src/rex/` (the spike's `spike/src/main.zig` is in Git history up to `c5fd3c1`) |
 | Live protocol reference (authoritative) | `curl --unix-socket "$XDG_RUNTIME_DIR/rex/server.sock" http://localhost/llms.txt` |
 | Rex CLI usage | the `rex` skill (always pass `-s` and `-b` in tests) |
@@ -830,9 +834,9 @@ Phone layout reworked (slide-over menu). Tip: run tests with output to a file; p
 
 - **2026-11-23: wterm is now the default terminal** (xterm.js stays as the fallback in the ⋯ menu, remembered per browser in `rweb.term`). Test setup removed on desktop-mac: bridge stopped, Serve 12443 off, session `rweb-test-try` killed, temp files deleted; the owner's other Serve entries and `calm-isle` untouched. Nothing of rweb runs on desktop-mac now. State: Phases 1-3 built and owner-tested on phone and tablet; Phase 3's exit (a week of daily use) is the owner's. Next: Phase 4 (security review first, covering `'wasm-unsafe-eval'` in the CSP, the loopback-forgeable identity on desktop-mac and the held-back file transfer; then release builds and a `setup-repo` module), only on the owner's go-ahead.
 
-- **2026-11-23: security hardening done** ([docs/security-hardening-2026-11-23.md](docs/security-hardening-2026-11-23.md)): the first review's 7 findings plus 11 more of my own (Host/DNS rebinding, secrets in argv and the URL, stale-socket deletion, WebSocket ping and fragment floods, raw JSON passthrough of key/mouse, heavy-call amplification, log forging, unpinned vendor files, missing headers, an untested code path in main.zig) are fixed with a failing-without-the-fix test each. macOS boundary: loopback TCP with an owner rule now refuses to start without `--backend-secret-file` (a secret first path segment that Tailscale Serve is pointed at); verified live through real Serve on desktop-mac (forged headers 404, via Serve 200, WebSocket connects, secret not in the log or the address bar), then removed. Checks: `REX_SOCKET=… zig build test` 125 pass + 1 skip (restart test), `web-test` 14 pass, `fuzz` pass, ReleaseSafe builds. Still open before deployment: Phase 3's week of use (owner's), the owner's approval, re-verifying the linux-box unix-socket path through real Serve, and the `setup-repo` module (requirements in §4 of the hardening doc). File transfer remains unbuilt and unapproved. The bridge is not running anywhere.
+- **2026-11-23: security hardening done** ([docs/security-hardening-2026-11-23.md](../docs/security-hardening-2026-11-23.md)): the first review's 7 findings plus 11 more of my own (Host/DNS rebinding, secrets in argv and the URL, stale-socket deletion, WebSocket ping and fragment floods, raw JSON passthrough of key/mouse, heavy-call amplification, log forging, unpinned vendor files, missing headers, an untested code path in main.zig) are fixed with a failing-without-the-fix test each. macOS boundary: loopback TCP with an owner rule now refuses to start without `--backend-secret-file` (a secret first path segment that Tailscale Serve is pointed at); verified live through real Serve on desktop-mac (forged headers 404, via Serve 200, WebSocket connects, secret not in the log or the address bar), then removed. Checks: `REX_SOCKET=… zig build test` 125 pass + 1 skip (restart test), `web-test` 14 pass, `fuzz` pass, ReleaseSafe builds. Still open before deployment: Phase 3's week of use (owner's), the owner's approval, re-verifying the linux-box unix-socket path through real Serve, and the `setup-repo` module (requirements in §4 of the hardening doc). File transfer remains unbuilt and unapproved. The bridge is not running anywhere.
 
-- **2026-11-23: file transfer built** ([docs/file-transfer.md](docs/file-transfer.md)): off unless `--enable-file-transfer`; downloads through Rex's `download_begin` + `rex.data.bytes.v1` (works, verified byte-identical live), uploads written by the bridge itself into `--upload-dir` because Rex's `upload_begin` stages then deletes the file for non-app clients (measured). One-time 30 s tokens issued over the Origin-checked socket; `GET/PUT /xfer/<token>`; sanitized never-overwriting names, 0600, quoted path pasted with a trailing space; picker in the ⋯ menu. `zig build test` with `REX_SOCKET`: 147 pass + 1 skip; web-test 14; fuzz; ReleaseSafe builds. Live browser test on desktop-mac with throwaway session/folder, all removed. Found and fixed on the way: two arena-copy leaks in `api.zig`, `app.js` code placed after `main()` (now guarded by a test). Next: the linux-box unix-socket check through real Serve.
+- **2026-11-23: file transfer built** ([docs/file-transfer.md](../docs/file-transfer.md)): off unless `--enable-file-transfer`; downloads through Rex's `download_begin` + `rex.data.bytes.v1` (works, verified byte-identical live), uploads written by the bridge itself into `--upload-dir` because Rex's `upload_begin` stages then deletes the file for non-app clients (measured). One-time 30 s tokens issued over the Origin-checked socket; `GET/PUT /xfer/<token>`; sanitized never-overwriting names, 0600, quoted path pasted with a trailing space; picker in the ⋯ menu. `zig build test` with `REX_SOCKET`: 147 pass + 1 skip; web-test 14; fuzz; ReleaseSafe builds. Live browser test on desktop-mac with throwaway session/folder, all removed. Found and fixed on the way: two arena-copy leaks in `api.zig`, `app.js` code placed after `main()` (now guarded by a test). Next: the linux-box unix-socket check through real Serve.
 
 - **2026-11-23: linux-box verified** (docs/security-hardening-2026-11-23.md §6): scratch clone built there, `zig build test` with live Rex preview.22/rev 19: 194 pass + 1 skip; found and fixed a Linux-only compile error (owner check now uses `statx`). Same-user forgery on the unix socket refused at accept. Serve to a unix socket needs root, so that one chain is **not run** (the owner's `sudo`; the two commands are in §6). Loopback TCP with the secret prefix verified end to end through linux-box's real Serve (200 from another node, 403 for its own address, 404 forged, 431 for 70 headers, 403 wrong Host, WebSocket connects). Everything removed from linux-box; `rex ls` shows only the owner's own session, Serve has its original three entries.
 

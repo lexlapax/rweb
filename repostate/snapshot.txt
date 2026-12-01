@@ -1,0 +1,39 @@
+# Transition snapshot for rweb (cluster: engineering)
+initial: unstarted
+
+[awaiting_release_approval]
+  FINISH_LOCAL: -> done
+  RELEASE_APPROVED: [has_approval_receipt] -> packaging_handoff | -> awaiting_release_approval
+[committed_local]
+  FINISH_LOCAL: -> done
+  MORE_WORK: -> working.implementing
+  REQUEST_RELEASE: -> awaiting_release_approval
+[done] [terminal]
+  NEW_TASK: -> unstarted / clear_runtime_context
+[packaging_handoff]
+  COMPENSATE_HOLD: -> working.fixing
+  DOWNSTREAM_PINNED: -> done
+[paused]
+  ABORT: -> unstarted / clear_runtime_context
+  RESUME: -> working.implementing
+[sync_blocked]
+  ABORT: -> unstarted / clear_runtime_context
+  RETRY_START: [git_can_ff_only] -> synced / git_fetch_and_ff | -> sync_blocked
+[synced]
+  BEGIN_WORK: [worktree_policy_or_preapproved] -> working.implementing / record_context | -> worktree_required
+  READ_ONLY_DONE: -> done
+[unstarted]
+  START: [git_can_ff_only] -> synced / git_fetch_and_ff | -> sync_blocked
+[verified]
+  COMMIT: [commit_ready] -> committed_local / git_commit | -> working.fixing
+  EDIT: -> working.implementing / clear_check_receipts
+[working.fixing]
+  CHECK: [run_checks_and_record_receipt] -> verified | -> working.fixing
+  PAUSE: -> paused / record_context
+  RETRY: -> working.implementing
+[working.implementing]
+  CHECK: [run_checks_and_record_receipt] -> verified | -> working.fixing
+  PAUSE: -> paused / record_context
+[worktree_required]
+  ABORT: -> unstarted / clear_runtime_context
+  BEGIN_WORK: [worktree_policy_or_preapproved] -> working.implementing / record_context | -> worktree_required

@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "bridges": [
+    {
+      "id": "homebrew-rweb-clone",
+      "cluster": "engineering",
+      "kind": "repo_exists",
+      "target_dir": "homebrew-rweb",
+      "privacy": "general"
+    },
+    {
+      "id": "aur-rweb-bin-clone",
+      "cluster": "engineering",
+      "kind": "repo_exists",
+      "target_dir": "aur-rweb-bin",
+      "privacy": "general"
+    }
+  ]
+}

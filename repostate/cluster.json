@@ -1,0 +1,123 @@
+{
+  "schema_version": 1,
+  "cluster": "engineering",
+  "about": "Base workflow statechart for standalone and public code repositories (rweb, homebrew-rweb, ipse, ncm-rs, mlx-serve, home-config).",
+  "policy": {
+    "visibility": "public",
+    "privacy": "general",
+    "worktree_required": true,
+    "default_branch": "main",
+    "allow_no_upstream": false,
+    "attribution_scan": true
+  },
+  "guards": {
+    "checks": [],
+    "forbidden_public_patterns": [],
+    "default_approval_scope": "push"
+  },
+  "initial": "unstarted",
+  "states": {
+    "unstarted": {
+      "read": ["AGENTS.md", "repostate/context-map.md"],
+      "on": {
+        "START": [
+          { "guard": "git_can_ff_only", "target": "synced", "actions": ["git_fetch_and_ff"] },
+          { "target": "sync_blocked" }
+        ]
+      }
+    },
+    "sync_blocked": {
+      "pause": true,
+      "on": {
+        "RETRY_START": [
+          { "guard": "git_can_ff_only", "target": "synced", "actions": ["git_fetch_and_ff"] },
+          { "target": "sync_blocked" }
+        ],
+        "ABORT": { "target": "unstarted", "actions": ["clear_runtime_context"] }
+      }
+    },
+    "synced": {
+      "on": {
+        "BEGIN_WORK": [
+          { "guard": "worktree_policy_or_preapproved", "target": "working.implementing", "actions": ["record_context"] },
+          { "target": "worktree_required" }
+        ],
+        "READ_ONLY_DONE": "done"
+      }
+    },
+    "worktree_required": {
+      "pause": true,
+      "on": {
+        "BEGIN_WORK": [
+          { "guard": "worktree_policy_or_preapproved", "target": "working.implementing", "actions": ["record_context"] },
+          { "target": "worktree_required" }
+        ],
+        "ABORT": { "target": "unstarted", "actions": ["clear_runtime_context"] }
+      }
+    },
+    "working": {
+      "initial": "implementing",
+      "on": {
+        "PAUSE": { "target": "paused", "actions": ["record_context"] },
+        "CHECK": [
+          { "guard": "run_checks_and_record_receipt", "target": "verified" },
+          { "target": "working.fixing" }
+        ]
+      },
+      "states": {
+        "implementing": {},
+        "fixing": {
+          "on": {
+            "RETRY": "working.implementing"
+          }
+        }
+      }
+    },
+    "verified": {
+      "on": {
+        "EDIT": { "target": "working.implementing", "actions": ["clear_check_receipts"] },
+        "COMMIT": [
+          { "guard": "commit_ready", "target": "committed_local", "actions": ["git_commit"] },
+          { "target": "working.fixing" }
+        ]
+      }
+    },
+    "committed_local": {
+      "on": {
+        "MORE_WORK": "working.implementing",
+        "REQUEST_RELEASE": "awaiting_release_approval",
+        "FINISH_LOCAL": "done"
+      }
+    },
+    "awaiting_release_approval": {
+      "pause": true,
+      "on": {
+        "RELEASE_APPROVED": [
+          { "guard": "has_approval_receipt", "target": "packaging_handoff" },
+          { "target": "awaiting_release_approval" }
+        ],
+        "FINISH_LOCAL": "done"
+      }
+    },
+    "packaging_handoff": {
+      "pause": true,
+      "on": {
+        "DOWNSTREAM_PINNED": "done",
+        "COMPENSATE_HOLD": "working.fixing"
+      }
+    },
+    "paused": {
+      "pause": true,
+      "on": {
+        "RESUME": "working.implementing",
+        "ABORT": { "target": "unstarted", "actions": ["clear_runtime_context"] }
+      }
+    },
+    "done": {
+      "terminal": true,
+      "on": {
+        "NEW_TASK": { "target": "unstarted", "actions": ["clear_runtime_context"] }
+      }
+    }
+  }
+}

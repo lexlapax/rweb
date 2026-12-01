@@ -1,0 +1,1756 @@
+#!/usr/bin/env python3
+"""repostate: declarative, zero-dependency state-machine engine for repository workflows.
+
+Python 3.11+ standard library only. Designed to run globally (on PATH) or
+vendored as a single self-contained file (<repo>/repostate/repostate.py) in standalone,
+public, or Windows repositories.
+
+Commands:
+  status [--json]                     Current state, trust level, required reads, allowed events
+  next [--json]                       Allowed events from current state with live guard checks
+  send EVENT [--arg k=v ...] [--json] Evaluate guards, execute actions, transition state
+  approve --scope S --by WHO          Record an explicit, scoped human approval receipt
+  trust [status|mark-web REPO|mark-outside|reset]
+                                      Inspect or update the orthogonal IFC session trust state
+  handoff [add|list|resolve]          Manage repo-local outbound cross-cluster handoff records
+  bridge status [--cluster C] [--json] Compute live cross-cluster handoff and drift state
+  guard pre-commit [--strict-receipt] Enforce attribution, privacy, trust, and checks/receipt
+  land [--pause REASON | --abort]     Clean teardown or durable pause handoff
+  verify [--write-snapshot]           Validate schema, reachability, guards, workflows, and snapshots
+  diagram                             Emit a Mermaid stateDiagram-v2 from the resolved machine
+  vendor --into DIR --cluster C       Vendor pinned repostate.py + cluster.json into a standalone repo
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+from collections import deque
+from pathlib import Path
+from typing import Any, Callable
+
+ENGINE_VERSION = "1.2.0"
+
+PRIVACY_LEVELS = ("general", "personal", "private")
+VISIBILITY_LEVELS = ("public", "private")
+TRUST_LEVELS = ("trusted", "web_tainted", "outside_tainted")
+SESSION_ENV_KEYS = (
+    "REX_PANE_ID",
+    "REX_SESSION_ID",
+    "CLAUDE_SESSION_ID",
+    "CODEX_SESSION_ID",
+    "AGY_CONVERSATION_ID",
+    "PI_SESSION_ID",
+    "TMUX_PANE",
+    "TERM_SESSION_ID",
+    "KITTY_WINDOW_ID",
+    "WEZTERM_PANE",
+    "WINDOWID",
+)
+DEFAULT_SESSION_TTL_HOURS = 24
+
+ATTRIBUTION_RE = re.compile(
+    r"^\s*co-authored-by:.*(claude|codex|anthropic|openai|copilot|gemini|gpt)"
+    r"|generated (with|by) \[?(claude|codex|chatgpt|copilot|gemini)"
+    + r"|noreply" + r"@anthropic\.com"
+    + r"|claude\.ai" + r"/code/session",
+    re.IGNORECASE | re.MULTILINE,
+)
+
+DEFAULT_SESSION_DIR = Path.home() / ".local" / "state" / "repostate"
+
+
+class RepostateError(Exception):
+    """Structured operational or guard refusal error with an explicit exit code."""
+
+    def __init__(self, message: str, exit_code: int = 1):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+# ------------------------------------------------------------------ time & IO
+
+
+def utc_now() -> str:
+    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+
+
+def read_json(path: Path) -> dict[str, Any]:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError as exc:
+        raise RepostateError(f"Missing JSON file: {path}") from exc
+    except json.JSONDecodeError as exc:
+        raise RepostateError(f"Invalid JSON in {path}: {exc}") from exc
+
+
+def write_json(path: Path, data: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=False) + "\n", encoding="utf-8")
+
+
+def append_jsonl(path: Path, record: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(record, sort_keys=False) + "\n")
+
+
+# ------------------------------------------------------------------ git helpers
+
+
+def run_git(repo: Path, *args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
+    proc = subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+    )
+    if check and proc.returncode != 0:
+        detail = (proc.stdout + proc.stderr).strip()
+        raise RepostateError(f"git {' '.join(args)} failed: {detail}")
+    return proc
+
+
+def find_repo_root(start: Path | None = None) -> Path:
+    base = (start or Path.cwd()).resolve()
+    proc = run_git(base, "rev-parse", "--show-toplevel")
+    if proc.returncode == 0 and proc.stdout.strip():
+        return Path(proc.stdout.strip()).resolve()
+    for candidate in (base, *base.parents):
+        if (candidate / "repostate" / "machine.json").is_file():
+            return candidate
+    raise RepostateError(f"Could not find a Git repository or repostate/machine.json from {base}")
+
+
+def is_linked_worktree(repo: Path) -> bool:
+    git_dir = run_git(repo, "rev-parse", "--path-format=absolute", "--git-dir")
+    common_dir = run_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    if git_dir.returncode != 0 or common_dir.returncode != 0:
+        return False
+    return Path(git_dir.stdout.strip()).resolve() != Path(common_dir.stdout.strip()).resolve()
+
+
+def current_branch(repo: Path) -> str:
+    proc = run_git(repo, "symbolic-ref", "--quiet", "--short", "HEAD")
+    return proc.stdout.strip() if proc.returncode == 0 else ""
+
+
+def staged_tree_sha(repo: Path) -> str:
+    proc = run_git(repo, "write-tree")
+    if proc.returncode != 0:
+        return ""
+    return proc.stdout.strip()
+
+
+def worktree_status_lines(repo: Path) -> list[str]:
+    proc = run_git(repo, "status", "--porcelain")
+    if proc.returncode != 0:
+        return []
+    return [line for line in proc.stdout.splitlines() if line.strip()]
+
+
+# ------------------------------------------------------------------ machine loading & inheritance
+
+
+def deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    out = copy.deepcopy(base)
+    for key, value in override.items():
+        if isinstance(value, dict) and isinstance(out.get(key), dict):
+            out[key] = deep_merge(out[key], value)
+        else:
+            out[key] = copy.deepcopy(value)
+    return out
+
+
+def find_cluster_file(repo: Path, cluster_name: str, clusters_dir: Path | None = None) -> Path:
+    candidates: list[Path] = []
+    if clusters_dir:
+        candidates.append(clusters_dir / f"{cluster_name}.json")
+    env_dir = os.environ.get("REPOSTATE_CLUSTERS_DIR")
+    if env_dir:
+        candidates.append(Path(env_dir) / f"{cluster_name}.json")
+    # Local repo override or vendored cluster file
+    candidates.append(repo / "repostate" / "clusters" / f"{cluster_name}.json")
+    candidates.append(repo / "repostate" / "cluster.json")
+    # Adjacent to this script (tools/repostate.py -> repostate/clusters/)
+    script_root = Path(__file__).resolve().parent.parent
+    candidates.append(script_root / "repostate" / "clusters" / f"{cluster_name}.json")
+    # Optional explicit home directory override
+    repostate_home = os.environ.get("REPOSTATE_HOME")
+    if repostate_home:
+        candidates.append(Path(repostate_home) / "repostate" / "clusters" / f"{cluster_name}.json")
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise RepostateError(
+        f"Cluster machine '{cluster_name}' not found. Searched: "
+        + ", ".join(str(p) for p in candidates)
+    )
+
+
+def load_machine(
+    repo: Path,
+    clusters_dir: Path | None = None,
+    workflow: str | None = None,
+) -> dict[str, Any]:
+    machine_path = repo / "repostate" / "machine.json"
+    raw = read_json(machine_path)
+    extends = raw.get("extends")
+    if extends:
+        if not isinstance(extends, str) or not extends.startswith("cluster:"):
+            raise RepostateError(f"Unsupported extends format '{extends}'; expected 'cluster:<name>'")
+        cluster_name = extends.split(":", 1)[1].split("@", 1)[0]
+        base = read_json(find_cluster_file(repo, cluster_name, clusters_dir=clusters_dir))
+        merged = deep_merge(base, {k: v for k, v in raw.items() if k != "extends"})
+        merged["extends"] = extends
+    else:
+        merged = raw
+    merged.setdefault("policy", {})
+    merged.setdefault("guards", {})
+    merged.setdefault("states", {})
+    merged.setdefault("repo", repo.name)
+    merged.setdefault("cluster", merged.get("cluster", "standalone"))
+
+    if workflow:
+        wf_path = repo / "repostate" / "workflows" / f"{workflow}.json"
+        wf_raw = read_json(wf_path)
+        wf_merged = copy.deepcopy(wf_raw)
+        wf_merged["repo"] = merged["repo"]
+        wf_merged["cluster"] = merged["cluster"]
+        wf_merged["workflow"] = workflow
+        wf_merged["policy"] = deep_merge(merged["policy"], wf_raw.get("policy") or {})
+        wf_merged["guards"] = deep_merge(merged["guards"], wf_raw.get("guards") or {})
+        wf_merged.setdefault("states", {})
+        return wf_merged
+
+    return merged
+
+
+def list_workflows(repo: Path) -> list[str]:
+    wf_dir = repo / "repostate" / "workflows"
+    if not wf_dir.is_dir():
+        return []
+    return sorted(p.stem for p in wf_dir.glob("*.json"))
+
+
+# ------------------------------------------------------------------ statechart resolution
+
+
+def flatten_states(states: dict[str, Any], prefix: str = "") -> dict[str, dict[str, Any]]:
+    """Flatten nested state definitions into dot-separated state IDs."""
+    result: dict[str, dict[str, Any]] = {}
+    for name, node in states.items():
+        if not isinstance(node, dict):
+            raise RepostateError(f"State '{prefix}{name}' must be an object")
+        full = f"{prefix}.{name}" if prefix else name
+        result[full] = node
+        children = node.get("states")
+        if isinstance(children, dict):
+            result.update(flatten_states(children, full))
+    return result
+
+
+def is_leaf_state(flat: dict[str, dict[str, Any]], state_id: str) -> bool:
+    node = flat[state_id]
+    return not bool(node.get("states"))
+
+
+def resolve_initial_state(flat: dict[str, dict[str, Any]], state_id: str) -> str:
+    """Descend into compound states via their `initial` child until reaching a leaf."""
+    seen: set[str] = set()
+    cur = state_id
+    while cur in flat and flat[cur].get("states"):
+        if cur in seen:
+            raise RepostateError(f"Cycle in initial state resolution at '{cur}'")
+        seen.add(cur)
+        child = flat[cur].get("initial")
+        if not child:
+            raise RepostateError(f"Compound state '{cur}' is missing an 'initial' child")
+        nxt = f"{cur}.{child}" if f"{cur}.{child}" in flat else child
+        if nxt not in flat:
+            raise RepostateError(f"Compound state '{cur}' initial '{child}' does not exist")
+        cur = nxt
+    return cur
+
+
+def state_ancestry(state_id: str) -> list[str]:
+    """Return [state_id, parent, grandparent, ...] from most-specific to root."""
+    parts = state_id.split(".")
+    return [".".join(parts[:i]) for i in range(len(parts), 0, -1)]
+
+
+def normalize_rule(rule: Any) -> list[dict[str, Any]]:
+    if isinstance(rule, str):
+        return [{"target": rule}]
+    if isinstance(rule, dict):
+        return [rule]
+    if isinstance(rule, list):
+        return rule
+    raise RepostateError(f"Invalid transition rule: {rule!r}")
+
+
+def effective_events(flat: dict[str, dict[str, Any]], state_id: str) -> dict[str, list[dict[str, Any]]]:
+    """Return all events accepted in `state_id`, with child transitions taking precedence over parent."""
+    events: dict[str, list[dict[str, Any]]] = {}
+    for anc in reversed(state_ancestry(state_id)):
+        node = flat.get(anc, {})
+        for event, rule in (node.get("on") or {}).items():
+            events[event] = normalize_rule(rule)
+    return events
+
+
+def effective_reads(flat: dict[str, dict[str, Any]], state_id: str) -> list[str]:
+    reads: list[str] = []
+    for anc in reversed(state_ancestry(state_id)):
+        for path in flat.get(anc, {}).get("read") or []:
+            if path not in reads:
+                reads.append(path)
+    return reads
+
+
+# ------------------------------------------------------------------ orthogonal IFC trust state
+
+
+def resolve_session_id() -> str:
+    """Derive a session ID scoped to the active harness or terminal pane."""
+    explicit = os.environ.get("REPOSTATE_SESSION_ID")
+    if explicit:
+        return explicit
+    for key in SESSION_ENV_KEYS:
+        val = os.environ.get(key)
+        if val:
+            return f"{key.lower()}-{val}"
+    try:
+        if sys.stdin.isatty():
+            tty = os.ttyname(0)
+            return f"tty-{Path(tty).name}"
+    except OSError:
+        pass
+    return f"ppid-{os.getppid()}"
+
+
+def session_file_path() -> Path:
+    explicit = os.environ.get("REPOSTATE_SESSION_FILE")
+    if explicit:
+        return Path(explicit)
+    session_id = resolve_session_id()
+    safe = re.sub(r"[^a-zA-Z0-9._-]", "_", session_id)
+    base = Path(os.environ.get("REPOSTATE_SESSION_DIR", str(DEFAULT_SESSION_DIR)))
+    return base / f"{safe}.json"
+
+
+def _session_expired(updated_at: str | None) -> bool:
+    if not updated_at:
+        return False
+    ttl_hours = float(os.environ.get("REPOSTATE_SESSION_TTL_HOURS", str(DEFAULT_SESSION_TTL_HOURS)))
+    if ttl_hours <= 0:
+        return False
+    try:
+        ts = dt.datetime.fromisoformat(updated_at.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    age = (dt.datetime.now(dt.timezone.utc) - ts).total_seconds()
+    return age > ttl_hours * 3600
+
+
+def load_trust_state() -> dict[str, Any]:
+    path = session_file_path()
+    fresh = {
+        "version": 1,
+        "session_id": resolve_session_id(),
+        "integrity": "trusted",
+        "allowed_target_repo": None,
+        "recall_untrusted": False,
+        "updated_at": utc_now(),
+    }
+    if not path.is_file():
+        return fresh
+    data = read_json(path)
+    if _session_expired(data.get("updated_at")):
+        return fresh
+    data.setdefault("session_id", resolve_session_id())
+    return data
+
+
+def save_trust_state(trust: dict[str, Any]) -> None:
+    trust["session_id"] = trust.get("session_id") or resolve_session_id()
+    trust["updated_at"] = utc_now()
+    write_json(session_file_path(), trust)
+
+
+def check_ifc_access(machine: dict[str, Any], trust: dict[str, Any], write: bool = False) -> tuple[bool, str]:
+    """Evaluate FIDES-style Confidentiality x Integrity lattice."""
+    integrity = trust.get("integrity", "trusted")
+    privacy = machine.get("policy", {}).get("privacy", "private")
+    repo_name = machine.get("repo", "")
+    allowed_target = trust.get("allowed_target_repo")
+
+    if integrity == "trusted":
+        return True, "trusted session"
+
+    if integrity == "web_tainted":
+        if privacy in ("general", "personal"):
+            if write and privacy == "general":
+                return True, "web_tainted: research writes require explicit user approval"
+            return True, f"web_tainted: {privacy} store allowed"
+        if allowed_target and repo_name == allowed_target:
+            return True, f"web_tainted: pinned target repo '{repo_name}' allowed"
+        return (
+            False,
+            f"Blocked by IFC trust policy (Rule 10): session is web_tainted (pinned target: "
+            f"{allowed_target or 'none'}) and cannot access private repo '{repo_name}'.",
+        )
+
+    if integrity == "outside_tainted":
+        if write:
+            return (
+                False,
+                f"Blocked by IFC trust policy: session is outside_tainted and cannot write to '{repo_name}'. "
+                "Propose changes instead.",
+            )
+        if privacy == "private":
+            return (
+                False,
+                f"Blocked by IFC trust policy: session is outside_tainted and cannot read private repo '{repo_name}'.",
+            )
+        return True, f"outside_tainted: read-only access to {privacy} store"
+
+    return False, f"Unknown session integrity level: {integrity}"
+
+
+# ------------------------------------------------------------------ runtime state & receipts
+
+
+def runtime_dir(repo: Path) -> Path:
+    return repo / "repostate" / ".runtime"
+
+
+def runtime_state_path(repo: Path, workflow: str | None = None) -> Path:
+    if workflow:
+        safe = re.sub(r"[^a-zA-Z0-9._-]", "_", workflow)
+        return runtime_dir(repo) / "workflows" / f"{safe}.json"
+    return runtime_dir(repo) / "state.json"
+
+
+def load_runtime_state(repo: Path, machine: dict[str, Any], workflow: str | None = None) -> dict[str, Any]:
+    wf = workflow or machine.get("workflow")
+    path = runtime_state_path(repo, workflow=wf)
+    flat = flatten_states(machine["states"])
+    initial = resolve_initial_state(flat, machine["initial"])
+    if not path.is_file():
+        return {
+            "version": 1,
+            "repo": machine["repo"],
+            "cluster": machine["cluster"],
+            "workflow": wf,
+            "state": initial,
+            "context": {},
+            "worktree": str(repo),
+            "updated_at": utc_now(),
+        }
+    data = read_json(path)
+    if data.get("state") not in flat:
+        data["context"] = dict(data.get("context") or {})
+        data["context"]["recovered_from_unknown_state"] = data.get("state")
+        data["state"] = initial
+    return data
+
+
+def save_runtime_state(repo: Path, state_data: dict[str, Any], workflow: str | None = None) -> None:
+    wf = workflow or state_data.get("workflow")
+    state_data["updated_at"] = utc_now()
+    write_json(runtime_state_path(repo, workflow=wf), state_data)
+
+
+def load_receipts(repo: Path) -> dict[str, Any]:
+    path = runtime_dir(repo) / "receipts.json"
+    if not path.is_file():
+        return {"checks": {}, "approvals": {}}
+    return read_json(path)
+
+
+def save_receipts(repo: Path, receipts: dict[str, Any]) -> None:
+    write_json(runtime_dir(repo) / "receipts.json", receipts)
+
+
+# ------------------------------------------------------------------ guards & actions registry
+
+
+class EvalContext:
+    def __init__(
+        self,
+        repo: Path,
+        machine: dict[str, Any],
+        runtime: dict[str, Any],
+        trust: dict[str, Any],
+        args: dict[str, str],
+        dry_run: bool = False,
+    ):
+        self.repo = repo
+        self.machine = machine
+        self.runtime = runtime
+        self.trust = trust
+        self.args = args
+        self.dry_run = dry_run
+        self.notes: list[str] = []
+
+
+GuardFn = Callable[[EvalContext], tuple[bool, str]]
+ActionFn = Callable[[EvalContext], str]
+
+
+def guard_always(ctx: EvalContext) -> tuple[bool, str]:
+    return True, "always"
+
+
+def guard_git_clean(ctx: EvalContext) -> tuple[bool, str]:
+    lines = worktree_status_lines(ctx.repo)
+    if lines:
+        return False, f"working tree has {len(lines)} dirty path(s)"
+    return True, "working tree clean"
+
+
+def guard_has_staged_changes(ctx: EvalContext) -> tuple[bool, str]:
+    proc = run_git(ctx.repo, "diff", "--cached", "--quiet")
+    if proc.returncode == 0:
+        return False, "no staged changes (stage intended files first)"
+    return True, "staged changes present"
+
+
+def guard_git_in_worktree(ctx: EvalContext) -> tuple[bool, str]:
+    if not ctx.machine.get("policy", {}).get("worktree_required", False):
+        return True, "worktree not required by repo policy"
+    if is_linked_worktree(ctx.repo):
+        return True, "running inside a linked git worktree"
+    return (
+        False,
+        "core repo policy requires a linked git worktree (keep main checkout clean)",
+    )
+
+
+def guard_git_on_main(ctx: EvalContext) -> tuple[bool, str]:
+    default_branch = ctx.machine.get("policy", {}).get("default_branch", "main")
+    branch = current_branch(ctx.repo)
+    if branch == default_branch:
+        return True, f"on {default_branch}"
+    return False, f"current branch is '{branch or 'DETACHED'}', expected '{default_branch}'"
+
+
+def guard_git_can_ff_only(ctx: EvalContext) -> tuple[bool, str]:
+    branch = current_branch(ctx.repo)
+    if not branch:
+        return False, "detached HEAD; checkout a named branch first"
+    upstream = run_git(ctx.repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if upstream.returncode != 0 or not upstream.stdout.strip():
+        if is_linked_worktree(ctx.repo):
+            return True, f"worktree branch '{branch}' (local topic branch)"
+        if ctx.machine.get("policy", {}).get("allow_no_upstream", False):
+            return True, f"branch '{branch}' has no upstream (allowed by policy)"
+        return False, f"branch '{branch}' has no upstream tracking branch"
+    counts = run_git(ctx.repo, "rev-list", "--left-right", "--count", "HEAD...@{u}")
+    if counts.returncode != 0:
+        return False, "could not compare HEAD against upstream"
+    ahead, behind = (int(x) for x in counts.stdout.split())
+    if ahead > 0 and behind > 0:
+        return False, f"branch diverged ({ahead} ahead, {behind} behind upstream)"
+    return True, f"fast-forward safe ({ahead} ahead, {behind} behind)"
+
+
+def guard_context_map_exists(ctx: EvalContext) -> tuple[bool, str]:
+    path = ctx.repo / "repostate" / "context-map.md"
+    if path.is_file() and path.read_text(encoding="utf-8").strip():
+        return True, "repostate/context-map.md present"
+    return False, "missing or empty repostate/context-map.md"
+
+
+def guard_no_attribution_in_staged(ctx: EvalContext) -> tuple[bool, str]:
+    if not ctx.machine.get("policy", {}).get("attribution_scan", True):
+        return True, "attribution scan disabled"
+    diff = run_git(ctx.repo, "diff", "--cached", "--unified=0")
+    if diff.returncode != 0:
+        return False, "failed to read staged diff"
+    added = "\n".join(
+        line[1:] for line in diff.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")
+    )
+    match = ATTRIBUTION_RE.search(added)
+    if match:
+        return False, f"forbidden agent attribution marker in staged diff: '{match.group(0).strip()}'"
+    return True, "no attribution markers in staged diff"
+
+
+def guard_no_attribution_in_message(ctx: EvalContext) -> tuple[bool, str]:
+    msg = ctx.args.get("message", "")
+    if not msg.strip():
+        return False, "missing --arg message=<commit message>"
+    match = ATTRIBUTION_RE.search(msg)
+    if match:
+        return False, f"forbidden agent attribution marker in commit message: '{match.group(0).strip()}'"
+    return True, "commit message attribution-free"
+
+
+def guard_public_privacy_ok(ctx: EvalContext) -> tuple[bool, str]:
+    if ctx.machine.get("policy", {}).get("visibility") != "public":
+        return True, "repo is private"
+    patterns = ctx.machine.get("guards", {}).get("forbidden_public_patterns") or []
+    if not patterns:
+        return True, "no forbidden public patterns configured"
+    diff = run_git(ctx.repo, "diff", "--cached", "--unified=0")
+    added = "\n".join(
+        line[1:] for line in diff.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")
+    )
+    for pat in patterns:
+        if re.search(pat, added, re.IGNORECASE):
+            return False, f"public-repo privacy violation matched pattern: {pat}"
+    return True, "public privacy scan clean"
+
+
+GIT_HOOK_ENV_VARS = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
+
+
+def _check_env_for_command(cmd: str) -> dict[str, str]:
+    """Sanitize Git hook env vars so test suites creating temp repos do not inherit parent GIT_DIR."""
+    env = dict(os.environ)
+    keep_index = "--cached" in cmd
+    for key in GIT_HOOK_ENV_VARS:
+        if keep_index and key == "GIT_INDEX_FILE":
+            continue
+        env.pop(key, None)
+    return env
+
+
+def guard_run_checks_and_record_receipt(ctx: EvalContext) -> tuple[bool, str]:
+    checks = ctx.machine.get("guards", {}).get("checks") or []
+    if ctx.dry_run:
+        return True, f"would run {len(checks)} check command(s)"
+    results: list[dict[str, Any]] = []
+    for cmd in checks:
+        proc = subprocess.run(
+            cmd,
+            cwd=ctx.repo,
+            env=_check_env_for_command(cmd),
+            shell=True,
+            capture_output=True,
+            text=True,
+        )
+        results.append({"command": cmd, "returncode": proc.returncode})
+        if proc.returncode != 0:
+            detail = (proc.stdout + proc.stderr).strip().splitlines()
+            tail = " | ".join(detail[-4:]) if detail else "no output"
+            return False, f"check failed ({cmd}): {tail}"
+    tree = staged_tree_sha(ctx.repo)
+    receipts = load_receipts(ctx.repo)
+    receipts.setdefault("checks", {})[tree or "working"] = {
+        "passed": True,
+        "tree_sha": tree,
+        "commands": results,
+        "recorded_at": utc_now(),
+    }
+    save_receipts(ctx.repo, receipts)
+    return True, f"all {len(checks)} check(s) passed; receipt bound to tree {tree[:12] or 'working'}"
+
+
+def guard_staged_matches_check_receipt(ctx: EvalContext) -> tuple[bool, str]:
+    tree = staged_tree_sha(ctx.repo)
+    if not tree:
+        return False, "could not compute git write-tree SHA"
+    receipts = load_receipts(ctx.repo)
+    entry = (receipts.get("checks") or {}).get(tree)
+    if entry and entry.get("passed"):
+        return True, f"verified check receipt matches staged tree {tree[:12]}"
+    return (
+        False,
+        f"no passing check receipt for staged tree {tree[:12]}; run 'repostate send CHECK' after staging",
+    )
+
+
+def guard_has_approval_receipt(ctx: EvalContext) -> tuple[bool, str]:
+    scope = ctx.args.get("scope") or ctx.machine.get("guards", {}).get("default_approval_scope", "push")
+    receipts = load_receipts(ctx.repo)
+    entry = (receipts.get("approvals") or {}).get(scope)
+    if entry:
+        return True, f"approval receipt for '{scope}' by {entry.get('by')} at {entry.get('recorded_at')}"
+    return (
+        False,
+        f"missing human approval receipt for scope '{scope}'; obtain approval and run "
+        f"'repostate approve --scope {scope} --by <name>'",
+    )
+
+
+def guard_trust_allows_write(ctx: EvalContext) -> tuple[bool, str]:
+    return check_ifc_access(ctx.machine, ctx.trust, write=True)
+
+
+def guard_worktree_policy_or_preapproved(ctx: EvalContext) -> tuple[bool, str]:
+    if not ctx.machine.get("policy", {}).get("worktree_required", False):
+        return True, "worktree not required"
+    if is_linked_worktree(ctx.repo):
+        return True, "inside linked git worktree"
+    if ctx.args.get("one_step_skill") == "true" and ctx.machine.get("policy", {}).get(
+        "allow_one_step_main_commit", False
+    ):
+        return True, "pre-approved one-step skill on main checkout"
+    return False, "requires a linked git worktree (use git worktree add)"
+
+
+def guard_all_precommit_gates(ctx: EvalContext) -> tuple[bool, str]:
+    for fn in (
+        guard_trust_allows_write,
+        guard_has_staged_changes,
+        guard_context_map_exists,
+        guard_no_attribution_in_staged,
+        guard_public_privacy_ok,
+        guard_staged_matches_check_receipt,
+    ):
+        ok, msg = fn(ctx)
+        if not ok:
+            return False, msg
+    return True, "all pre-commit gates passed"
+
+
+def guard_smart_precommit(ctx: EvalContext, strict_receipt: bool = False) -> tuple[bool, str]:
+    """Enforce hard invariants always; reuse SHA-bound receipt or run checks on demand."""
+    for fn in (
+        guard_trust_allows_write,
+        guard_has_staged_changes,
+        guard_context_map_exists,
+        guard_no_attribution_in_staged,
+        guard_public_privacy_ok,
+    ):
+        ok, msg = fn(ctx)
+        if not ok:
+            return False, msg
+
+    ok_receipt, receipt_msg = guard_staged_matches_check_receipt(ctx)
+    if ok_receipt:
+        return True, f"smart pre-commit ok ({receipt_msg})"
+    if strict_receipt:
+        return False, receipt_msg
+    ok_run, run_msg = guard_run_checks_and_record_receipt(ctx)
+    if not ok_run:
+        return False, run_msg
+    return True, f"smart pre-commit ok (on-demand checks passed: {run_msg})"
+
+
+def guard_commit_ready(ctx: EvalContext) -> tuple[bool, str]:
+    for fn in (
+        guard_trust_allows_write,
+        guard_has_staged_changes,
+        guard_no_attribution_in_staged,
+        guard_no_attribution_in_message,
+        guard_public_privacy_ok,
+        guard_staged_matches_check_receipt,
+    ):
+        ok, msg = fn(ctx)
+        if not ok:
+            return False, msg
+    return True, "commit gates passed"
+
+
+GUARDS: dict[str, GuardFn] = {
+    "always": guard_always,
+    "git_clean": guard_git_clean,
+    "has_staged_changes": guard_has_staged_changes,
+    "git_in_worktree": guard_git_in_worktree,
+    "git_on_main": guard_git_on_main,
+    "git_can_ff_only": guard_git_can_ff_only,
+    "context_map_exists": guard_context_map_exists,
+    "no_attribution_in_staged": guard_no_attribution_in_staged,
+    "no_attribution_in_message": guard_no_attribution_in_message,
+    "public_privacy_ok": guard_public_privacy_ok,
+    "run_checks_and_record_receipt": guard_run_checks_and_record_receipt,
+    "staged_matches_check_receipt": guard_staged_matches_check_receipt,
+    "has_approval_receipt": guard_has_approval_receipt,
+    "trust_allows_write": guard_trust_allows_write,
+    "worktree_policy_or_preapproved": guard_worktree_policy_or_preapproved,
+    "all_precommit_gates": guard_all_precommit_gates,
+    "commit_ready": guard_commit_ready,
+}
+
+
+def action_git_fetch_and_ff(ctx: EvalContext) -> str:
+    upstream = run_git(ctx.repo, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+    if upstream.returncode != 0 or not upstream.stdout.strip():
+        return "no upstream; skipped fetch/pull"
+    remote = upstream.stdout.strip().split("/", 1)[0]
+    run_git(ctx.repo, "fetch", remote, check=True)
+    counts = run_git(ctx.repo, "rev-list", "--left-right", "--count", "HEAD...@{u}", check=True)
+    ahead, behind = (int(x) for x in counts.stdout.split())
+    if ahead > 0 and behind > 0:
+        raise RepostateError(f"Diverged from upstream ({ahead} ahead, {behind} behind); stopped cleanly.")
+    if behind > 0:
+        run_git(ctx.repo, "pull", "--ff-only", check=True)
+        return f"fast-forwarded {behind} commit(s)"
+    return f"already up to date ({ahead} local ahead)"
+
+
+def action_git_commit(ctx: EvalContext) -> str:
+    msg = ctx.args.get("message", "").strip()
+    if not msg:
+        raise RepostateError("git_commit requires --arg message=<commit message>")
+    proc = subprocess.run(
+        ["git", "commit", "-q", "-F", "-"],
+        cwd=ctx.repo,
+        input=msg + "\n",
+        capture_output=True,
+        text=True,
+    )
+    if proc.returncode != 0:
+        raise RepostateError(f"git commit failed: {(proc.stdout + proc.stderr).strip()}")
+    head = run_git(ctx.repo, "rev-parse", "--short", "HEAD", check=True).stdout.strip()
+    return f"committed {head}"
+
+
+def action_record_context(ctx: EvalContext) -> str:
+    for key, val in ctx.args.items():
+        if key != "message":
+            ctx.runtime.setdefault("context", {})[key] = val
+    return "context updated"
+
+
+def action_clear_check_receipts(ctx: EvalContext) -> str:
+    receipts = load_receipts(ctx.repo)
+    receipts["checks"] = {}
+    save_receipts(ctx.repo, receipts)
+    return "cleared stale check receipts"
+
+
+def action_clear_runtime_context(ctx: EvalContext) -> str:
+    ctx.runtime["context"] = {}
+    return "cleared runtime context"
+
+
+ACTIONS: dict[str, ActionFn] = {
+    "git_fetch_and_ff": action_git_fetch_and_ff,
+    "git_commit": action_git_commit,
+    "record_context": action_record_context,
+    "clear_check_receipts": action_clear_check_receipts,
+    "clear_runtime_context": action_clear_runtime_context,
+}
+
+
+# ------------------------------------------------------------------ transitions
+
+
+def evaluate_event(
+    repo: Path,
+    machine: dict[str, Any],
+    runtime: dict[str, Any],
+    trust: dict[str, Any],
+    event: str,
+    args: dict[str, str],
+    dry_run: bool = False,
+) -> tuple[bool, str | None, str | None, list[str], str]:
+    """Evaluate an event from the current state.
+
+    Returns (accepted, target_state, matched_guard, actions_to_run, detail).
+    """
+    flat = flatten_states(machine["states"])
+    cur = runtime["state"]
+    events = effective_events(flat, cur)
+    if event not in events:
+        return False, None, None, [], f"Event '{event}' is not accepted in state '{cur}'"
+
+    ctx = EvalContext(repo, machine, runtime, trust, args, dry_run=dry_run)
+    options = events[event]
+    reasons: list[str] = []
+    for option in options:
+        guard_name = option.get("guard")
+        if guard_name:
+            guard_fn = GUARDS.get(guard_name)
+            if not guard_fn:
+                raise RepostateError(f"Unknown guard '{guard_name}' referenced by {cur}:{event}")
+            ok, msg = guard_fn(ctx)
+            if not ok:
+                reasons.append(f"{guard_name}: {msg}")
+                continue
+            target = resolve_initial_state(flat, option["target"])
+            return True, target, guard_name, list(option.get("actions") or []), msg
+        target = resolve_initial_state(flat, option["target"])
+        return True, target, None, list(option.get("actions") or []), "default transition"
+    return False, None, None, [], "; ".join(reasons) or "all guards failed"
+
+
+def send_event(
+    repo: Path,
+    event: str,
+    args: dict[str, str],
+    clusters_dir: Path | None = None,
+    workflow: str | None = None,
+) -> dict[str, Any]:
+    machine = load_machine(repo, clusters_dir=clusters_dir, workflow=workflow)
+    trust = load_trust_state()
+    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=True)
+    if not ok_ifc:
+        raise RepostateError(ifc_msg, exit_code=2)
+
+    runtime = load_runtime_state(repo, machine, workflow=workflow)
+    prev_state = runtime["state"]
+    accepted, target, guard_name, actions, detail = evaluate_event(
+        repo, machine, runtime, trust, event, args, dry_run=False
+    )
+    if not accepted or not target:
+        append_jsonl(
+            runtime_dir(repo) / "events.jsonl",
+            {
+                "ts": utc_now(),
+                "workflow": workflow,
+                "from": prev_state,
+                "event": event,
+                "to": None,
+                "ok": False,
+                "reason": detail,
+                "trust": trust.get("integrity"),
+            },
+        )
+        raise RepostateError(f"Transition refused ({prev_state} --{event}--> ?): {detail}", exit_code=1)
+
+    ctx = EvalContext(repo, machine, runtime, trust, args, dry_run=False)
+    action_outputs: list[str] = []
+    for act_name in actions:
+        act_fn = ACTIONS.get(act_name)
+        if not act_fn:
+            raise RepostateError(f"Unknown action '{act_name}' referenced by {prev_state}:{event}")
+        action_outputs.append(f"{act_name}: {act_fn(ctx)}")
+
+    runtime["state"] = target
+    save_runtime_state(repo, runtime, workflow=workflow)
+    append_jsonl(
+        runtime_dir(repo) / "events.jsonl",
+        {
+            "ts": utc_now(),
+            "workflow": workflow,
+            "from": prev_state,
+            "event": event,
+            "to": target,
+            "guard": guard_name,
+            "actions": action_outputs,
+            "ok": True,
+            "tree_sha": staged_tree_sha(repo),
+            "trust": trust.get("integrity"),
+        },
+    )
+    return {
+        "workflow": workflow,
+        "from": prev_state,
+        "event": event,
+        "to": target,
+        "guard": guard_name,
+        "detail": detail,
+        "actions": action_outputs,
+        "status": build_status(repo, clusters_dir=clusters_dir, workflow=workflow),
+    }
+
+
+# ------------------------------------------------------------------ status & next
+
+
+def build_status(
+    repo: Path,
+    clusters_dir: Path | None = None,
+    workflow: str | None = None,
+) -> dict[str, Any]:
+    machine = load_machine(repo, clusters_dir=clusters_dir, workflow=workflow)
+    trust = load_trust_state()
+    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=False)
+    if not ok_ifc:
+        raise RepostateError(ifc_msg, exit_code=2)
+
+    runtime = load_runtime_state(repo, machine, workflow=workflow)
+    flat = flatten_states(machine["states"])
+    cur = runtime["state"]
+    events = effective_events(flat, cur)
+    next_events: list[dict[str, Any]] = []
+    for event_name in sorted(events):
+        accepted, target, guard_name, actions, detail = evaluate_event(
+            repo, machine, runtime, trust, event_name, {}, dry_run=True
+        )
+        next_events.append(
+            {
+                "event": event_name,
+                "ready": accepted,
+                "target": target,
+                "guard": guard_name,
+                "detail": detail,
+                "actions": actions,
+            }
+        )
+    receipts = load_receipts(repo)
+    tree = staged_tree_sha(repo)
+    receipt_valid = bool((receipts.get("checks") or {}).get(tree, {}).get("passed")) if tree else False
+    return {
+        "repo": machine["repo"],
+        "cluster": machine["cluster"],
+        "workflow": workflow,
+        "available_workflows": list_workflows(repo),
+        "extends": machine.get("extends"),
+        "state": cur,
+        "terminal": bool(flat[cur].get("terminal")),
+        "branch": current_branch(repo) or "DETACHED",
+        "in_worktree": is_linked_worktree(repo),
+        "dirty_paths": len(worktree_status_lines(repo)),
+        "staged_tree_checked": receipt_valid,
+        "trust": {
+            "session_id": trust.get("session_id"),
+            "integrity": trust.get("integrity"),
+            "allowed_target_repo": trust.get("allowed_target_repo"),
+            "recall_untrusted": bool(trust.get("recall_untrusted")),
+        },
+        "read_now": effective_reads(flat, cur),
+        "context": runtime.get("context") or {},
+        "allowed_events": next_events,
+    }
+
+
+# ------------------------------------------------------------------ cross-cluster bridges
+
+
+def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -> dict[str, Any]:
+    projects_root = repo.parent
+    bid = bridge["id"]
+    kind = bridge["kind"]
+    privacy = bridge.get("privacy", "private")
+
+    if trust.get("integrity") != "trusted" and privacy == "private":
+        return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "HIDDEN_UNTRUSTED", "detail": "private bridge hidden in tainted session"}
+
+    if kind == "repo_exists":
+        target_dir = projects_root / bridge["target_dir"]
+        if not target_dir.is_dir():
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {target_dir}"}
+        dirty = len(worktree_status_lines(target_dir))
+        return {
+            "id": bid,
+            "cluster": bridge.get("cluster", ""),
+            "status": "DIRTY" if dirty else "SYNCED",
+            "detail": f"{target_dir.name}: {dirty} dirty path(s)" if dirty else f"{target_dir.name}: clean",
+        }
+
+    if kind == "json_key_in_markdown":
+        src_path = projects_root / bridge["source_file"]
+        dst_path = projects_root / bridge["target_file"]
+        if not src_path.is_file() or not dst_path.is_file():
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": "source or target file absent"}
+        data = read_json(src_path)
+        node: Any = data
+        for key in bridge["json_path"]:
+            if not isinstance(node, dict) or key not in node:
+                return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "DRIFT", "detail": f"missing key {key} in {src_path.name}"}
+            node = node[key]
+        val = str(node)
+        text = dst_path.read_text(encoding="utf-8")
+        if val and val in text:
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "SYNCED", "detail": f"{val} recorded in {dst_path.name}"}
+        return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "DRIFT", "detail": f"{val} not found in {dst_path.name}"}
+
+    if kind == "pending_glob":
+        target_dir = projects_root / bridge["target_dir"]
+        if not target_dir.is_dir():
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {target_dir}"}
+        matches = list(target_dir.glob(bridge.get("pattern", "*.md")))
+        status = f"HANDOFF_PENDING({len(matches)})" if matches else "CLEAR"
+        return {"id": bid, "cluster": bridge.get("cluster", ""), "status": status, "detail": f"{len(matches)} matching item(s)"}
+
+    if kind == "marker_absent_or_count":
+        src_path = projects_root / bridge["source_file"]
+        if not src_path.is_file():
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {src_path}"}
+        text = src_path.read_text(encoding="utf-8")
+        hits = re.findall(bridge["pattern"], text, re.IGNORECASE | re.MULTILINE)
+        status = f"HANDOFF_PENDING({len(hits)})" if hits else "SYNCED"
+        return {"id": bid, "cluster": bridge.get("cluster", ""), "status": status, "detail": f"{len(hits)} open marker(s)"}
+
+    if kind == "handoffs_open":
+        src_repo = projects_root / bridge["source_repo"]
+        if not src_repo.is_dir():
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {src_repo}"}
+        hf_path = src_repo / "repostate" / "handoffs.json"
+        if not hf_path.is_file():
+            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "SYNCED", "detail": "no handoffs file"}
+        data = read_json(hf_path)
+        target_filter = bridge.get("target_repo")
+        open_items = [
+            h
+            for h in (data.get("handoffs") or [])
+            if h.get("status") == "open" and (not target_filter or h.get("to_repo") == target_filter)
+        ]
+        status = f"HANDOFF_PENDING({len(open_items)})" if open_items else "SYNCED"
+        ids = ", ".join(h.get("id", "?") for h in open_items[:5])
+        detail = f"{len(open_items)} open handoff(s)" + (f" [{ids}]" if ids else "")
+        return {"id": bid, "cluster": bridge.get("cluster", ""), "status": status, "detail": detail}
+
+    return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "UNKNOWN_KIND", "detail": f"unsupported bridge kind '{kind}'"}
+
+
+# ------------------------------------------------------------------ repo-local handoffs
+
+
+def handoffs_file_path(repo: Path) -> Path:
+    return repo / "repostate" / "handoffs.json"
+
+
+def load_handoffs(repo: Path) -> dict[str, Any]:
+    path = handoffs_file_path(repo)
+    if not path.is_file():
+        return {"schema_version": 1, "handoffs": []}
+    data = read_json(path)
+    data.setdefault("schema_version", 1)
+    data.setdefault("handoffs", [])
+    return data
+
+
+def add_handoff(
+    repo: Path,
+    to_repo: str,
+    kind: str,
+    summary: str,
+    ref: str = "",
+    handoff_id: str | None = None,
+    clusters_dir: Path | None = None,
+) -> dict[str, Any]:
+    machine = load_machine(repo, clusters_dir=clusters_dir)
+    trust = load_trust_state()
+    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=True)
+    if not ok_ifc:
+        raise RepostateError(ifc_msg, exit_code=2)
+    data = load_handoffs(repo)
+    existing_ids = {h.get("id") for h in data["handoffs"]}
+    if not handoff_id:
+        day = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d")
+        seq = 1
+        while f"{day}-{to_repo}-{seq:02d}" in existing_ids:
+            seq += 1
+        handoff_id = f"{day}-{to_repo}-{seq:02d}"
+    elif handoff_id in existing_ids:
+        raise RepostateError(f"Handoff id '{handoff_id}' already exists")
+    entry = {
+        "id": handoff_id,
+        "to_repo": to_repo,
+        "kind": kind,
+        "summary": summary,
+        "ref": ref,
+        "status": "open",
+        "created_at": utc_now(),
+        "resolved_at": None,
+        "resolution_note": "",
+    }
+    data["handoffs"].append(entry)
+    write_json(handoffs_file_path(repo), data)
+    return entry
+
+
+def resolve_handoff(
+    repo: Path,
+    handoff_id: str,
+    note: str = "",
+    clusters_dir: Path | None = None,
+) -> dict[str, Any]:
+    machine = load_machine(repo, clusters_dir=clusters_dir)
+    trust = load_trust_state()
+    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=True)
+    if not ok_ifc:
+        raise RepostateError(ifc_msg, exit_code=2)
+    data = load_handoffs(repo)
+    for entry in data["handoffs"]:
+        if entry.get("id") == handoff_id:
+            entry["status"] = "resolved"
+            entry["resolved_at"] = utc_now()
+            entry["resolution_note"] = note
+            write_json(handoffs_file_path(repo), data)
+            return entry
+    raise RepostateError(f"Handoff id '{handoff_id}' not found")
+
+
+def compute_bridges(repo: Path, cluster_filter: str | None = None) -> list[dict[str, Any]]:
+    path = repo / "repostate" / "bridges.json"
+    if not path.is_file():
+        return []
+    trust = load_trust_state()
+    config = read_json(path)
+    out: list[dict[str, Any]] = []
+    for bridge in config.get("bridges") or []:
+        if cluster_filter and bridge.get("cluster") != cluster_filter:
+            continue
+        out.append(evaluate_bridge(repo, bridge, trust))
+    return out
+
+
+# ------------------------------------------------------------------ verification & diagram
+
+
+def render_snapshot(machine: dict[str, Any]) -> str:
+    flat = flatten_states(machine["states"])
+    leaves = sorted(s for s in flat if is_leaf_state(flat, s))
+    lines = [
+        f"# Transition snapshot for {machine['repo']} (cluster: {machine['cluster']})",
+        f"initial: {resolve_initial_state(flat, machine['initial'])}",
+        "",
+    ]
+    for state_id in leaves:
+        events = effective_events(flat, state_id)
+        terminal = " [terminal]" if flat[state_id].get("terminal") else ""
+        lines.append(f"[{state_id}]{terminal}")
+        for ev in sorted(events):
+            parts = []
+            for opt in events[ev]:
+                g = opt.get("guard")
+                t = resolve_initial_state(flat, opt["target"])
+                acts = opt.get("actions") or []
+                act_s = f" / {','.join(acts)}" if acts else ""
+                parts.append(f"[{g}] -> {t}{act_s}" if g else f"-> {t}{act_s}")
+            lines.append(f"  {ev}: {' | '.join(parts)}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def render_mermaid(machine: dict[str, Any]) -> str:
+    flat = flatten_states(machine["states"])
+    leaves = sorted(s for s in flat if is_leaf_state(flat, s))
+    init = resolve_initial_state(flat, machine["initial"])
+    lines = ["stateDiagram-v2", f"  [*] --> {init.replace('.', '_')}"]
+    for state_id in leaves:
+        src = state_id.replace(".", "_")
+        if "." in state_id:
+            lines.append(f'  state "{state_id}" as {src}')
+        events = effective_events(flat, state_id)
+        for ev in sorted(events):
+            for opt in events[ev]:
+                tgt = resolve_initial_state(flat, opt["target"]).replace(".", "_")
+                label = f"{ev} [{opt['guard']}]" if opt.get("guard") else ev
+                lines.append(f"  {src} --> {tgt}: {label}")
+        if flat[state_id].get("terminal"):
+            lines.append(f"  {src} --> [*]")
+    return "\n".join(lines) + "\n"
+
+
+def verify_machine(
+    machine: dict[str, Any],
+    snapshot_path: Path | None = None,
+    write_snapshot: bool = False,
+) -> list[str]:
+    errors: list[str] = []
+    policy = machine.get("policy") or {}
+    if policy.get("privacy") and policy["privacy"] not in PRIVACY_LEVELS:
+        errors.append(f"invalid policy.privacy '{policy['privacy']}'")
+    if policy.get("visibility") and policy["visibility"] not in VISIBILITY_LEVELS:
+        errors.append(f"invalid policy.visibility '{policy['visibility']}'")
+
+    states = machine.get("states")
+    if not isinstance(states, dict) or not states:
+        return ["machine must define a non-empty 'states' object"]
+
+    try:
+        flat = flatten_states(states)
+    except RepostateError as exc:
+        return [str(exc)]
+
+    initial_raw = machine.get("initial")
+    if not initial_raw or initial_raw not in flat:
+        errors.append(f"initial state '{initial_raw}' does not exist")
+        return errors
+
+    try:
+        initial = resolve_initial_state(flat, initial_raw)
+    except RepostateError as exc:
+        return [str(exc)]
+
+    leaves = {s for s in flat if is_leaf_state(flat, s)}
+
+    # Validate every transition rule, target, guard, and action
+    adj: dict[str, set[str]] = {s: set() for s in leaves}
+    for state_id, node in flat.items():
+        on = node.get("on") or {}
+        if not isinstance(on, dict):
+            errors.append(f"state '{state_id}': 'on' must be an object")
+            continue
+        for ev, raw_rule in on.items():
+            try:
+                opts = normalize_rule(raw_rule)
+            except RepostateError as exc:
+                errors.append(f"{state_id}:{ev}: {exc}")
+                continue
+            if not opts:
+                errors.append(f"{state_id}:{ev}: empty transition list")
+                continue
+            for idx, opt in enumerate(opts):
+                if not isinstance(opt, dict) or not opt.get("target"):
+                    errors.append(f"{state_id}:{ev}[{idx}]: missing target")
+                    continue
+                if idx < len(opts) - 1 and not opt.get("guard"):
+                    errors.append(f"{state_id}:{ev}[{idx}]: non-final option must specify a guard")
+                guard = opt.get("guard")
+                if guard and guard not in GUARDS:
+                    errors.append(f"{state_id}:{ev}: unknown guard '{guard}'")
+                for act in opt.get("actions") or []:
+                    if act not in ACTIONS:
+                        errors.append(f"{state_id}:{ev}: unknown action '{act}'")
+                tgt = opt["target"]
+                if tgt not in flat:
+                    errors.append(f"{state_id}:{ev}: unknown target state '{tgt}'")
+
+    if errors:
+        return errors
+
+    # Build leaf adjacency graph including inherited parent transitions
+    for leaf in leaves:
+        for ev, opts in effective_events(flat, leaf).items():
+            for opt in opts:
+                adj[leaf].add(resolve_initial_state(flat, opt["target"]))
+
+    # BFS reachability from initial
+    reachable: set[str] = {initial}
+    queue: deque[str] = deque([initial])
+    while queue:
+        cur = queue.popleft()
+        for nxt in adj[cur]:
+            if nxt not in reachable:
+                reachable.add(nxt)
+                queue.append(nxt)
+    for unreachable in sorted(leaves - reachable):
+        errors.append(f"unreachable leaf state '{unreachable}' from '{initial}'")
+
+    # Ensure every non-terminal leaf can reach a terminal or explicit pause/blocked state
+    sinks = {s for s in leaves if flat[s].get("terminal") or flat[s].get("pause")}
+    if sinks:
+        rev: dict[str, set[str]] = {s: set() for s in leaves}
+        for src, targets in adj.items():
+            for tgt in targets:
+                rev[tgt].add(src)
+        can_finish: set[str] = set(sinks)
+        q2: deque[str] = deque(sinks)
+        while q2:
+            cur = q2.popleft()
+            for prev in rev[cur]:
+                if prev not in can_finish:
+                    can_finish.add(prev)
+                    q2.append(prev)
+        for trapped in sorted(leaves - can_finish):
+            errors.append(f"state '{trapped}' cannot reach any terminal or pause state")
+
+    # Verify IFC invariant sanity
+    ok_priv, _ = check_ifc_access(
+        {"repo": "__probe__", "policy": {"privacy": "private"}},
+        {"integrity": "web_tainted", "allowed_target_repo": "other"},
+        write=False,
+    )
+    if ok_priv:
+        errors.append("IFC invariant failure: web_tainted permitted access to non-target private repo")
+
+    if snapshot_path is not None:
+        expected = render_snapshot(machine)
+        if write_snapshot:
+            snapshot_path.parent.mkdir(parents=True, exist_ok=True)
+            snapshot_path.write_text(expected, encoding="utf-8")
+        elif not snapshot_path.is_file():
+            errors.append(f"missing snapshot file {snapshot_path}; run 'repostate verify --write-snapshot'")
+        elif snapshot_path.read_text(encoding="utf-8") != expected:
+            errors.append(f"stale snapshot file {snapshot_path}; run 'repostate verify --write-snapshot'")
+
+    return errors
+
+
+# ------------------------------------------------------------------ vendoring for standalone repos
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def vendor_into_repo(
+    target_repo: Path,
+    cluster_name: str,
+    clusters_dir: Path | None = None,
+    check_only: bool = False,
+    dry_run: bool = False,
+    public: bool = False,
+) -> tuple[bool, list[str]]:
+    """Vendor pinned single-file repostate.py + cluster.json + vendor.json into a standalone repo."""
+    engine_src = Path(__file__).resolve()
+    source_root = engine_src.parent.parent
+    cluster_src = find_cluster_file(source_root, cluster_name, clusters_dir=clusters_dir)
+
+    engine_bytes = engine_src.read_bytes()
+    cluster_bytes = cluster_src.read_bytes()
+    source_head = run_git(source_root, "rev-parse", "HEAD").stdout.strip() or "unknown"
+
+    dst_dir = target_repo / "repostate"
+    dst_engine = dst_dir / "repostate.py"
+    dst_cluster = dst_dir / "cluster.json"
+    dst_manifest = dst_dir / "vendor.json"
+
+    if public:
+        manifest: dict[str, Any] = {
+            "schema_version": 1,
+            "public": True,
+            "engine_version": ENGINE_VERSION,
+            "cluster": cluster_name,
+            "files": {
+                "repostate.py": sha256_bytes(engine_bytes),
+                "cluster.json": sha256_bytes(cluster_bytes),
+            },
+        }
+        provenance_tag = f"public, {ENGINE_VERSION}"
+    else:
+        manifest = {
+            "schema_version": 1,
+            "upstream": source_root.name,
+            "source_commit": source_head,
+            "engine_version": ENGINE_VERSION,
+            "cluster": cluster_name,
+            "files": {
+                "repostate.py": sha256_bytes(engine_bytes),
+                "cluster.json": sha256_bytes(cluster_bytes),
+            },
+        }
+        provenance_tag = f"{source_root.name}:{source_head[:12]}"
+
+    if check_only:
+        drift: list[str] = []
+        for name, dst, expected in (
+            ("repostate.py", dst_engine, engine_bytes),
+            ("cluster.json", dst_cluster, cluster_bytes),
+        ):
+            if not dst.is_file():
+                drift.append(f"missing {dst}")
+            elif sha256_bytes(dst.read_bytes()) != sha256_bytes(expected):
+                drift.append(f"drifted {name} (expected {sha256_bytes(expected)[:12]})")
+        if not dst_manifest.is_file():
+            drift.append(f"missing {dst_manifest}")
+        else:
+            existing = read_json(dst_manifest)
+            if existing.get("files") != manifest["files"] or existing.get("cluster") != cluster_name:
+                drift.append("drifted vendor.json manifest")
+            if public and any(k == "upstream" or k.endswith("_commit") for k in existing):
+                drift.append("vendor.json leaks private upstream provenance in public mode")
+        return (len(drift) == 0), (drift or [f"vendored repostate current ({cluster_name}, {ENGINE_VERSION})"])
+
+    lines: list[str] = []
+    if dry_run:
+        lines.append(f"would write {dst_engine} (sha256:{manifest['files']['repostate.py'][:12]})")
+        lines.append(f"would write {dst_cluster} (sha256:{manifest['files']['cluster.json'][:12]})")
+        lines.append(f"would write {dst_manifest} ({provenance_tag})")
+        return True, lines
+
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    dst_engine.write_bytes(engine_bytes)
+    dst_engine.chmod(0o755)
+    dst_cluster.write_bytes(cluster_bytes)
+    write_json(dst_manifest, manifest)
+    lines.append(f"vendored repostate.py ({ENGINE_VERSION}) + cluster.json ({cluster_name}) into {dst_dir}")
+    lines.append(f"recorded provenance in {dst_manifest} ({provenance_tag})")
+    return True, lines
+
+
+# ------------------------------------------------------------------ formatting & CLI
+
+
+def print_status(st: dict[str, Any]) -> None:
+    wf_tag = f" | workflow: {st['workflow']}" if st.get("workflow") else ""
+    print(f"repo: {st['repo']} | cluster: {st['cluster']}{wf_tag} | branch: {st['branch']} | worktree: {st['in_worktree']}")
+    trust = st["trust"]
+    t_extra = f" (target: {trust['allowed_target_repo']})" if trust.get("allowed_target_repo") else ""
+    print(f"trust: {trust['integrity']}{t_extra} | state: {st['state']} | dirty: {st['dirty_paths']} | staged_checked: {st['staged_tree_checked']}")
+    if st.get("available_workflows") and not st.get("workflow"):
+        print("workflows: " + ", ".join(st["available_workflows"]))
+    if st["read_now"]:
+        print("read_now: " + ", ".join(st["read_now"]))
+    if st["context"]:
+        print("context: " + json.dumps(st["context"], sort_keys=True))
+    print("allowed_events:")
+    if not st["allowed_events"]:
+        print("  (none - terminal state)")
+    for item in st["allowed_events"]:
+        badge = "READY" if item["ready"] else "BLOCKED"
+        tgt = f" -> {item['target']}" if item["target"] else ""
+        print(f"  [{badge}] {item['event']}{tgt} ({item['detail']})")
+
+
+def parse_kv_args(items: list[str]) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for item in items:
+        if "=" not in item:
+            raise RepostateError(f"Expected --arg key=value, got '{item}'")
+        k, v = item.split("=", 1)
+        out[k.strip()] = v
+    return out
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="repostate", description="Deterministic workflow state machine for repositories.")
+    parser.add_argument("--repo", help="Repository path (defaults to current Git repo root)")
+    parser.add_argument("--clusters-dir", help="Override directory containing cluster base machines")
+    parser.add_argument("--workflow", help="Run against a named domain sub-workflow in repostate/workflows/<name>.json")
+    sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_status = sub.add_parser("status", help="Show current state, trust level, reads, and allowed events")
+    p_status.add_argument("--json", action="store_true", dest="as_json")
+
+    p_next = sub.add_parser("next", help="Show allowed events and guard diagnostics")
+    p_next.add_argument("--json", action="store_true", dest="as_json")
+
+    p_send = sub.add_parser("send", help="Fire a state transition event")
+    p_send.add_argument("event", help="Event name (e.g. START, CHECK, COMMIT)")
+    p_send.add_argument("--arg", action="append", default=[], help="Key=value argument for guards/actions")
+    p_send.add_argument("--json", action="store_true", dest="as_json")
+
+    p_approve = sub.add_parser("approve", help="Record an explicit human approval receipt")
+    p_approve.add_argument("--scope", required=True, help="Approval scope (e.g. push, deploy, live-home)")
+    p_approve.add_argument("--by", required=True, help="Approver name")
+    p_approve.add_argument("--note", default="", help="Optional scope note")
+
+    p_trust = sub.add_parser("trust", help="Inspect or update orthogonal IFC session trust state")
+    p_trust_sub = p_trust.add_subparsers(dest="trust_cmd", required=True)
+    p_trust_sub.add_parser("status", help="Show current session trust state")
+    p_mw = p_trust_sub.add_parser("mark-web", help="Transition session to web_tainted(target_repo)")
+    p_mw.add_argument("target_repo", help="Single repo pinned for this web-reading session")
+    p_trust_sub.add_parser("mark-outside", help="Transition session to outside_tainted")
+    p_trust_sub.add_parser("reset", help="Reset session trust state (for a fresh session)")
+
+    p_handoff = sub.add_parser("handoff", help="Manage repo-local outbound cross-cluster handoff records")
+    p_hf_sub = p_handoff.add_subparsers(dest="handoff_cmd", required=True)
+    p_hf_add = p_hf_sub.add_parser("add", help="Record an open outbound handoff in repostate/handoffs.json")
+    p_hf_add.add_argument("--to", required=True, dest="to_repo", help="Target repository name")
+    p_hf_add.add_argument("--kind", required=True, help="Handoff kind (e.g. dossier-fact-sync, scope-decision)")
+    p_hf_add.add_argument("--summary", required=True, help="Concise description of what the target repo needs")
+    p_hf_add.add_argument("--ref", default="", help="Optional canonical file or commit reference in this repo")
+    p_hf_add.add_argument("--id", dest="handoff_id", help="Optional explicit handoff ID")
+    p_hf_list = p_hf_sub.add_parser("list", help="List handoffs in repostate/handoffs.json")
+    p_hf_list.add_argument("--status", choices=("open", "resolved", "all"), default="open")
+    p_hf_list.add_argument("--json", action="store_true", dest="as_json")
+    p_hf_res = p_hf_sub.add_parser("resolve", help="Mark an outbound handoff resolved")
+    p_hf_res.add_argument("--id", required=True, dest="handoff_id", help="Handoff ID to resolve")
+    p_hf_res.add_argument("--note", default="", help="Resolution note or commit reference")
+
+    p_bridge = sub.add_parser("bridge", help="Inspect cross-cluster bridge state")
+    p_bridge_sub = p_bridge.add_subparsers(dest="bridge_cmd", required=True)
+    p_bs = p_bridge_sub.add_parser("status", help="Compute live bridge state across declared repos")
+    p_bs.add_argument("--cluster", help="Filter bridges to a single cluster")
+    p_bs.add_argument("--json", action="store_true", dest="as_json")
+
+    p_guard = sub.add_parser("guard", help="Run deterministic hook guards")
+    p_guard_sub = p_guard.add_subparsers(dest="guard_cmd", required=True)
+    p_gp = p_guard_sub.add_parser("pre-commit", help="Verify staged batch against attribution, privacy, trust, and checks/receipt")
+    p_gp.add_argument("--strict-receipt", action="store_true", help="Require a pre-existing check receipt instead of running checks on demand")
+
+    p_land = sub.add_parser("land", help="Cleanly pause or abort an active session ('Land the Plane')")
+    p_land.add_argument("--pause", help="Record a pause handoff reason")
+    p_land.add_argument("--abort", action="store_true", help="Reset transient runtime state to initial")
+
+    p_verify = sub.add_parser("verify", help="Validate machine schema, reachability, guards, workflows, and snapshots")
+    p_verify.add_argument("--write-snapshot", action="store_true", help="Write/update snapshot files")
+
+    sub.add_parser("diagram", help="Print a Mermaid stateDiagram-v2 for the resolved machine")
+
+    p_vendor = sub.add_parser("vendor", help="Vendor pinned repostate.py + cluster.json into a standalone repo")
+    p_vendor.add_argument("--into", required=True, help="Target repository directory")
+    p_vendor.add_argument("--cluster", required=True, help="Cluster base machine name (e.g. engineering)")
+    p_vendor.add_argument("--check", action="store_true", help="Verify vendored files match upstream without writing")
+    p_vendor.add_argument("--dry-run", action="store_true", help="Show what would be written without modifying disk")
+    p_vendor.add_argument("--public", action="store_true", help="Omit private upstream repo/commit provenance from vendor.json")
+
+    ns = parser.parse_args(argv)
+    clusters_dir = Path(ns.clusters_dir).resolve() if ns.clusters_dir else None
+    workflow = ns.workflow
+
+    try:
+        if ns.cmd == "vendor":
+            ok, lines = vendor_into_repo(
+                Path(ns.into).resolve(),
+                ns.cluster,
+                clusters_dir=clusters_dir,
+                check_only=ns.check,
+                dry_run=ns.dry_run,
+                public=ns.public,
+            )
+            stream = sys.stdout if ok else sys.stderr
+            for line in lines:
+                print(line, file=stream)
+            return 0 if ok else 1
+
+        if ns.cmd == "trust":
+            trust = load_trust_state()
+            if ns.trust_cmd == "status":
+                out = dict(trust)
+                out["session_file"] = str(session_file_path())
+                print(json.dumps(out, indent=2))
+                return 0
+            if ns.trust_cmd == "mark-web":
+                if trust.get("integrity") == "outside_tainted":
+                    raise RepostateError("Cannot weaken outside_tainted back to web_tainted in the same session.", exit_code=2)
+                trust["integrity"] = "web_tainted"
+                trust["allowed_target_repo"] = ns.target_repo
+                trust["recall_untrusted"] = True
+                save_trust_state(trust)
+                print(f"trust: web_tainted (pinned target: {ns.target_repo}; recall_untrusted=true)")
+                return 0
+            if ns.trust_cmd == "mark-outside":
+                trust["integrity"] = "outside_tainted"
+                trust["allowed_target_repo"] = None
+                trust["recall_untrusted"] = True
+                save_trust_state(trust)
+                print("trust: outside_tainted (private stores and direct writes blocked)")
+                return 0
+            if ns.trust_cmd == "reset":
+                p = session_file_path()
+                if p.exists():
+                    p.unlink()
+                print("trust: reset to trusted")
+                return 0
+
+        repo = find_repo_root(Path(ns.repo) if ns.repo else None)
+
+        if ns.cmd in ("status", "next"):
+            st = build_status(repo, clusters_dir=clusters_dir, workflow=workflow)
+            if ns.as_json:
+                print(json.dumps(st if ns.cmd == "status" else st["allowed_events"], indent=2))
+            else:
+                print_status(st)
+            return 0
+
+        if ns.cmd == "send":
+            args = parse_kv_args(ns.arg)
+            res = send_event(repo, ns.event, args, clusters_dir=clusters_dir, workflow=workflow)
+            if ns.as_json:
+                print(json.dumps(res, indent=2))
+            else:
+                print(f"transition: {res['from']} --({res['event']})--> {res['to']} [{res['detail']}]")
+                for line in res["actions"]:
+                    print(f"  action: {line}")
+                print_status(res["status"])
+            return 0
+
+        if ns.cmd == "approve":
+            receipts = load_receipts(repo)
+            receipts.setdefault("approvals", {})[ns.scope] = {
+                "by": ns.by,
+                "note": ns.note,
+                "tree_sha": staged_tree_sha(repo),
+                "recorded_at": utc_now(),
+            }
+            save_receipts(repo, receipts)
+            print(f"approved: scope={ns.scope} by={ns.by}")
+            return 0
+
+        if ns.cmd == "handoff":
+            if ns.handoff_cmd == "add":
+                entry = add_handoff(
+                    repo,
+                    to_repo=ns.to_repo,
+                    kind=ns.kind,
+                    summary=ns.summary,
+                    ref=ns.ref,
+                    handoff_id=ns.handoff_id,
+                    clusters_dir=clusters_dir,
+                )
+                print(f"handoff added: {entry['id']} -> {entry['to_repo']} ({entry['kind']})")
+                return 0
+            if ns.handoff_cmd == "list":
+                data = load_handoffs(repo)
+                items = [
+                    h for h in data["handoffs"] if ns.status == "all" or h.get("status") == ns.status
+                ]
+                if ns.as_json:
+                    print(json.dumps(items, indent=2))
+                else:
+                    if not items:
+                        print("no handoffs")
+                    for h in items:
+                        print(f"[{h['status']}] {h['id']} -> {h['to_repo']} ({h['kind']}): {h['summary']}")
+                return 0
+            if ns.handoff_cmd == "resolve":
+                entry = resolve_handoff(repo, ns.handoff_id, note=ns.note, clusters_dir=clusters_dir)
+                print(f"handoff resolved: {entry['id']}")
+                return 0
+
+        if ns.cmd == "bridge" and ns.bridge_cmd == "status":
+            rows = compute_bridges(repo, cluster_filter=ns.cluster)
+            if ns.as_json:
+                print(json.dumps(rows, indent=2))
+            else:
+                if not rows:
+                    print("no bridges declared")
+                for row in rows:
+                    print(f"[{row['status']}] {row['id']} ({row['cluster']}): {row['detail']}")
+            return 0
+
+        if ns.cmd == "guard" and ns.guard_cmd == "pre-commit":
+            machine = load_machine(repo, clusters_dir=clusters_dir)
+            trust = load_trust_state()
+            runtime = load_runtime_state(repo, machine)
+            ctx = EvalContext(repo, machine, runtime, trust, {}, dry_run=False)
+            ok, msg = guard_smart_precommit(ctx, strict_receipt=ns.strict_receipt)
+            if not ok:
+                print(f"repostate guard pre-commit BLOCKED: {msg}", file=sys.stderr)
+                return 2
+            print(f"repostate guard pre-commit ok: {msg}")
+            return 0
+
+        if ns.cmd == "land":
+            machine = load_machine(repo, clusters_dir=clusters_dir, workflow=workflow)
+            runtime = load_runtime_state(repo, machine, workflow=workflow)
+            flat = flatten_states(machine["states"])
+            if ns.abort:
+                runtime["state"] = resolve_initial_state(flat, machine["initial"])
+                runtime["context"] = {}
+                save_runtime_state(repo, runtime, workflow=workflow)
+                print(f"aborted: reset to '{runtime['state']}'")
+                return 0
+            reason = ns.pause or "paused by operator"
+            runtime.setdefault("context", {})["pause_reason"] = reason
+            runtime["context"]["paused_branch"] = current_branch(repo)
+            if "paused" in flat:
+                runtime["state"] = resolve_initial_state(flat, "paused")
+            save_runtime_state(repo, runtime, workflow=workflow)
+            print(f"landed: state={runtime['state']} branch={current_branch(repo)} reason={reason}")
+            return 0
+
+        if ns.cmd == "verify":
+            targets: list[tuple[str | None, Path]] = []
+            if workflow:
+                targets.append((workflow, repo / "repostate" / "workflows" / f"{workflow}.snapshot.txt"))
+            else:
+                targets.append((None, repo / "repostate" / "snapshot.txt"))
+                for wf_name in list_workflows(repo):
+                    targets.append((wf_name, repo / "repostate" / "workflows" / f"{wf_name}.snapshot.txt"))
+
+            all_errors: list[str] = []
+            for wf_name, snap in targets:
+                machine = load_machine(repo, clusters_dir=clusters_dir, workflow=wf_name)
+                errs = verify_machine(machine, snapshot_path=snap, write_snapshot=ns.write_snapshot)
+                label = f"{machine['repo']}:{wf_name}" if wf_name else machine["repo"]
+                for err in errs:
+                    all_errors.append(f"{label}: {err}")
+            if all_errors:
+                for err in all_errors:
+                    print(f"ERROR: {err}", file=sys.stderr)
+                return 1
+            names = [wf or "machine" for wf, _ in targets]
+            print(f"ok: {repo.name} verified ({', '.join(names)})")
+            return 0
+
+        if ns.cmd == "diagram":
+            machine = load_machine(repo, clusters_dir=clusters_dir, workflow=workflow)
+            print(render_mermaid(machine), end="")
+            return 0
+
+    except RepostateError as exc:
+        print(f"repostate: {exc}", file=sys.stderr)
+        return exc.exit_code
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
