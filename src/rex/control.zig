@@ -29,7 +29,10 @@ pub const Options = struct {
     /// otherwise the same as 18 for every call this library makes. 20 to 24 (Rex 0.1.0-preview.25)
     /// add methods and optional arguments this library does not use (`client.undo_close` and
     /// `undoable`, `session.transfer_window`, two zooms per window, the `com.superlogical.fs` block
-    /// type, `program_resume_records`) and change none of the calls or events it does use.
+    /// type, `program_resume_records`) and change none of the calls or events it does use. 25 to 31
+    /// (Rex 0.1.0-preview.27) add device pairing, `idempotency_key` on the calls that create, and
+    /// more fields in resume records and tunnels, none of which this library uses; rweb still asks
+    /// for 24 (docs/upstream-check.md).
     api_max: u32 = api_max_supported,
     api_min: u32 = api_min_supported,
     client_name: []const u8 = "rweb",

@@ -79,7 +79,9 @@ global agent instructions ("Worktrees in the core repos").
 **After each release, before new features (owner, 2026-11-27):** run `tools/upstream-check.sh rex` here
 and `tools/upstream-check.sh network` in the sandbox's job profile (it reads the internet), and account
 for every change it reports as [docs/upstream-check.md](docs/upstream-check.md) says: take it, or record
-why not. Record the results there, and in the commit that closes out the release.
+why not. Record the results there, and in the commit that closes out the release. The same applies when a
+machine's Rex changes between releases. The steps are the `upstream-intake` skill
+(`.agents/skills/upstream-intake/`).
 
 Read the task's phase in the plan through the map, make focused changes, add tests, and run the
 relevant checks. Build with Ghostty in the same optimize mode as the bridge, and measure

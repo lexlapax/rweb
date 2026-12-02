@@ -5,17 +5,21 @@ what changed upstream of those pins and account for each change: take it, or rec
 
 ```sh
 tools/upstream-check.sh rex        # the Rex server on this machine; no network
+REX_LLMS_FILE=<copy> tools/upstream-check.sh rex
+                                   # another machine's llms.txt, fetched from its socket over ssh
 tools/upstream-check.sh network    # GitHub, ziglang.org and npm: run it where downloaded text is handled
                                    # (on the owner's machines, the sandbox's job profile)
 ```
 
 Each line is `NAME PINNED FOUND VERDICT`. Only version-looking strings are printed. Exit 0: as pinned;
-1: something to look at; 2: a check could not be made.
+1: something to look at; 2: a check could not be made. `tools/upstream-check.test.sh` checks the Rex
+half on made-up documents. The steps, from running the check on every machine to the commit, are the
+`upstream-intake` skill (`.agents/skills/upstream-intake/SKILL.md`).
 
 | Item | Pinned in | Found from | What a change means, and what to do |
 | --- | --- | --- | --- |
 | `rex-api-revision` | `src/rex/control.zig` `api_max_supported` | the Rex server's `llms.txt` ("describes API revision N") | A newer revision: read what changed in `llms.txt`, decide whether rweb uses any of it, raise `api_max_supported` with tests (fake and live), and record the Rex version and revision in the docs. An older server is fine down to 18. |
-| `rex-llms.txt` | `tools/upstream.lock` (`rex-version`, `rex-llms-sha256`) | a SHA-256 of the server's `llms.txt` | The protocol document changed, even at the same revision: diff it against the version recorded, check every call, event and stream rweb uses, run the live tests, then record the new hash. Do this on macOS and Linux. |
+| `rex-llms.txt` | `tools/upstream.lock` (one `rex-llms VERSION REVISION SHA256` line per document looked at) | a SHA-256 of the server's `llms.txt` | A document not looked at yet, even at the same revision: diff it against the version recorded, check every call, event and stream rweb uses, run the live tests, then add its line to the lock. Keep the older lines while any machine may run that version: machines update at different times, and each is checked as it does (macOS and Linux). A newer revision whose document has a line is `same`: it was looked at, and rweb keeps asking for its own. |
 | `ghostty-vt` | `build.zig.zon` (the `vt-*` tag and its hash) | Ghostty's `vt-*` tags on GitHub | A new libghostty-vt: read its notes, check the snapshot format version rweb accepts, update the tag and hash, rebuild, run every test, fuzz and a live run, and regenerate `THIRD-PARTY-NOTICES.md`. |
 | `zig` | `build.zig.zon` `minimum_zig_version`, setup-repo's `zig-release` | ziglang.org's releases | A new Zig: run the stale-API search from the Zig audit's checklist first (AGENTS.md, "Zig practice"), fix its hits in the same change, and rebuild Ghostty with it. |
 | npm packages | `tools/vendor/packages.lock` | npm's `latest` for each | A new xterm.js, fit addon or wterm: update the lock, run `tools/vendor/rebuild.sh` (in the sandbox), test the page on desktop and the simulators. A new esbuild only matters when the wterm bundle is rebuilt: the pinned esbuild is what makes it byte-identical, so keep it unless wterm changes. |
@@ -47,3 +51,29 @@ of `--fuzz` with no failure; no `rweb-test-` session left behind.
 **2026-11-27, after 0.3.1** (the Rex half on laptop-mac; the network half in the sandbox's job profile):
 Rex revision 24 and its `llms.txt` unchanged; `ghostty-vt` 1.0.2, Zig 0.17.1, xterm.js 6.0.0, the fit addon
 0.11.0 and wterm 0.6.0 all as pinned; esbuild 0.28.2 newer, kept as above. Nothing to do before new work.
+
+**2026-12-01, Rex 0.1.0-preview.27 (API revision 31) on the two Linux machines** (the Macs still on
+preview.25, revision 24, the document recorded: the same check, added to this entry when they update).
+
+What changed in `llms.txt` from preview.25, and what rweb does with it:
+
+| Change | rweb |
+| --- | --- |
+| Device pairing: `server.pairing.open`, `confirm`, `reject`, `close`, `remove`; a `pairing` object in `server.status`; client `kind` `paired_device` and `transport` `pairing` | Not used. The pairing methods are accepted only over the server's own unix socket, which is how rweb connects; but the browser protocol maps each message to a fixed call (`src/bridge/protocol.zig`) and passes no method through, so a page cannot open a pairing window. rweb calls no `client.*` method and reads no `kind` or `transport`. |
+| `idempotency_key` (optional) on `session.create`, `new_window`, `new_block`, `new_split`, `new_layer` | Not taken: rweb does not retry a timed-out `new_session` or `new_terminal`, so a key would not change anything. Worth taking if it ever retries. |
+| `program_resume_records`: `source` (detected records), `env`, `reported_command`, new untrusted reasons | Not used. |
+| Tunnels on unix sockets, `requested_path`, `ssh_agent` | Not used. |
+| Windows path rules for `download_begin`, `list_dir` and the tar transfers | No change on macOS and Linux, where rweb runs. |
+
+rweb asks for revisions 18 to 24, and the server (0 to 31) answers 24: rweb gets the shapes it was built
+for, and its JSON reader ignores fields it does not know. `api_max_supported` stays 24. The lock now
+keeps one line per document (preview.25 and preview.27); `tools/upstream-check.sh rex` passes on both.
+
+Checked on one Linux machine (preview.27, revision 31), a clean clone of `4d43aa8` in `/tmp`, removed
+after: with `REX_SOCKET` set to that machine's server, `zig build test --summary all --test-timeout 60s`
+and the same with `-Doptimize=ReleaseSafe`: each 473 of 479 passed, 6 skipped, with "live: negotiated API
+revision 24". All six skips come from the platform or opt-in variables: the two macOS-only transfer
+tests, the two measurements, the benchmark, and the Rex restart, which needs the owner's yes. No
+`rweb-test-` session left behind. (The `failed command:` lines Zig prints come from test steps that write to stderr,
+not from failures: the summary says 51/51 steps succeeded.) The deployed rweb 0.3.1 on both Linux machines restarted with
+the Rex server and serves.

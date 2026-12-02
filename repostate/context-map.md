@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-11-30 (0.2.0 released; Phase 6 work and the update checker done; next: the owner's review round 7, then the release).
+Last updated: 2026-12-01 (0.3.1 released; Rex preview.27 / revision 31 taken in on the Linux machines, nothing to change in rweb; next: the same check when the Macs update).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,19 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-01: Rex preview.27 taken in; the `upstream-intake` skill
+
+The Linux machines run Rex 0.1.0-preview.27 (API revision 31); the Macs still preview.25 (revision 24).
+Diff of `llms.txt` and triage in [docs/upstream-check.md](../docs/upstream-check.md) ("Results"): device
+pairing, `idempotency_key`, resume-record and tunnel fields, Windows paths; rweb uses none of them, still
+negotiates 24, and the page cannot reach the pairing methods. No code change; `api_max_supported` stays
+24 (its `Options` note lists 25 to 31). `tools/upstream.lock` now keeps one `rex-llms VERSION REVISION SHA256`
+line per document looked at (both versions pass); `REX_LLMS_FILE` checks a copy fetched from another
+machine; `tools/upstream-check.test.sh` (9 ok; 7 fail on the old script). The steps are the project skill
+`.agents/skills/upstream-intake/` (`.claude/skills/` links it). Checks: live tests on a Linux machine against revision 31, Debug and ReleaseSafe, 473 passed + 6 skipped each (negotiated 24); `shellcheck`, `zig fmt
+--check src build.zig tools`, `repostate verify`. **Next:** when the Macs move to preview.27, run the skill
+there and add a sentence to the 2026-12-01 entry.
 
 ## 2026-11-30: self-contained workflow state machine
 

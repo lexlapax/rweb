@@ -1,6 +1,9 @@
 # What this rweb was built and checked against, for tools/upstream-check.sh. Updated when an upstream
 # change has been looked at and accounted for (docs/upstream-check.md).
-# The Rex server's own protocol document (GET /llms.txt on its socket), checked 2026-11-27 for 0.3.0:
-# the same on macOS and Linux at this version.
-rex-version 0.1.0-preview.25
-rex-llms-sha256 a0953db7b42c54ad09572e8c0b7eb863f3d4a15c573e9c7bb6f77ab7ab59300e
+# Each Rex protocol document (GET /llms.txt on the server's socket) looked at, oldest first:
+#   rex-llms VERSION API-REVISION SHA256
+# Add a line for each new one; keep the old lines while any machine may still run that version.
+# preview.25: checked 2026-11-27 for 0.3.0, the same on macOS and Linux.
+rex-llms 0.1.0-preview.25 24 a0953db7b42c54ad09572e8c0b7eb863f3d4a15c573e9c7bb6f77ab7ab59300e
+# preview.27: checked 2026-12-01 on Linux (the Macs were still on preview.25); rweb keeps asking for 24.
+rex-llms 0.1.0-preview.27 31 dffe75b15a8bf8220d3186c6d19d1d9d665f3e9812813f04d57e1a417774e425
