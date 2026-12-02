@@ -23,7 +23,9 @@ pub const api_max_supported: u32 = 24;
 pub const api_min_supported: u32 = 18;
 
 pub const Options = struct {
-    socket_path: []const u8,
+    /// Used with the default same-user unix socket connector.
+    socket_path: []const u8 = "",
+    connector: ?ws.Connector = null,
     /// Newest and oldest API revision the client can use.
     /// 19 adds `event_dropped` (an oversize event no longer closes the connection) and is
     /// otherwise the same as 18 for every call this library makes. 20 to 24 (Rex 0.1.0-preview.25)
@@ -223,7 +225,7 @@ pub const Control = struct {
         var hello_buf: [max_hello]u8 = undefined;
         const hello = try c.buildHello(&hello_buf);
 
-        const stream = try ws.connectUnix(io, c.opts.socket_path);
+        const stream = try ws.connect(io, c.opts.socket_path, c.opts.connector);
         // While the handshake runs, `close` can shut the socket. On failure it is unpublished
         // (and the watchdog stopped) before it is closed: defers run in reverse order.
         errdefer stream.close(io);

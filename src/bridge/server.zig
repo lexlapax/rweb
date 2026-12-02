@@ -62,6 +62,7 @@ const SockId = struct { dev: u64, ino: u64 };
 
 /// Whether `name` in folder `fd` is still the socket with identity `id`.
 fn socketInPlace(fd: std.posix.fd_t, name: []const u8, id: ?SockId) bool {
+    if (comptime builtin.os.tag == .windows) return false;
     const want = id orelse return false;
     const n = xfer.statAt(fd, name) catch return false;
     return n.dev == want.dev and n.ino == want.ino;
@@ -69,7 +70,7 @@ fn socketInPlace(fd: std.posix.fd_t, name: []const u8, id: ?SockId) bool {
 
 /// The longest unix socket path the system takes, NUL included (`sockaddr_un.sun_path`: 104 bytes on
 /// macOS, 108 on Linux).
-pub const max_unix_path = @typeInfo(@FieldType(std.posix.sockaddr.un, "path")).array.len;
+pub const max_unix_path = if (builtin.os.tag == .windows) 0 else @typeInfo(@FieldType(std.posix.sockaddr.un, "path")).array.len;
 
 /// Whether `path` fits in a unix socket address, with its NUL.
 pub fn unixPathFits(path: []const u8) bool {
@@ -82,6 +83,12 @@ pub fn unixPathFits(path: []const u8) bool {
 /// connections); a port of 0 picks one free on both. A `[::1]` already taken by another socket is
 /// an error; a system with no IPv6 loopback is not (`Bound.v6_missing` says why).
 pub fn bind(gpa: Allocator, io: Io, listen: Listen, problem: ?*xfer.Problem) !Bound {
+    if (comptime builtin.os.tag == .windows) {
+        return switch (listen) {
+            .unix => error.UnsupportedListener,
+            .tcp_loopback => |p| bindIpv4Loopback(io, p),
+        };
+    }
     switch (listen) {
         .unix => |path| {
             // Before anything is made: a path the system cannot bind would fail only after the
@@ -134,6 +141,16 @@ pub fn bind(gpa: Allocator, io: Io, listen: Listen, problem: ?*xfer.Problem) !Bo
             }
         },
     }
+}
+
+/// The smoke fixture uses only 127.0.0.1, also when it runs on a Unix development host.
+pub fn bindIpv4Loopback(io: Io, port: u16) !Bound {
+    const addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(port) };
+    var listener = try addr.listen(io, .{});
+    errdefer listener.deinit(io);
+    const bound_port = listener.socket.address.getPort();
+    if (bound_port == 0) return error.ListenFailed;
+    return .{ .listen = .{ .tcp_loopback = bound_port }, .listener = listener, .port = bound_port };
 }
 
 const Family = sys.Family;
@@ -397,6 +414,12 @@ pub const Server = struct {
     /// On success the server owns `b`; on failure it is still the caller's.
     pub fn startBound(gpa: Allocator, io: Io, hub: *Hub, opts_in: Options, b: Bound) !*Server {
         if (opts_in.access.owner == null and opts_in.access.token == null) return error.AccessNotConfigured;
+        if (comptime builtin.os.tag == .windows) {
+            // Windows currently runs the smoke entry point with a random token and no proxy.
+            if (b.listen != .tcp_loopback or opts_in.access.owner != null or opts_in.access.token == null or
+                opts_in.access.token.?.len < xfer.min_secret_len or opts_in.backend_secret != null or hub.cfg.transfer.enabled)
+                return error.UnsupportedWindowsConfiguration;
+        }
         var opts = opts_in;
         opts.listen = b.listen;
         const s = try gpa.create(Server);
@@ -792,7 +815,7 @@ pub const Server = struct {
 
         const is_xfer = std.mem.startsWith(u8, path, "/xfer/");
         if (is_xfer and (req.head.method == .GET or req.head.method == .PUT)) {
-            if (!s.hub.cfg.transfer.enabled) {
+            if (builtin.os.tag == .windows or !s.hub.cfg.transfer.enabled) {
                 try req.respond("not found\n", .{ .status = .not_found, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
                 return;
             }
@@ -1532,6 +1555,7 @@ const Rig = struct {
         transfer_idle_ms: u32 = 30_000,
         /// The Rex client's call timeout.
         call_timeout_ms: u32 = 30_000,
+        fake_loopback: bool = false,
     };
 
     fn init(hub_cfg: hub_mod.Config, acc: access.Config, listen: Listen) !Rig {
@@ -1546,14 +1570,18 @@ const Rig = struct {
         var acc = acc_in;
         const random = randomToken(tok);
         if (acc.token != null) acc.token = random;
-        const f = try fake.Fake.start(a, testing.io);
+        const f = if (extra.fake_loopback) try fake.Fake.startLoopback(a, testing.io) else try fake.Fake.start(a, testing.io);
         errdefer f.deinit();
         const made = try f.createSession("rweb-test-server");
-        const ctl = try rex.control.Control.open(a, testing.io, .{ .socket_path = f.path, .call_timeout_ms = extra.call_timeout_ms });
+        const ctl = try rex.control.Control.open(a, testing.io, .{
+            .socket_path = f.path,
+            .connector = if (extra.fake_loopback) f.loopbackConnector() else null,
+            .call_timeout_ms = extra.call_timeout_ms,
+        });
         errdefer ctl.close();
         const h = try Hub.open(a, testing.io, ctl, hub_cfg);
         errdefer h.close();
-        const srv = try Server.start(a, testing.io, h, .{
+        const opts: Options = .{
             .listen = listen,
             .access = acc,
             .backend_secret = extra.backend_secret,
@@ -1564,7 +1592,12 @@ const Rig = struct {
             .silent_limit_ms = extra.silent_limit_ms,
             .write_deadline_ms = extra.write_deadline_ms,
             .transfer_idle_ms = extra.transfer_idle_ms,
-        });
+        };
+        const srv = if (extra.fake_loopback) blk: {
+            var bound = try bindIpv4Loopback(testing.io, 0);
+            errdefer bound.deinit(testing.io);
+            break :blk try Server.startBound(a, testing.io, h, opts, bound);
+        } else try Server.start(a, testing.io, h, opts);
         return .{ .f = f, .ctl = ctl, .hub = h, .srv = srv, .session_id = made.session_id, .block_id = made.block_id, .tok = tok };
     }
 
@@ -1946,6 +1979,29 @@ fn sendJson(c: *rex.ws.Conn, comptime fmt: []const u8, args: anytype) !void {
 test "server: a browser lists, opens, types and sees output, end to end" {
     const rig = try Rig.init(.{}, token_cfg, .{ .tcp_loopback = 0 });
     defer rig.deinit();
+    try expectTerminalRoundTrip(rig);
+}
+
+test "server: native smoke terminal round trip" {
+    const rig = try Rig.initExtra(.{ .token_mode = true }, token_cfg, .{ .tcp_loopback = 0 }, .{ .fake_loopback = true, .lab = false });
+    defer rig.deinit();
+
+    const denied = try get(rig, "/app.js", "");
+    defer freeHttp(denied);
+    try testing.expectEqual(@as(u16, 403), denied.status);
+    const path = try rig.withToken("/ws");
+    defer testing.allocator.free(path);
+    try testing.expectError(error.UpgradeRefused, rex.ws.Conn.connectStream(testing.allocator, testing.io, try rig.tcp(), path, null, "Origin: https://example.org\r\n"));
+
+    try expectTerminalRoundTrip(rig);
+    const c = try browser(rig);
+    defer c.deinit(testing.allocator);
+    try sendJson(c, "{{\"t\":\"open\",\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ rig.session_id, rig.block_id });
+    try waitText(c, "\"t\":\"opened\"");
+    try waitBinary(c, "typed-text");
+}
+
+fn expectTerminalRoundTrip(rig: Rig) !void {
     try rig.f.feed(rig.block_id, "from the shell\r\n");
     const c = try browser(rig);
     defer c.deinit(testing.allocator);

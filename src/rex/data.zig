@@ -49,6 +49,7 @@ pub const Data = struct {
     gpa: Allocator,
     io: Io,
     socket_path: []const u8,
+    connector: ?ws.Connector,
     sink: Sink,
 
     /// The channel nonce from the WELCOME, which marks Rex's messages in the stream.
@@ -87,6 +88,7 @@ pub const Data = struct {
     pub const OpenError = error{ Rejected, BadHandshake } || Allocator.Error;
 
     pub const Options = struct {
+        connector: ?ws.Connector = null,
         /// Longest wait for each connection's upgrade and WELCOME (the first, and every resume).
         handshake_timeout_ms: u32 = ws.handshake_timeout_ms,
     };
@@ -105,6 +107,7 @@ pub const Data = struct {
             .gpa = gpa,
             .io = io,
             .socket_path = path,
+            .connector = opts.connector,
             .sink = sink,
             .nonce = 0,
             .token = undefined,
@@ -138,7 +141,10 @@ pub const Data = struct {
         const t = p.object.get("ticket") orelse return error.BadHandshake;
         if (t != .string) return error.BadHandshake;
         const ticket = try decodeTicket(t.string);
-        return openWith(gpa, io, control.opts.socket_path, ticket, sink, .{ .handshake_timeout_ms = control.opts.handshake_timeout_ms });
+        return openWith(gpa, io, control.opts.socket_path, ticket, sink, .{
+            .handshake_timeout_ms = control.opts.handshake_timeout_ms,
+            .connector = control.opts.connector,
+        });
     }
 
     /// How long `close` waits for its close frame to be written before it cuts the socket.
@@ -174,7 +180,7 @@ pub const Data = struct {
     /// `nonce` and `resume_window_ms` from the WELCOME.
     fn handshake(d: *Data, first: []const u8) !void {
         const io = d.io;
-        const stream = try ws.connectUnix(io, d.socket_path);
+        const stream = try ws.connect(io, d.socket_path, d.connector);
         // While the handshake runs, `close` can shut the socket. On failure it is unpublished
         // (and the watchdog stopped) before it is closed: defers run in reverse order.
         errdefer stream.close(io);

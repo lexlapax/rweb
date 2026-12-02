@@ -1,7 +1,7 @@
 //! A fake Rex server for tests that need no real Rex, built from Rex's own protocol
 //! document (`/llms.txt`, API revision 18). It speaks the control and data protocols on a
-//! unix socket and keeps one libghostty-vt terminal per block, so its snapshots are the real
-//! format. It is deliberately small: only what the client library uses, and answers that are
+//! unix socket (or loopback for the smoke build). It keeps one libghostty-vt terminal per
+//! block, so its snapshots are the real format. It is deliberately small and answers are
 //! simplified where noted. A test against it does not prove behaviour against a real Rex.
 
 const std = @import("std");
@@ -114,7 +114,8 @@ const Ticket = struct { bytes: [16]u8, block_id: []u8, file: ?[]u8 = null };
 pub const Fake = struct {
     gpa: Allocator,
     io: Io,
-    path: []u8,
+    path: []const u8,
+    loopback: ?struct { address: Io.net.IpAddress, token: [32]u8 } = null,
     /// Newest and oldest API revision this server speaks.
     api_max: u32 = 18,
     /// A second block `session.list_blocks` lists in every session, of this flavor (null: no flavor,
@@ -180,6 +181,42 @@ pub const Fake = struct {
         return f;
     }
 
+    /// The smoke build uses a fake instance on a kernel-assigned loopback port.
+    /// It has no files root and only supplies synthetic terminal output.
+    pub fn startLoopback(gpa: Allocator, io: Io) !*Fake {
+        const addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(0) };
+        const f = try gpa.create(Fake);
+        errdefer gpa.destroy(f);
+        var token: [32]u8 = undefined;
+        try io.randomSecure(&token);
+        defer std.crypto.secureZero(u8, &token);
+        var listener = try addr.listen(io, .{});
+        if (listener.socket.address.getPort() == 0) {
+            listener.deinit(io);
+            return error.ListenFailed;
+        }
+        f.* = .{ .gpa = gpa, .io = io, .path = "", .loopback = .{ .address = listener.socket.address, .token = token } };
+        errdefer std.crypto.secureZero(u8, &f.loopback.?.token);
+        try f.startAccepting(listener);
+        return f;
+    }
+
+    pub fn loopbackConnector(f: *Fake) ws.Connector {
+        return .{ .context = f, .dial = dialLoopback };
+    }
+
+    fn dialLoopback(context: *anyopaque, io: Io) !Io.net.Stream {
+        const f: *Fake = @ptrCast(@alignCast(context));
+        const local = f.loopback orelse return error.NoFakeEndpoint;
+        const stream = try local.address.connect(io, .{ .mode = .stream });
+        errdefer stream.close(io);
+        var buf: [32]u8 = undefined;
+        var w = stream.writer(io, &buf);
+        try w.interface.writeAll(&local.token);
+        try w.interface.flush();
+        return stream;
+    }
+
     fn makeFilesRoot(f: *Fake, rnd: [6]u8) !void {
         var buf: [64]u8 = undefined;
         const dir = try std.fmt.bufPrint(&buf, "/tmp/rweb-fake-files-{x}", .{rnd});
@@ -240,9 +277,18 @@ pub const Fake = struct {
     }
 
     fn listen(f: *Fake) !void {
+        if (f.loopback) |local| return f.startAccepting(try local.address.listen(f.io, .{}));
         Io.Dir.deleteFileAbsolute(f.io, f.path) catch {}; // a stale socket file from before a restart
         const addr = try Io.net.UnixAddress.init(f.path);
-        f.server = try addr.listen(f.io, .{});
+        try f.startAccepting(try addr.listen(f.io, .{}));
+    }
+
+    fn startAccepting(f: *Fake, listener: Io.net.Server) !void {
+        f.server = listener;
+        errdefer {
+            f.server.?.deinit(f.io);
+            f.server = null;
+        }
         f.mu.lockUncancelable(f.io);
         f.stopping = false;
         f.mu.unlock(f.io);
@@ -255,9 +301,13 @@ pub const Fake = struct {
         for (f.live_streams.items) |st| st.shutdown(f.io, .both) catch {};
         f.mu.unlock(f.io);
         // Wake a blocked accept by connecting to ourselves.
-        if (Io.net.UnixAddress.init(f.path)) |addr| {
-            if (addr.connect(f.io)) |c| c.close(f.io) else |_| {}
-        } else |_| {}
+        if (f.server != null) {
+            if (f.loopback) |local| {
+                if (local.address.connect(f.io, .{ .mode = .stream })) |c| c.close(f.io) else |_| {}
+            } else if (Io.net.UnixAddress.init(f.path)) |addr| {
+                if (addr.connect(f.io)) |c| c.close(f.io) else |_| {}
+            } else |_| {}
+        }
         if (f.accept_task) |*t| t.cancel(f.io);
         f.accept_task = null;
         f.group.cancel(f.io);
@@ -268,7 +318,7 @@ pub const Fake = struct {
 
     pub fn deinit(f: *Fake) void {
         f.stopListening();
-        Io.Dir.deleteFileAbsolute(f.io, f.path) catch {};
+        if (f.loopback == null) Io.Dir.deleteFileAbsolute(f.io, f.path) catch {};
         f.clearConnectionState();
         for (f.sessions.items) |s| f.freeSession(s);
         f.sessions.deinit(f.gpa);
@@ -279,7 +329,7 @@ pub const Fake = struct {
         f.clients.deinit(f.gpa);
         f.data_close_codes.deinit(f.gpa);
         f.removeFilesRoot();
-        f.gpa.free(f.path);
+        if (f.loopback) |*local| std.crypto.secureZero(u8, &local.token) else f.gpa.free(f.path);
         f.gpa.destroy(f);
     }
 
@@ -487,7 +537,24 @@ pub const Fake = struct {
         };
     }
 
+    /// The synthetic TCP fixture checks a private, per-instance token before Rex framing starts.
+    /// The Unix fake and production Rex streams do not use this preamble.
+    fn authenticateLoopback(f: *Fake, stream: Io.net.Stream, token: [32]u8) !void {
+        var dog = try ws.Watchdog.start(f.io, stream, ws.handshake_timeout_ms);
+        defer dog.stop(f.io);
+        var buf: [32]u8 = undefined;
+        var r = stream.reader(f.io, &buf);
+        const got = try r.interface.takeArray(token.len);
+        if (!std.crypto.timing_safe.eql([32]u8, got.*, token)) return error.InvalidFakeToken;
+        try dog.finish(f.io);
+    }
+
     fn handleConn(f: *Fake, stream: Io.net.Stream) void {
+        if (f.loopback) |local| f.authenticateLoopback(stream, local.token) catch {
+            f.unregisterStream(stream);
+            stream.close(f.io);
+            return;
+        };
         const c = ws.Conn.accept(f.gpa, f.io, stream, &.{ control_subprotocol, data_subprotocol, bytes_subprotocol }) catch {
             f.unregisterStream(stream);
             stream.close(f.io);
@@ -752,9 +819,11 @@ pub const Fake = struct {
             try f.resizeLocked(bid, @intCast(cols), @intCast(rows));
             return f.respond(c, id, .{});
         } else if (std.mem.eql(u8, method, "client.key")) {
-            // The fake has no keyboard encoder: the key's text is echoed.
+            // Echo the text of a press or repeat. A release does not echo.
             const bid = strField(p, "block_id") orelse return f.respondError(c, id, "bad_request", 400, "block_id required");
             const key = if (p.get("key")) |k| (if (k == .object) k.object else no_object) else no_object;
+            if (std.mem.eql(u8, strField(key, "action") orelse "press", "release"))
+                return f.respond(c, id, .{ .handled = false });
             const text = strField(key, "text") orelse "";
             if (std.mem.eql(u8, strField(key, "key") orelse "", "enter")) try f.feedLocked(bid, "\r\n") else try f.feedLocked(bid, text);
             return f.respond(c, id, .{ .handled = false });

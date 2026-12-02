@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (repostate engine 1.8.0 vendored; 0.3.1 released; Rex preview.27 / revision 31 taken in on the Linux machines, nothing to change in rweb; next: the same check when the Macs update).
+Last updated: 2026-12-02 (native Windows x64 smoke fixture cross-built, Windows runtime and live Rex pending; rebased onto repostate 1.8.0).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,17 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: native Windows smoke fixture
+
+`zig build windows-smoke -Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe` builds the x64
+console executable against an in-process, token-protected synthetic Rex (API 18). The Rex
+connector is shared by control and terminal data. The fixture uses the existing browser
+server with a random token on IPv4 loopback. On macOS, the ReleaseSafe suite and focused
+smoke test passed (383 Zig tests passed, 13 skipped, parser suite cached), as did all 47 web
+tests and the Chrome terminal round trip. The Windows executable and protocol test compiled.
+**Next:** run the fixture on Windows, then use the Rex beta's documented local transport and
+peer authentication for a live PowerShell run. Details and commands in [docs/windows.md](../docs/windows.md).
 
 ## 2026-12-02: repostate engine 1.8.0
 

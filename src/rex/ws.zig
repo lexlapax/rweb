@@ -170,8 +170,21 @@ pub const PeerError = error{
     WrongPeer,
 };
 
+/// Opens a stream to a Rex server. A caller supplying a connector must authenticate the peer
+/// before returning the stream and keep its context alive through control and data reconnects.
+pub const Connector = struct {
+    context: *anyopaque,
+    dial: *const fn (*anyopaque, Io) anyerror!Io.net.Stream,
+};
+
+pub fn connect(io: Io, socket_path: []const u8, connector: ?Connector) !Io.net.Stream {
+    if (connector) |c| return c.dial(c.context, io);
+    return connectUnix(io, socket_path);
+}
+
 /// Connect to the unix socket at `socket_path` and check that the server runs as this user.
 pub fn connectUnix(io: Io, socket_path: []const u8) !Io.net.Stream {
+    if (comptime builtin.os.tag == .windows) return error.UnsupportedRexTransport;
     const addr = try Io.net.UnixAddress.init(socket_path);
     const stream = try addr.connect(io);
     errdefer stream.close(io);

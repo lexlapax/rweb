@@ -94,6 +94,22 @@ pub fn build(b: *std.Build) void {
     run_exe.addPassthruArgs();
     b.step("run", "Run the bridge").dependOn(&run_exe.step);
 
+    // Standalone development fixture. The name and install step keep it out of release archives.
+    const smoke = b.createModule(.{
+        .root_source_file = b.path("src/bridge/windows_smoke.zig"),
+        .target = target,
+        .optimize = optimize,
+        .link_libc = true,
+    });
+    smoke.addImport("rex", host.rex);
+    smoke.addOptions("build_options", opts);
+    smoke.addAnonymousImport("asset_gen", .{ .root_source_file = asset_gen });
+    const smoke_exe = b.addExecutable(.{ .name = "rweb-windows-smoke", .root_module = smoke });
+    const install_smoke = b.addInstallArtifact(smoke_exe, .{});
+    b.step("windows-smoke", "Build the native Windows smoke fixture with a synthetic Rex").dependOn(&install_smoke.step);
+    const smoke_tests = b.addTest(.{ .root_module = smoke, .filters = &.{"native smoke terminal round trip"} });
+    b.step("windows-smoke-test", "Run the native smoke bridge protocol test on this host").dependOn(&b.addRunArtifact(smoke_tests).step);
+
     // Release archives (Phase 5): ReleaseSafe and stripped (debug info would carry the build
     // folder's path, so the same commit built elsewhere would differ), one per platform the owner
     // runs. Linux is static musl, so it runs on any distribution. tools/dist.sh packs them.
