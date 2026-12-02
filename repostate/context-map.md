@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-01 (0.3.1 released; Rex preview.27 / revision 31 taken in on the Linux machines, nothing to change in rweb; next: the same check when the Macs update).
+Last updated: 2026-12-02 (repostate engine 1.8.0 vendored; 0.3.1 released; Rex preview.27 / revision 31 taken in on the Linux machines, nothing to change in rweb; next: the same check when the Macs update).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,13 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: repostate engine 1.8.0
+
+Re-vendored the public-safe `repostate/repostate.py` (1.6.0 → 1.8.0) and `repostate/vendor.json`;
+`repostate/cluster.json` unchanged. Workflow tooling only; no Zig, page or packaging change, so no build or
+live test. Checks: `zig fmt --check src build.zig tools`, `python3 repostate/repostate.py verify`,
+`repostate vendor --public --check` and `sh .githooks/pre-commit`.
 
 ## 2026-12-01: Rex preview.27 taken in; the `upstream-intake` skill
 
