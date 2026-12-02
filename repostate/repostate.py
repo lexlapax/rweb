@@ -16,8 +16,10 @@ Commands:
   bridge status [--cluster C] [--json] Compute live cross-cluster handoff and drift state
   guard pre-commit [--strict-receipt] Enforce attribution, privacy, trust, and checks/receipt
   guard pre-edit --path FILE          Enforce IFC trust, worktree policy, and workflow entry before editing
+  guard pre-read --path FILE          Enforce IFC trust and record private-store reads before reading
+  guard pre-web [--target-repo REPO]  Enforce private-read tripwire and auto-mark web_tainted before web access
   prompt-route --text TEXT            Evaluate deterministic repo/skill routing hints for a prompt
-  hook HARNESS EVENT                  Stdin/stdout harness hook adapter (antigravity|claude|codex)
+  hook HARNESS EVENT                  Stdin/stdout harness hook adapter (antigravity|claude|codex|pi)
   land [--pause REASON | --abort]     Clean teardown or durable pause handoff
   verify [--write-snapshot]           Validate schema, reachability, guards, workflows, and snapshots
   diagram                             Emit a Mermaid stateDiagram-v2 from the resolved machine
@@ -40,7 +42,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Callable
 
-ENGINE_VERSION = "1.4.2"
+ENGINE_VERSION = "1.6.0"
 
 PRIVACY_LEVELS = ("general", "personal", "private")
 VISIBILITY_LEVELS = ("public", "private")
@@ -395,7 +397,10 @@ def load_trust_state() -> dict[str, Any]:
         "session_id": resolve_session_id(),
         "integrity": "trusted",
         "allowed_target_repo": None,
+        "allowed_target_cluster": None,
         "recall_untrusted": False,
+        "private_read": False,
+        "private_read_sources": [],
         "updated_at": utc_now(),
     }
     if not path.is_file():
@@ -404,6 +409,9 @@ def load_trust_state() -> dict[str, Any]:
     if _session_expired(data.get("updated_at")):
         return fresh
     data.setdefault("session_id", resolve_session_id())
+    data.setdefault("allowed_target_cluster", None)
+    data.setdefault("private_read", False)
+    data.setdefault("private_read_sources", [])
     return data
 
 
@@ -413,40 +421,92 @@ def save_trust_state(trust: dict[str, Any]) -> None:
     write_json(session_file_path(), trust)
 
 
-def check_ifc_access(machine: dict[str, Any], trust: dict[str, Any], write: bool = False) -> tuple[bool, str]:
-    """Evaluate FIDES-style Confidentiality x Integrity lattice."""
+def _norm_rel_path(rel_path: str | Path) -> str:
+    raw = str(rel_path).replace("\\", "/").strip()
+    while raw.startswith("./"):
+        raw = raw[2:]
+    return raw.strip("/")
+
+
+def _path_matches_prefix(rel_path: str, prefix: str) -> bool:
+    rel = _norm_rel_path(rel_path)
+    p = _norm_rel_path(prefix)
+    for suffix in ("/**", "/*"):
+        if p.endswith(suffix):
+            p = p[: -len(suffix)].strip("/")
+    if not p:
+        return True
+    return rel == p or rel.startswith(p + "/")
+
+
+def resolve_path_privacy(machine: dict[str, Any], rel_path: str | None) -> tuple[str, bool]:
+    """Return (privacy_level, matched_explicit_override) using longest-prefix policy.path_privacy."""
+    policy = machine.get("policy") or {}
+    default_privacy = str(policy.get("privacy", "private"))
+    if not rel_path:
+        return default_privacy, False
+    path_map = policy.get("path_privacy")
+    if not isinstance(path_map, dict) or not path_map:
+        return default_privacy, False
+    rel = _norm_rel_path(rel_path)
+    best_len = -1
+    best_level: str | None = None
+    for prefix, level in path_map.items():
+        if not isinstance(prefix, str) or not isinstance(level, str):
+            continue
+        if _path_matches_prefix(rel, prefix):
+            plen = len(_norm_rel_path(prefix).removesuffix("/**").removesuffix("/*").strip("/"))
+            if plen > best_len:
+                best_len = plen
+                best_level = level
+    if best_level is not None:
+        return best_level, True
+    return default_privacy, False
+
+
+def check_ifc_access(
+    machine: dict[str, Any],
+    trust: dict[str, Any],
+    write: bool = False,
+    rel_path: str | None = None,
+) -> tuple[bool, str]:
+    """Evaluate FIDES-style Confidentiality x Integrity lattice (repo- and path-level)."""
     integrity = trust.get("integrity", "trusted")
-    privacy = machine.get("policy", {}).get("privacy", "private")
+    privacy, explicit_path_privacy = resolve_path_privacy(machine, rel_path)
     repo_name = machine.get("repo", "")
     allowed_target = trust.get("allowed_target_repo")
+    target_desc = f"'{repo_name}:{_norm_rel_path(rel_path)}'" if rel_path else f"'{repo_name}'"
 
     if integrity == "trusted":
         return True, "trusted session"
 
     if integrity == "web_tainted":
         if privacy in ("general", "personal"):
-            if write and privacy == "general":
-                return True, "web_tainted: research writes require explicit user approval"
             return True, f"web_tainted: {privacy} store allowed"
-        if allowed_target and repo_name == allowed_target:
+        # An explicit private path_privacy tier inside a mixed-tier repo stays blocked even if repo == allowed_target.
+        if allowed_target and repo_name == allowed_target and not explicit_path_privacy:
             return True, f"web_tainted: pinned target repo '{repo_name}' allowed"
+        allowed_cluster = trust.get("allowed_target_cluster")
+        repo_cluster = machine.get("cluster")
+        if allowed_cluster and repo_cluster == allowed_cluster and not explicit_path_privacy:
+            return True, f"web_tainted: pinned target cluster '{allowed_cluster}' allowed"
         return (
             False,
             f"Blocked by IFC trust policy (Rule 10): session is web_tainted (pinned target: "
-            f"{allowed_target or 'none'}) and cannot access private repo '{repo_name}'.",
+            f"{allowed_target or 'none'}) and cannot access private target {target_desc}.",
         )
 
     if integrity == "outside_tainted":
         if write:
             return (
                 False,
-                f"Blocked by IFC trust policy: session is outside_tainted and cannot write to '{repo_name}'. "
+                f"Blocked by IFC trust policy: session is outside_tainted and cannot write to {target_desc}. "
                 "Propose changes instead.",
             )
         if privacy == "private":
             return (
                 False,
-                f"Blocked by IFC trust policy: session is outside_tainted and cannot read private repo '{repo_name}'.",
+                f"Blocked by IFC trust policy: session is outside_tainted and cannot read private target {target_desc}.",
             )
         return True, f"outside_tainted: read-only access to {privacy} store"
 
@@ -698,8 +758,80 @@ def _check_env_for_command(cmd: str) -> dict[str, str]:
     return env
 
 
+def _staged_paths(repo: Path) -> list[str]:
+    proc = run_git(repo, "diff", "--cached", "--name-only")
+    if proc.returncode != 0:
+        return []
+    return [_norm_rel_path(line) for line in proc.stdout.splitlines() if line.strip()]
+
+
+def _resolve_checks_for_staged(repo: Path, machine: dict[str, Any]) -> list[str]:
+    """Resolve check commands for staged paths using optional guards.path_checks, falling back to guards.checks."""
+    guards_cfg = machine.get("guards") or {}
+    default_checks = [c for c in (guards_cfg.get("checks") or []) if isinstance(c, str) and c.strip()]
+    path_rules = guards_cfg.get("path_checks") or []
+    if not isinstance(path_rules, list) or not path_rules:
+        return default_checks
+    staged = _staged_paths(repo)
+    if not staged:
+        return default_checks
+    selected: list[str] = []
+    need_default = False
+    for sp in staged:
+        matched_any = False
+        for rule in path_rules:
+            if not isinstance(rule, dict):
+                continue
+            prefixes = rule.get("paths") or []
+            if any(isinstance(p, str) and _path_matches_prefix(sp, p) for p in prefixes):
+                matched_any = True
+                for cmd in rule.get("checks") or []:
+                    if isinstance(cmd, str) and cmd.strip() and cmd not in selected:
+                        selected.append(cmd)
+        if not matched_any:
+            need_default = True
+    if need_default:
+        for cmd in default_checks:
+            if cmd not in selected:
+                selected.append(cmd)
+    return selected
+
+
+def guard_no_forbidden_symlinks(ctx: EvalContext) -> tuple[bool, str]:
+    """Block symlinks inside directories declared in guards.forbid_symlinks_under (e.g. sandbox bind mounts)."""
+    forbid_dirs = (ctx.machine.get("guards") or {}).get("forbid_symlinks_under") or []
+    if not isinstance(forbid_dirs, list) or not forbid_dirs:
+        return True, "no forbidden symlink directories configured"
+    for raw_dir in forbid_dirs:
+        if not isinstance(raw_dir, str) or not raw_dir.strip():
+            continue
+        rel_dir = _norm_rel_path(raw_dir)
+        base = ctx.repo / rel_dir
+        if base.is_symlink():
+            return False, f"forbidden symlink at '{rel_dir}'"
+        if base.is_dir():
+            for walk_root, dirnames, filenames in os.walk(base, followlinks=False):
+                root_p = Path(walk_root)
+                for entry in (*dirnames, *filenames):
+                    p = root_p / entry
+                    if p.is_symlink():
+                        rel = _norm_rel_path(p.relative_to(ctx.repo))
+                        return False, f"forbidden symlink inside '{rel_dir}': {rel}"
+    # Also scan staged index mode 120000 in case a symlink is staged without existing on disk
+    ls_proc = run_git(ctx.repo, "ls-files", "-s")
+    if ls_proc.returncode == 0:
+        for line in ls_proc.stdout.splitlines():
+            parts = line.split(None, 3)
+            if len(parts) == 4 and parts[0] == "120000":
+                sp = _norm_rel_path(parts[3])
+                for raw_dir in forbid_dirs:
+                    if isinstance(raw_dir, str) and _path_matches_prefix(sp, raw_dir):
+                        return False, f"forbidden staged symlink inside '{_norm_rel_path(raw_dir)}': {sp}"
+    return True, "no forbidden symlinks"
+
+
 def guard_run_checks_and_record_receipt(ctx: EvalContext) -> tuple[bool, str]:
-    checks = ctx.machine.get("guards", {}).get("checks") or []
+    checks = _resolve_checks_for_staged(ctx.repo, ctx.machine)
     if ctx.dry_run:
         return True, f"would run {len(checks)} check command(s)"
     results: list[dict[str, Any]] = []
@@ -756,19 +888,43 @@ def guard_has_approval_receipt(ctx: EvalContext) -> tuple[bool, str]:
     )
 
 
+def _all_paths_match_exempt(paths: list[str], exempt_prefixes: list[str]) -> bool:
+    if not paths or not exempt_prefixes:
+        return False
+    return all(
+        any(isinstance(pref, str) and _path_matches_prefix(p, pref) for pref in exempt_prefixes)
+        for p in paths
+    )
+
+
 def guard_trust_allows_write(ctx: EvalContext) -> tuple[bool, str]:
-    return check_ifc_access(ctx.machine, ctx.trust, write=True)
+    ok, msg = check_ifc_access(ctx.machine, ctx.trust, write=True)
+    if not ok:
+        return False, msg
+    if (ctx.machine.get("policy") or {}).get("path_privacy"):
+        for sp in _staged_paths(ctx.repo):
+            ok_p, msg_p = check_ifc_access(ctx.machine, ctx.trust, write=True, rel_path=sp)
+            if not ok_p:
+                return False, msg_p
+    return True, msg
 
 
 def guard_worktree_policy_or_preapproved(ctx: EvalContext) -> tuple[bool, str]:
-    if not ctx.machine.get("policy", {}).get("worktree_required", False):
+    policy = ctx.machine.get("policy") or {}
+    if not policy.get("worktree_required", False):
         return True, "worktree not required"
     if is_linked_worktree(ctx.repo):
         return True, "inside linked git worktree"
-    if ctx.args.get("one_step_skill") == "true" and ctx.machine.get("policy", {}).get(
-        "allow_one_step_main_commit", False
-    ):
-        return True, "pre-approved one-step skill on main checkout"
+    if ctx.args.get("one_step_skill") == "true":
+        if policy.get("allow_one_step_main_commit", False):
+            return True, "pre-approved one-step skill on main checkout"
+        exempt_paths = policy.get("allow_one_step_main_commit_paths") or []
+        target_p = ctx.args.get("target_path", "").strip()
+        if exempt_paths and (
+            (target_p and any(isinstance(p, str) and _path_matches_prefix(target_p, p) for p in exempt_paths))
+            or not target_p
+        ):
+            return True, "pre-approved path-scoped one-step skill on main checkout"
     return False, "requires a linked git worktree (use git worktree add)"
 
 
@@ -779,6 +935,7 @@ def guard_all_precommit_gates(ctx: EvalContext) -> tuple[bool, str]:
         guard_context_map_exists,
         guard_no_attribution_in_staged,
         guard_public_privacy_ok,
+        guard_no_forbidden_symlinks,
         guard_staged_matches_check_receipt,
     ):
         ok, msg = fn(ctx)
@@ -819,6 +976,238 @@ def is_writable_workflow_state(state_id: str) -> bool:
     return state_id == "working" or state_id.startswith("working.")
 
 
+def _record_private_read(
+    trust: dict[str, Any],
+    repo_name: str,
+    rel_str: str | None,
+    explicit_path_privacy: bool,
+    policy: dict[str, Any],
+    cluster_name: str = "",
+) -> None:
+    """Record a private store/repo read in session trust metadata without storing sensitive filenames."""
+    if explicit_path_privacy and rel_str:
+        top = _norm_rel_path(rel_str).split("/", 1)[0]
+        scope = f"{repo_name}:{top}" if top else repo_name
+    else:
+        scope = repo_name
+    forbid_web = (
+        bool(policy.get("forbid_web_in_session"))
+        or explicit_path_privacy
+        or repo_name == "proposals"
+    )
+    allow_cluster_web = bool(policy.get("allow_cluster_web_research")) and not explicit_path_privacy
+    sources = trust.setdefault("private_read_sources", [])
+    if not isinstance(sources, list):
+        sources = []
+        trust["private_read_sources"] = sources
+    for item in sources:
+        if isinstance(item, dict) and item.get("scope") == scope:
+            changed = False
+            if forbid_web and not item.get("forbid_web"):
+                item["forbid_web"] = True
+                changed = True
+            if cluster_name and item.get("cluster") != cluster_name:
+                item["cluster"] = cluster_name
+                changed = True
+            if allow_cluster_web and not item.get("allow_cluster_web"):
+                item["allow_cluster_web"] = True
+                changed = True
+            if changed:
+                trust["private_read"] = True
+                save_trust_state(trust)
+            return
+    sources.append(
+        {
+            "scope": scope,
+            "repo": repo_name,
+            "cluster": cluster_name,
+            "explicit_path": bool(explicit_path_privacy),
+            "forbid_web": forbid_web,
+            "allow_cluster_web": allow_cluster_web,
+        }
+    )
+    trust["private_read"] = True
+    save_trust_state(trust)
+
+
+def guard_pre_read(
+    target_path: Path,
+    clusters_dir: Path | None = None,
+    session_id: str | None = None,
+) -> tuple[bool, str]:
+    """Deterministic pre-read IFC gate: records private-store reads when trusted; blocks private reads when tainted."""
+    repo = find_enclosing_repostate_repo(target_path)
+    if repo is None:
+        return True, "outside repostate-managed repository"
+
+    rel_str: str | None = None
+    try:
+        rel = target_path.expanduser().resolve(strict=False).relative_to(repo.resolve())
+        if rel.parts[:2] == ("repostate", ".runtime"):
+            return True, "runtime metadata path"
+        rel_str = _norm_rel_path(rel) if rel.parts else None
+    except ValueError:
+        pass
+
+    prev_session = os.environ.get("REPOSTATE_SESSION_ID")
+    if session_id:
+        os.environ["REPOSTATE_SESSION_ID"] = session_id
+    try:
+        trust = load_trust_state()
+        machine = load_machine(repo, clusters_dir=clusters_dir)
+        if trust.get("integrity", "trusted") == "trusted":
+            privacy, explicit_path_privacy = resolve_path_privacy(machine, rel_str)
+            if privacy == "private":
+                _record_private_read(
+                    trust,
+                    str(machine.get("repo") or repo.name),
+                    rel_str,
+                    explicit_path_privacy,
+                    machine.get("policy") or {},
+                    cluster_name=str(machine.get("cluster") or ""),
+                )
+            return True, "trusted session"
+        return check_ifc_access(machine, trust, write=False, rel_path=rel_str)
+    finally:
+        if session_id:
+            if prev_session is None:
+                os.environ.pop("REPOSTATE_SESSION_ID", None)
+            else:
+                os.environ["REPOSTATE_SESSION_ID"] = prev_session
+
+
+def guard_pre_web(
+    cwd: Path | None = None,
+    target_repo: str | None = None,
+    clusters_dir: Path | None = None,
+    session_id: str | None = None,
+    auto_taint: bool = True,
+) -> tuple[bool, str]:
+    """Enforce private-read tripwire before web access and auto-transition clean sessions to web_tainted."""
+    prev_session = os.environ.get("REPOSTATE_SESSION_ID")
+    if session_id:
+        os.environ["REPOSTATE_SESSION_ID"] = session_id
+    try:
+        trust = load_trust_state()
+        integrity = trust.get("integrity", "trusted")
+        if integrity == "outside_tainted":
+            return (
+                False,
+                "Blocked by IFC trust policy: session is outside_tainted and cannot make web requests.",
+            )
+
+        raw_sources = trust.get("private_read_sources") or []
+        sources = [s for s in raw_sources if isinstance(s, dict)]
+        forbidden = sorted({str(s.get("scope") or s.get("repo") or "private") for s in sources if s.get("forbid_web")})
+        if forbidden:
+            return (
+                False,
+                f"Blocked by IFC trust policy: this session already read private store(s) ({', '.join(forbidden)}), "
+                "so it cannot also read the open web directly. Run the web lookup in an isolated worker "
+                "(e.g. assistant-sandbox ask web ...) or a fresh session, or run 'repostate trust reset' only if explicitly authorized.",
+            )
+
+        # Group non-forbidden private reads by effective unit (cluster when allow_cluster_web is set, else repo).
+        def _source_unit(s: dict[str, Any]) -> str:
+            if s.get("allow_cluster_web") and s.get("cluster"):
+                return f"cluster:{s['cluster']}"
+            return f"repo:{s.get('repo') or ''}"
+
+        units = sorted({_source_unit(s) for s in sources if s.get("repo")})
+        if len(units) > 1:
+            priv_repos = sorted({str(s.get("repo")) for s in sources if s.get("repo")})
+            return (
+                False,
+                f"Blocked by IFC trust policy: this session already read multiple private repos ({', '.join(priv_repos)}), "
+                "so it cannot also read the open web directly. Use a fresh session or isolated worker.",
+            )
+
+        base = (cwd or Path.cwd()).expanduser()
+        cwd_repo = find_enclosing_repostate_repo(base)
+        cwd_machine = load_machine(cwd_repo, clusters_dir=clusters_dir) if cwd_repo is not None else None
+        cwd_name = str(cwd_machine.get("repo") or cwd_repo.name) if (cwd_machine and cwd_repo) else None
+        cwd_cluster = str(cwd_machine.get("cluster") or "") if cwd_machine else ""
+        cwd_policy = (cwd_machine.get("policy") or {}) if cwd_machine else {}
+        cwd_priv = str(cwd_policy.get("privacy", "private")) if cwd_machine else "general"
+        cwd_allow_cluster = bool(cwd_policy.get("allow_cluster_web_research"))
+
+        pinned: str
+        pinned_cluster: str | None = trust.get("allowed_target_cluster") if integrity == "web_tainted" else None
+
+        if target_repo and target_repo.strip():
+            pinned = target_repo.strip()
+            if cwd_name == pinned and cwd_allow_cluster and cwd_cluster:
+                pinned_cluster = cwd_cluster
+            else:
+                for s in sources:
+                    if s.get("repo") == pinned and s.get("allow_cluster_web") and s.get("cluster"):
+                        pinned_cluster = str(s["cluster"])
+                        break
+        elif integrity == "web_tainted" and trust.get("allowed_target_repo"):
+            pinned = str(trust["allowed_target_repo"])
+        else:
+            priv_repos = sorted({str(s.get("repo")) for s in sources if s.get("repo")})
+            src_cluster = next(
+                (str(s["cluster"]) for s in sources if s.get("allow_cluster_web") and s.get("cluster")),
+                None,
+            )
+            if cwd_machine is not None and cwd_name is not None:
+                if sources:
+                    if src_cluster and cwd_allow_cluster and cwd_cluster == src_cluster:
+                        pinned = cwd_name
+                        pinned_cluster = src_cluster
+                    elif cwd_priv == "private" and cwd_name not in priv_repos:
+                        return (
+                            False,
+                            f"Blocked by IFC trust policy: this session already read private repo(s) ({', '.join(priv_repos)}), "
+                            f"which conflicts with web target '{cwd_name}'. Use a fresh session or isolated worker.",
+                        )
+                    else:
+                        pinned = priv_repos[0]
+                        pinned_cluster = src_cluster
+                else:
+                    pinned = cwd_name
+                    pinned_cluster = cwd_cluster if (cwd_allow_cluster and cwd_cluster) else None
+            else:
+                pinned = priv_repos[0] if priv_repos else "workspace"
+                pinned_cluster = src_cluster
+
+        conflicts = sorted({
+            str(s.get("scope") or s.get("repo"))
+            for s in sources
+            if s.get("repo") != pinned
+            and not (pinned_cluster and s.get("allow_cluster_web") and s.get("cluster") == pinned_cluster)
+        })
+        if conflicts:
+            return (
+                False,
+                f"Blocked by IFC trust policy: this session already read private repo(s) ({', '.join(conflicts)}), "
+                f"which conflicts with web target '{pinned}'. Use a fresh session or isolated worker.",
+            )
+
+        if auto_taint:
+            if (
+                integrity != "web_tainted"
+                or trust.get("allowed_target_repo") != pinned
+                or trust.get("allowed_target_cluster") != pinned_cluster
+                or not trust.get("recall_untrusted")
+            ):
+                trust["integrity"] = "web_tainted"
+                trust["allowed_target_repo"] = pinned
+                trust["allowed_target_cluster"] = pinned_cluster
+                trust["recall_untrusted"] = True
+                save_trust_state(trust)
+
+        c_note = f"; cluster: {pinned_cluster}" if pinned_cluster else ""
+        return True, f"pre-web ok (web_tainted; pinned target: {pinned}{c_note})"
+    finally:
+        if session_id:
+            if prev_session is None:
+                os.environ.pop("REPOSTATE_SESSION_ID", None)
+            else:
+                os.environ["REPOSTATE_SESSION_ID"] = prev_session
+
+
 def guard_pre_edit(
     target_path: Path,
     clusters_dir: Path | None = None,
@@ -829,10 +1218,12 @@ def guard_pre_edit(
     if repo is None:
         return True, "outside repostate-managed repository"
 
+    rel_str: str | None = None
     try:
         rel = target_path.expanduser().resolve(strict=False).relative_to(repo.resolve())
         if rel.parts[:2] == ("repostate", ".runtime"):
             return True, "runtime metadata path"
+        rel_str = _norm_rel_path(rel) if rel.parts else None
     except ValueError:
         pass
 
@@ -850,17 +1241,23 @@ def guard_pre_edit(
             else:
                 os.environ["REPOSTATE_SESSION_ID"] = prev_session
 
-    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=True)
+    ok_ifc, ifc_msg = check_ifc_access(machine, trust, write=True, rel_path=rel_str)
     if not ok_ifc:
         return False, ifc_msg
 
     policy = machine.get("policy") or {}
     cli = _repostate_invocation(repo)
     repo_name = machine.get("repo", repo.name)
+    exempt_paths = policy.get("allow_one_step_main_commit_paths") or []
+    path_exempt = bool(
+        rel_str and any(isinstance(p, str) and _path_matches_prefix(rel_str, p) for p in exempt_paths)
+    )
+
+    if path_exempt or policy.get("allow_one_step_main_commit"):
+        return True, f"pre-edit ok ({repo_name}: one-step exempt path '{rel_str or '.'}')"
 
     if (
         policy.get("worktree_required")
-        and not policy.get("allow_one_step_main_commit")
         and not is_linked_worktree(repo)
     ):
         return (
@@ -917,9 +1314,20 @@ def _format_session_start_banner(repo: Path, clusters_dir: Path | None = None, s
                 os.environ["REPOSTATE_SESSION_ID"] = prev_session
 
     cli = _repostate_invocation(repo)
+    trust = st["trust"]
+    priv_scopes = [
+        str(s.get("scope") or s.get("repo"))
+        for s in (trust.get("private_read_sources") or [])
+        if isinstance(s, dict)
+    ]
+    t_bits = [trust["integrity"]]
+    if trust.get("allowed_target_repo"):
+        t_bits.append(f"target={trust['allowed_target_repo']}")
+    if priv_scopes:
+        t_bits.append(f"private_read={','.join(priv_scopes)}")
     lines = [
         f"repostate SessionStart | repo: {st['repo']} | cluster: {st['cluster']} | branch: {st['branch']} | worktree: {st['in_worktree']}",
-        f"trust: {st['trust']['integrity']} | state: {st['state']} | dirty: {st['dirty_paths']}",
+        f"trust: {' | '.join(t_bits)} | state: {st['state']} | dirty: {st['dirty_paths']}",
     ]
     if st["read_now"]:
         lines.append("read_now: " + ", ".join(st["read_now"]))
@@ -1103,7 +1511,12 @@ def route_prompt(
 
             scored.sort(key=lambda item: (-item[0], item[1]))
             for _score, name, entry in scored[:3]:
-                repo_dir = projects_root / str(entry.get("dir") or name)
+                raw_path = entry.get("path")
+                repo_dir = (
+                    Path(raw_path).expanduser()
+                    if isinstance(raw_path, str) and raw_path.strip()
+                    else projects_root / str(entry.get("dir") or name)
+                )
                 privacy = str(entry.get("privacy") or "general")
                 state_note = "not cloned"
                 wt_note = ""
@@ -1129,7 +1542,47 @@ def route_prompt(
                     f"run '{cli_hint} --repo {repo_dir} status' and read AGENTS.md first."
                 )
 
+    # 1b. Path-level IFC warning when a tainted session mentions a private path_privacy tier in concierge repo
+    if trust.get("integrity", "trusted") != "trusted" and (cfg_root / "repostate" / "machine.json").is_file():
+        try:
+            concierge_m = load_machine(cfg_root, clusters_dir=clusters_dir)
+            path_priv = (concierge_m.get("policy") or {}).get("path_privacy") or {}
+            if isinstance(path_priv, dict):
+                hit_private = [
+                    _norm_rel_path(pref)
+                    for pref, lvl in path_priv.items()
+                    if lvl == "private"
+                    and isinstance(pref, str)
+                    and _norm_rel_path(pref)
+                    and _word_boundary_match(text_lower, _norm_rel_path(pref))
+                ]
+                if hit_private:
+                    crepo = concierge_m.get("repo", cfg_root.name)
+                    targets = ", ".join(f"{crepo}:{p}/" for p in sorted(hit_private))
+                    lines.append(
+                        f"- IFC WARNING: session is {trust.get('integrity')}; "
+                        f"private store path(s) {targets} are blocked."
+                    )
+        except Exception:
+            pass
+
     # 2. Skill trigger matching
+    matched_non_concierge_repos: list[str] = []
+    for ln in lines:
+        m_repo = re.match(r"^- Repo match: ([^\s(]+)", ln)
+        if m_repo and m_repo.group(1) != concierge_repo:
+            matched_non_concierge_repos.append(m_repo.group(1))
+    cwd_repo_obj = find_enclosing_repostate_repo(cwd)
+    cwd_non_concierge: str | None = None
+    if cwd_repo_obj is not None:
+        try:
+            cwd_m = load_machine(cwd_repo_obj, clusters_dir=clusters_dir)
+            rname = str(cwd_m.get("repo") or cwd_repo_obj.name)
+            if rname != concierge_repo:
+                cwd_non_concierge = rname
+        except Exception:
+            pass
+
     skill_hits = 0
     for skill in cfg.get("skills") or []:
         if skill_hits >= 2 or not isinstance(skill, dict):
@@ -1140,7 +1593,25 @@ def route_prompt(
         if not sname or not triggers:
             continue
         if any(re.search(pat, text_lower) for pat in triggers if isinstance(pat, str)):
-            lines.append(f"- Skill match: {sname} — {hint}")
+            if sname == "allbert-research" and (matched_non_concierge_repos or cwd_non_concierge):
+                target_list = ", ".join(matched_non_concierge_repos or [cwd_non_concierge or ""])
+                lines.append(
+                    f"- Skill match: {sname} (project-scoped for {target_list}) — "
+                    f"Do full research directly inside that repo under its own rules (teammates do not have access to {concierge_repo})."
+                )
+            else:
+                lines.append(f"- Skill match: {sname} — {hint}")
+            if sname == "allbert-research":
+                forbidden_priv = sorted({
+                    str(s.get("scope") or s.get("repo"))
+                    for s in (trust.get("private_read_sources") or [])
+                    if isinstance(s, dict) and s.get("forbid_web")
+                })
+                if forbidden_priv:
+                    lines.append(
+                        f"- IFC WARNING: session already read private store(s) ({', '.join(forbidden_priv)}); "
+                        "direct web search is blocked — use a fresh session or isolated worker."
+                    )
             skill_hits += 1
 
     return lines
@@ -1185,6 +1656,21 @@ def _extract_apply_patch_paths(targs: Any) -> list[str]:
             if isinstance(val, str) and val.strip() and val.strip() not in paths:
                 paths.append(val.strip())
     return paths
+
+
+WEB_TOOLS_BY_HARNESS: dict[str, frozenset[str]] = {
+    "antigravity": frozenset({
+        "search_web",
+        "read_url_content",
+        "browser_subagent",
+        "open_browser_url",
+        "web_search",
+        "web_fetch",
+    }),
+    "claude": frozenset({"WebSearch", "WebFetch"}),
+    "codex": frozenset({"web_search", "web_fetch", "WebSearch", "WebFetch"}),
+    "pi": frozenset({"web_search", "web_fetch", "WebSearch", "WebFetch"}),
+}
 
 
 def handle_harness_hook(
@@ -1254,6 +1740,7 @@ def handle_harness_hook(
 
     if event == "pre-tool-use":
         target_paths: list[str] = []
+        read_paths: list[str] = []
         if harness == "antigravity":
             tc = payload.get("toolCall") or {}
             tname = str(tc.get("name") or "")
@@ -1262,6 +1749,28 @@ def handle_harness_hook(
                 p = targs.get("Path") or targs.get("path")
                 if isinstance(p, str) and p.strip():
                     target_paths.append(p)
+            elif tname == "read_file":
+                p = targs.get("Path") or targs.get("path")
+                if isinstance(p, str) and p.strip():
+                    read_paths.append(p)
+        elif harness == "pi":
+            tc = payload.get("toolCall") if isinstance(payload.get("toolCall"), dict) else {}
+            tname = str(payload.get("tool_name") or tc.get("name") or "")
+            targs = payload.get("tool_input") if "tool_input" in payload else tc.get("args")
+            if tname == "apply_patch":
+                target_paths.extend(_extract_apply_patch_paths(targs))
+            elif tname in ("edit", "write", "Edit", "Write", "MultiEdit", "NotebookEdit", "edit_file", "write_file") and isinstance(targs, dict):
+                for key in ("path", "file_path", "Path", "notebook_path"):
+                    p = targs.get(key)
+                    if isinstance(p, str) and p.strip():
+                        target_paths.append(p)
+                        break
+            elif tname in ("read", "grep", "find", "ls", "Read", "Grep", "Glob", "read_file") and isinstance(targs, dict):
+                for key in ("path", "file_path", "Path"):
+                    p = targs.get(key)
+                    if isinstance(p, str) and p.strip():
+                        read_paths.append(p)
+                        break
         else:
             tname = str(payload.get("tool_name") or "")
             targs = payload.get("tool_input")
@@ -1273,9 +1782,36 @@ def handle_harness_hook(
                     if isinstance(p, str) and p.strip():
                         target_paths.append(p)
                         break
+            elif tname in ("Read", "Grep", "Glob") and isinstance(targs, dict):
+                for key in ("file_path", "path"):
+                    p = targs.get(key)
+                    if isinstance(p, str) and p.strip():
+                        read_paths.append(p)
+                        break
 
         cwd_raw = payload.get("cwd")
+        if not cwd_raw and isinstance(payload.get("workspacePaths"), list) and payload["workspacePaths"]:
+            cwd_raw = payload["workspacePaths"][0]
         base_dir = Path(cwd_raw) if isinstance(cwd_raw, str) and cwd_raw.strip() else Path.cwd()
+
+        if tname in WEB_TOOLS_BY_HARNESS.get(harness, frozenset()):
+            ok, msg = guard_pre_web(cwd=base_dir, clusters_dir=clusters_dir, session_id=session_id)
+            if not ok:
+                reason = f"repostate pre-web BLOCKED: {msg}"
+                if harness == "antigravity":
+                    return 0, json.dumps({"decision": "deny", "reason": reason}) + "\n", ""
+                return 2, "", reason + "\n"
+
+        for raw_p in read_paths:
+            candidate = Path(raw_p).expanduser()
+            if not candidate.is_absolute():
+                candidate = base_dir / candidate
+            ok, msg = guard_pre_read(candidate, clusters_dir=clusters_dir, session_id=session_id)
+            if not ok:
+                reason = f"repostate pre-read BLOCKED: {msg}"
+                if harness == "antigravity":
+                    return 0, json.dumps({"decision": "deny", "reason": reason}) + "\n", ""
+                return 2, "", reason + "\n"
         if not target_paths and tname == "apply_patch":
             target_paths.append(str(base_dir))
         for raw_p in target_paths:
@@ -1304,16 +1840,20 @@ def guard_smart_precommit(ctx: EvalContext, strict_receipt: bool = False) -> tup
         guard_context_map_exists,
         guard_no_attribution_in_staged,
         guard_public_privacy_ok,
+        guard_no_forbidden_symlinks,
     ):
         ok, msg = fn(ctx)
         if not ok:
             return False, msg
 
     policy = ctx.machine.get("policy") or {}
+    exempt_paths = policy.get("allow_one_step_main_commit_paths") or []
+    staged_exempt = _all_paths_match_exempt(_staged_paths(ctx.repo), exempt_paths)
     if (
         _active_agent_env()
         and ctx.runtime.get("state") == "unstarted"
         and not policy.get("allow_one_step_main_commit")
+        and not staged_exempt
     ):
         cli = _repostate_invocation(ctx.repo)
         return (
@@ -1340,6 +1880,7 @@ def guard_commit_ready(ctx: EvalContext) -> tuple[bool, str]:
         guard_no_attribution_in_staged,
         guard_no_attribution_in_message,
         guard_public_privacy_ok,
+        guard_no_forbidden_symlinks,
         guard_staged_matches_check_receipt,
     ):
         ok, msg = fn(ctx)
@@ -1358,6 +1899,7 @@ GUARDS: dict[str, GuardFn] = {
     "context_map_exists": guard_context_map_exists,
     "no_attribution_in_staged": guard_no_attribution_in_staged,
     "no_attribution_in_message": guard_no_attribution_in_message,
+    "no_forbidden_symlinks": guard_no_forbidden_symlinks,
     "public_privacy_ok": guard_public_privacy_ok,
     "run_checks_and_record_receipt": guard_run_checks_and_record_receipt,
     "staged_matches_check_receipt": guard_staged_matches_check_receipt,
@@ -1607,6 +2149,13 @@ def build_status(
 # ------------------------------------------------------------------ cross-cluster bridges
 
 
+def _resolve_bridge_path(projects_root: Path, raw: str) -> Path:
+    p = Path(raw).expanduser()
+    if p.is_absolute():
+        return p
+    return projects_root / p
+
+
 def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -> dict[str, Any]:
     projects_root = repo.parent
     bid = bridge["id"]
@@ -1617,7 +2166,7 @@ def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -
         return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "HIDDEN_UNTRUSTED", "detail": "private bridge hidden in tainted session"}
 
     if kind == "repo_exists":
-        target_dir = projects_root / bridge["target_dir"]
+        target_dir = _resolve_bridge_path(projects_root, bridge["target_dir"])
         if not target_dir.is_dir():
             return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {target_dir}"}
         dirty = len(worktree_status_lines(target_dir))
@@ -1629,8 +2178,8 @@ def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -
         }
 
     if kind == "json_key_in_markdown":
-        src_path = projects_root / bridge["source_file"]
-        dst_path = projects_root / bridge["target_file"]
+        src_path = _resolve_bridge_path(projects_root, bridge["source_file"])
+        dst_path = _resolve_bridge_path(projects_root, bridge["target_file"])
         if not src_path.is_file() or not dst_path.is_file():
             return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": "source or target file absent"}
         data = read_json(src_path)
@@ -1646,7 +2195,7 @@ def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -
         return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "DRIFT", "detail": f"{val} not found in {dst_path.name}"}
 
     if kind == "pending_glob":
-        target_dir = projects_root / bridge["target_dir"]
+        target_dir = _resolve_bridge_path(projects_root, bridge["target_dir"])
         if not target_dir.is_dir():
             return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {target_dir}"}
         matches = list(target_dir.glob(bridge.get("pattern", "*.md")))
@@ -1654,7 +2203,7 @@ def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -
         return {"id": bid, "cluster": bridge.get("cluster", ""), "status": status, "detail": f"{len(matches)} matching item(s)"}
 
     if kind == "marker_absent_or_count":
-        src_path = projects_root / bridge["source_file"]
+        src_path = _resolve_bridge_path(projects_root, bridge["source_file"])
         if not src_path.is_file():
             return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {src_path}"}
         text = src_path.read_text(encoding="utf-8")
@@ -1663,10 +2212,15 @@ def evaluate_bridge(repo: Path, bridge: dict[str, Any], trust: dict[str, Any]) -
         return {"id": bid, "cluster": bridge.get("cluster", ""), "status": status, "detail": f"{len(hits)} open marker(s)"}
 
     if kind == "handoffs_open":
-        src_repo = projects_root / bridge["source_repo"]
-        if not src_repo.is_dir():
-            return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {src_repo}"}
-        hf_path = src_repo / "repostate" / "handoffs.json"
+        if bridge.get("source_file"):
+            hf_path = _resolve_bridge_path(projects_root, bridge["source_file"])
+            if not hf_path.parent.is_dir():
+                return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {hf_path.parent}"}
+        else:
+            src_repo = _resolve_bridge_path(projects_root, bridge["source_repo"])
+            if not src_repo.is_dir():
+                return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "NOT_CLONED", "detail": f"missing {src_repo}"}
+            hf_path = src_repo / "repostate" / "handoffs.json"
         if not hf_path.is_file():
             return {"id": bid, "cluster": bridge.get("cluster", ""), "status": "SYNCED", "detail": "no handoffs file"}
         data = read_json(hf_path)
@@ -1833,6 +2387,14 @@ def verify_machine(
     policy = machine.get("policy") or {}
     if policy.get("privacy") and policy["privacy"] not in PRIVACY_LEVELS:
         errors.append(f"invalid policy.privacy '{policy['privacy']}'")
+    path_privacy = policy.get("path_privacy")
+    if path_privacy is not None:
+        if not isinstance(path_privacy, dict):
+            errors.append("policy.path_privacy must be an object mapping path prefixes to privacy levels")
+        else:
+            for pref, lvl in path_privacy.items():
+                if lvl not in PRIVACY_LEVELS:
+                    errors.append(f"invalid policy.path_privacy['{pref}'] = '{lvl}'")
     if policy.get("visibility") and policy["visibility"] not in VISIBILITY_LEVELS:
         errors.append(f"invalid policy.visibility '{policy['visibility']}'")
 
@@ -2049,7 +2611,17 @@ def print_status(st: dict[str, Any]) -> None:
     wf_tag = f" | workflow: {st['workflow']}" if st.get("workflow") else ""
     print(f"repo: {st['repo']} | cluster: {st['cluster']}{wf_tag} | branch: {st['branch']} | worktree: {st['in_worktree']}")
     trust = st["trust"]
-    t_extra = f" (target: {trust['allowed_target_repo']})" if trust.get("allowed_target_repo") else ""
+    t_parts: list[str] = []
+    if trust.get("allowed_target_repo"):
+        t_parts.append(f"target: {trust['allowed_target_repo']}")
+    priv_scopes = [
+        str(s.get("scope") or s.get("repo"))
+        for s in (trust.get("private_read_sources") or [])
+        if isinstance(s, dict)
+    ]
+    if priv_scopes:
+        t_parts.append(f"private_read: {', '.join(priv_scopes)}")
+    t_extra = f" ({'; '.join(t_parts)})" if t_parts else ""
     print(f"trust: {trust['integrity']}{t_extra} | state: {st['state']} | dirty: {st['dirty_paths']} | staged_checked: {st['staged_tree_checked']}")
     if st.get("available_workflows") and not st.get("workflow"):
         print("workflows: " + ", ".join(st["available_workflows"]))
@@ -2134,6 +2706,11 @@ def main(argv: list[str] | None = None) -> int:
     p_gp.add_argument("--strict-receipt", action="store_true", help="Require a pre-existing check receipt instead of running checks on demand")
     p_ge = p_guard_sub.add_parser("pre-edit", help="Verify IFC trust, worktree policy, and workflow entry before editing a file")
     p_ge.add_argument("--path", required=True, dest="target_path", help="File path about to be edited or written")
+    p_gr = p_guard_sub.add_parser("pre-read", help="Verify IFC trust and record private-store reads before reading a file")
+    p_gr.add_argument("--path", required=True, dest="target_path", help="File path about to be read")
+    p_gw = p_guard_sub.add_parser("pre-web", help="Verify private-read tripwire and auto-mark web_tainted before web access")
+    p_gw.add_argument("--target-repo", help="Optional target repo to pin for this web-reading session")
+    p_gw.add_argument("--cwd", help="Working directory used to infer target repo (default: current directory)")
 
     p_pr = sub.add_parser("prompt-route", help="Evaluate deterministic repo/skill routing hints for a user prompt")
     p_pr.add_argument("--text", required=True, help="User prompt text")
@@ -2141,7 +2718,7 @@ def main(argv: list[str] | None = None) -> int:
     p_pr.add_argument("--router-config", help="Override path to router.json")
 
     p_hook = sub.add_parser("hook", help="Harness lifecycle hook adapter reading stdin JSON")
-    p_hook.add_argument("harness", choices=("antigravity", "claude", "codex"), help="Target agent harness")
+    p_hook.add_argument("harness", choices=("antigravity", "claude", "codex", "pi"), help="Target agent harness")
     p_hook.add_argument("hook_event", choices=("session-start", "pre-tool-use", "prompt-route"), help="Lifecycle hook event")
     p_hook.add_argument("--router-config", help="Override path to router.json")
 
@@ -2190,10 +2767,9 @@ def main(argv: list[str] | None = None) -> int:
             if ns.trust_cmd == "mark-web":
                 if trust.get("integrity") == "outside_tainted":
                     raise RepostateError("Cannot weaken outside_tainted back to web_tainted in the same session.", exit_code=2)
-                trust["integrity"] = "web_tainted"
-                trust["allowed_target_repo"] = ns.target_repo
-                trust["recall_untrusted"] = True
-                save_trust_state(trust)
+                ok, msg = guard_pre_web(target_repo=ns.target_repo, clusters_dir=clusters_dir, auto_taint=True)
+                if not ok:
+                    raise RepostateError(msg, exit_code=2)
                 print(f"trust: web_tainted (pinned target: {ns.target_repo}; recall_untrusted=true)")
                 return 0
             if ns.trust_cmd == "mark-outside":
@@ -2216,6 +2792,23 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"repostate guard pre-edit BLOCKED: {msg}", file=sys.stderr)
                 return 2
             print(f"repostate guard pre-edit ok: {msg}")
+            return 0
+
+        if ns.cmd == "guard" and ns.guard_cmd == "pre-read":
+            ok, msg = guard_pre_read(Path(ns.target_path), clusters_dir=clusters_dir)
+            if not ok:
+                print(f"repostate guard pre-read BLOCKED: {msg}", file=sys.stderr)
+                return 2
+            print(f"repostate guard pre-read ok: {msg}")
+            return 0
+
+        if ns.cmd == "guard" and ns.guard_cmd == "pre-web":
+            cwd = Path(ns.cwd).resolve() if ns.cwd else Path.cwd()
+            ok, msg = guard_pre_web(cwd=cwd, target_repo=ns.target_repo, clusters_dir=clusters_dir, auto_taint=True)
+            if not ok:
+                print(f"repostate guard pre-web BLOCKED: {msg}", file=sys.stderr)
+                return 2
+            print(f"repostate guard pre-web ok: {msg}")
             return 0
 
         if ns.cmd == "prompt-route":

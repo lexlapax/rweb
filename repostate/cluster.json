@@ -1,7 +1,7 @@
 {
   "schema_version": 1,
   "cluster": "engineering",
-  "about": "Base workflow statechart for standalone and public code repositories (rweb, homebrew-rweb, ipse, ncm-rs, mlx-serve, home-config).",
+  "about": "Base workflow statechart for standalone and public code repositories (rweb, homebrew-rweb, ipse, ncm-rs, mlx-serve).",
   "policy": {
     "visibility": "public",
     "privacy": "general",
