@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Upstream intake for 0.4.0 complete: Rex checked across all 5 hosts, ghostty-vt/Zig/xterm.js current, @wterm/* updated 0.6.0 -> 0.6.1; next: waiting-for-input alerts and Rex-matching UI/color scheme).
+Last updated: 2026-12-03 (Waiting-for-input alerts and sound notifications implemented in wt/input-notify; next: live Rex verification, merge to main, then Rex-matching UI and color scheme for 0.4.0).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,33 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-03: Waiting-for-input alerts and sound notifications
+
+Implemented cross-session waiting-for-input alerts on `wt/input-notify`:
+- **Rex & bridge ([src/rex/api.zig](../src/rex/api.zig), [src/bridge/alert.zig](../src/bridge/alert.zig), [src/bridge/hub.zig](../src/bridge/hub.zig)):**
+  - `Api.attachAll` now requests `event_scope: "all"` so the bridge receives terminal `block_event`s
+    across all sessions; `TermInfo` also forwards `status_kind` (`permission`/`question`/`auth`).
+  - Added pure, Ghostty-free `src/bridge/alert.zig` (`parse`, `cleanText`, `formatJson`, bounded
+    `Tracker` with per-terminal cooldowns and 256-terminal eviction) translating Rex
+    `program_status_changed` (`blocked`/`error` and `clear`), `program_status_removed`,
+    `desktop_notification` (OSC 9/777), and `bell` into browser `alert` frames, queued in a
+    separate bounded `.alert` slot budget (`max_alert_frames = 32`) per viewer.
+  - Added fuzz target in [src/fuzz.zig](../src/fuzz.zig), `checkAllAllocationFailures` tests in
+    `src/bridge/alert.zig`, and end-to-end Hub tests in `src/bridge/hub.zig`.
+- **Web UI ([src/bridge/web/keys.js](../src/bridge/web/keys.js), [app.js](../src/bridge/web/app.js), [app.css](../src/bridge/web/app.css), [tests/web/keys.test.mjs](../tests/web/keys.test.mjs)):**
+  - Visual attention dots on sidebar terminals, tab strip, `#menu` drawer button, `(N)` page title,
+    and clickable toast for background terminals; auto-clears on Rex `clear` or user input.
+  - Synthesized Web Audio chime (no audio files, strict CSP intact) and opt-in Browser Notifications
+    (clicking focuses window and opens the waiting terminal), both firing for background and active
+    visible terminals and toggleable in the ⋯ menu.
+- **Verified:** `zig fmt --check src build.zig tools`, `zig build web-test` (49/49), `zig build fuzz`,
+  `zig build test -Doptimize=ReleaseSafe --test-timeout 60s` (including `alert.zig` OOM/unit tests
+  and Hub `program_status_changed` / `program_status_removed` / `desktop_notification` / `bell`
+  tests), live Rex `preview.25` throwaway `rweb-test-notify` session (`bell` and OSC 9
+  `desktop_notification` observed end-to-end; session destroyed), and `repostate verify`.
+- **Next:** merge `wt/input-notify` into `main`, then align rweb UI & color scheme with Rex desktop
+  for `0.4.0`.
 
 ## 2026-12-03: Upstream intake for 0.4.0 (@wterm/* 0.6.1)
 

@@ -619,3 +619,45 @@ test('file picker and breadcrumb paths handle both POSIX and Windows paths', () 
   assert.equal(K.isJumpPath('notes.txt'), false);
   assert.equal(K.isJumpPath('C:relative'), false);
 });
+
+test('terminal alerts: sanitization, summaries, cooldown, title and preferences', () => {
+  assert.equal(K.cleanAlertText('  hello\x1b[31m\n\tworld\x7f\x9b  ', 160), 'hello [31m world');
+  assert.equal(K.cleanAlertText('abcdef', 4), 'abcd');
+  assert.equal(K.cleanAlertText('\x00\x07  ', 10), '');
+
+  const s1 = K.alertSummary({kind: 'blocked', detail: 'permission', app: 'claude', msg: 'Approve\ncommand?'}, {session: 'work', block: 'shell'});
+  assert.equal(s1.title, 'work › shell (claude)');
+  assert.equal(s1.body, 'Approve command?');
+  assert.equal(s1.label, 'Permission needed');
+
+  const s2 = K.alertSummary({kind: 'blocked', detail: 'question'}, {session: 'work', block: 'shell'});
+  assert.equal(s2.body, 'Question waiting');
+
+  const s3 = K.alertSummary({kind: 'blocked', detail: 'auth'}, {session: 'work', block: 'shell'});
+  assert.equal(s3.body, 'Authentication needed');
+
+  const s4 = K.alertSummary({kind: 'notify', title: 'Build', msg: 'Ready'}, {session: 'ci', block: 'runner'});
+  assert.equal(s4.title, 'ci › runner: Build');
+  assert.equal(s4.body, 'Ready');
+
+  const s5 = K.alertSummary({kind: 'bell'}, {session: 'ops', block: 'sh'});
+  assert.equal(s5.title, 'ops › sh');
+  assert.equal(s5.body, 'Terminal bell');
+
+  // Cooldown suppresses repeated identical alerts, allows escalation from bell -> blocked.
+  const m = new Map();
+  assert.equal(K.alertCooldownOk(m, 's|b', 'bell', 1000, 2500), true);
+  assert.equal(K.alertCooldownOk(m, 's|b', 'bell', 2000, 2500), false);
+  assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 2100, 2500), true);
+  assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 3000, 2500), false);
+  assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 4700, 2500), true);
+
+  assert.equal(K.pageTitle(null, 0), 'rweb');
+  assert.equal(K.pageTitle(null, 2), '(2) rweb');
+  assert.equal(K.pageTitle({session: 'work', block: 'dev'}, 0), 'work › dev · rweb');
+  assert.equal(K.pageTitle({session: 'work', block: 'dev'}, 1), '(1) work › dev · rweb');
+
+  assert.deepEqual(K.shouldFireAlert('blocked', {sound: true, notify: true}), {visual: true, sound: true, notify: true});
+  assert.deepEqual(K.shouldFireAlert('bell', {sound: true, notify: false}), {visual: true, sound: true, notify: false});
+  assert.deepEqual(K.shouldFireAlert('clear', {sound: true, notify: true}), {visual: false, sound: false, notify: false});
+});

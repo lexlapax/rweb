@@ -359,9 +359,17 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
 - **Size.** Rex owns the terminal's size, and every client shares it. On a touch screen the page asks Rex
   to fit the terminal to your screen ("Fit Rex to this screen" in the ⋯ menu); elsewhere it shrinks the
   text to fit instead. **+/−** in the ⋯ menu changes the text size.
+- **Waiting-for-input alerts.** Across all sessions (including background terminals), rweb listens for
+  Rex's program-status `blocked` / `error` updates (OSC 7501, including permission/question/auth
+  details), terminal notifications (OSC 9 / OSC 777), and terminal bells. Waiting terminals get an
+  attention dot in the sidebar, tab bar, drawer button, and page title, plus a clickable toast when a
+  different terminal needs input. **Alert sound** (synthesized in the browser, on by default once the
+  page has had a tap or click) and **Browser notifications** (opt-in, click jumps to the terminal) can
+  be toggled per device in the ⋯ menu.
 - **The ⋯ menu** (top right): Copy text (a view for selecting and copying lines); Text copied in the
   terminal (what a program put on the clipboard); Paste; Download a file and Upload files (when enabled);
-  Clear screen; Reset terminal; text size **−/+**; View only (no typing from this browser); Fit Rex to this
+  Clear screen; Reset terminal; text size **−/+**; View only (no typing from this browser); Alert sound
+  and Browser notifications; Fit Rex to this
   screen; Use Rex colours (with wterm, Rex's colour theme in place of the page's own; xterm.js always uses Rex's); Fit terminal to this window;
   Load all scrollback; Touch diagnostics; the terminal engine (wterm, or the older xterm.js); Reconnect;
   "rweb X.Y.Z is available" when a newer release is out (the ⋯ button then has a dot; the item opens the

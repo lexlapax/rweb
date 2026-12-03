@@ -452,7 +452,72 @@
     return s.startsWith('/') || s.startsWith('~') || /^[A-Za-z]:[\\/]/.test(s);
   }
 
-  const api = {isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
+  // ---- terminal attention alerts ----
+  const ALERT_COOLDOWN_MS = 2500;
+  function cleanAlertText(s, max) {
+    if (typeof s !== 'string') return '';
+    const cleaned = s.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '';
+    const limit = max === undefined ? 160 : max;
+    const chars = Array.from(cleaned);
+    return chars.length > limit ? chars.slice(0, limit).join('') : cleaned;
+  }
+  function alertKey(session, block) {
+    return String(session) + '|' + String(block);
+  }
+  function detailLabel(detail) {
+    if (detail === 'permission') return 'Permission needed';
+    if (detail === 'question') return 'Question waiting';
+    if (detail === 'auth') return 'Authentication needed';
+    return 'Waiting for input';
+  }
+  // Turn an `alert` frame and the terminal's `{session, block}` display labels into plain text for
+  // badges, toasts and browser notifications. Untrusted fields are stripped of controls and capped.
+  function alertSummary(m, names) {
+    const kind = m && typeof m.kind === 'string' ? m.kind : '';
+    const sess = cleanAlertText(names && names.session, 64);
+    const blk = cleanAlertText(names && names.block, 64);
+    const where = sess && blk ? `${sess} \u203a ${blk}` : (blk || sess || 'Terminal');
+    const app = cleanAlertText(m && m.app, 48);
+    const titleField = cleanAlertText(m && m.title, 120);
+    const msgField = cleanAlertText(m && m.msg, 160);
+    let label = 'Needs attention';
+    if (kind === 'blocked') label = detailLabel(m && m.detail);
+    else if (kind === 'error') label = 'Program error';
+    else if (kind === 'notify') label = titleField || 'Notification';
+    else if (kind === 'bell') label = 'Terminal bell';
+    const title = (kind === 'notify' && titleField) ? `${where}: ${titleField}` : (app ? `${where} (${app})` : where);
+    const body = msgField || (kind === 'notify' ? titleField : '') || label;
+    return {kind, where, label, title, body};
+  }
+  // Client-side cooldown for sound and browser notifications so repeated alerts from one terminal do
+  // not chime nonstop. Escalating from a bell to blocked/error/notify fires immediately.
+  function alertCooldownOk(lastMap, key, kind, now, cooldownMs) {
+    const ms = cooldownMs === undefined ? ALERT_COOLDOWN_MS : cooldownMs;
+    const prev = lastMap.get(key);
+    const escalated = !!prev && prev.kind === 'bell' && kind !== 'bell';
+    if (prev && !escalated && now - prev.at < ms) return false;
+    lastMap.set(key, {kind, at: now});
+    return true;
+  }
+  function pageTitle(names, alertCount) {
+    const s = cleanAlertText(names && names.session, 48);
+    const b = cleanAlertText(names && names.block, 48);
+    const base = s && b ? `${s} \u203a ${b} \u00b7 rweb` : (s ? `${s} \u00b7 rweb` : 'rweb');
+    const n = Math.max(0, Math.floor(Number(alertCount) || 0));
+    return n > 0 ? `(${n}) ${base}` : base;
+  }
+  function shouldFireAlert(kind, prefs) {
+    if (kind !== 'blocked' && kind !== 'error' && kind !== 'notify' && kind !== 'bell')
+      return {visual: false, sound: false, notify: false};
+    return {
+      visual: true,
+      sound: !!(prefs && prefs.sound),
+      notify: !!(prefs && prefs.notify),
+    };
+  }
+
+  const api = {ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

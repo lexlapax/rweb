@@ -29,6 +29,15 @@ Native Windows x64 support (`rweb.exe`):
 - Vendored wterm updated to `0.6.1` (`@wterm/core`, `@wterm/dom`, `@wterm/ghostty`, fixing
   box-drawing arm alignment); upstream check recorded for Rex `preview.25`/`preview.27` across all
   hosts, Ghostty `vt-1.0.2`, Zig `0.17.1`, and xterm.js `6.0.0`.
+- Waiting-for-input alerts and sound notifications across all Rex sessions:
+  - Bridge subscribes with `event_scope: "all"` and translates Rex terminal `block_event`s
+    (`program_status_changed` for `blocked`/`error` with `permission`/`question`/`auth` details,
+    `program_status_removed`, `desktop_notification` from OSC 9/777, and `bell`) into bounded,
+    sanitized, rate-limited browser `alert` frames (with `src/bridge/alert.zig` OOM and fuzz tests).
+  - Browser shows attention indicators in the sidebar, tab bar, drawer button, page title, and
+    clickable background toasts, plays a synthesized Web Audio chime (toggleable in the ⋯ menu, zero
+    audio files, strict CSP intact), and supports opt-in Browser Notifications whose click focuses
+    and switches directly to the waiting terminal.
 
 ## 0.3.1 (2026-11-27)
 

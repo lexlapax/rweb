@@ -89,7 +89,7 @@ pub const Payload = struct {
     pub const Clipboard = struct { data: ?[]const u8 = null };
     pub const Title = struct { title: ?[]const u8 = null };
     pub const Pwd = struct { pwd: ?[]const u8 = null };
-    pub const ProgramStatus = struct { records: ?[]const struct { state: ?[]const u8 = null, msg: ?[]const u8 = null, title: ?[]const u8 = null, progress: ?i64 = null } = null };
+    pub const ProgramStatus = struct { records: ?[]const struct { state: ?[]const u8 = null, kind: ?[]const u8 = null, msg: ?[]const u8 = null, title: ?[]const u8 = null, progress: ?i64 = null } = null };
     pub const Ports = struct { ports: ?[]const struct { port: ?i64 = null } = null };
     pub const Ownership = struct { blocks: []const BlockOwner };
 };
@@ -220,10 +220,11 @@ pub const Api = struct {
         return a.callVoid("session.destroy", .{ .session_id = sid });
     }
 
-    /// Receive session-level events for the whole server (not `block_event`s) and get the
-    /// session list. Must be repeated after every reconnect as a new client.
+    /// Receive events for the whole server (including terminal `block_event`s such as bells,
+    /// desktop notifications and program status updates) and get the session list. Must be
+    /// repeated after every reconnect as a new client.
     pub fn attachAll(a: *Api) Error!void {
-        return a.callVoid("session.attach_all", .{ .event_scope = "session" });
+        return a.callVoid("session.attach_all", .{ .event_scope = "all" });
     }
 
     /// Attach this connection to a session, so its events and data connections work.
@@ -342,7 +343,7 @@ pub const Api = struct {
 
     /// What a terminal is showing the person: its title, working directory, foreground program and
     /// listening ports. Each piece is optional; a piece Rex can't give is left out.
-    pub const TermInfo = struct { state: ?[]const u8 = null, status_msg: ?[]const u8 = null, progress: ?i64 = null, title: ?[]const u8 = null, pwd: ?[]const u8 = null, program: ?[]const u8 = null, exit_code: ?i64 = null, ports: []const u16 = &.{} };
+    pub const TermInfo = struct { state: ?[]const u8 = null, status_kind: ?[]const u8 = null, status_msg: ?[]const u8 = null, progress: ?i64 = null, title: ?[]const u8 = null, pwd: ?[]const u8 = null, program: ?[]const u8 = null, exit_code: ?i64 = null, ports: []const u16 = &.{} };
 
     /// Every piece is a separate call, each with the quick timeout; a piece Rex refuses, does not
     /// answer in time or answers in another shape is left out. Cancellation and running out of
@@ -385,6 +386,7 @@ pub const Api = struct {
                 if (rank >= best and rank > 0) {
                     best = rank;
                     info.state = try dupeOpt(al, st);
+                    info.status_kind = if (std.mem.eql(u8, st, "blocked")) try dupeOpt(al, rec.kind) else null;
                     info.status_msg = try dupeOpt(al, rec.msg orelse rec.title);
                     info.progress = rec.progress;
                 }

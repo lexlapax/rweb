@@ -6,6 +6,7 @@ const Io = std.Io;
 const rex = @import("rex");
 
 pub const access = @import("access.zig");
+pub const alert = @import("alert.zig");
 pub const protocol = @import("protocol.zig");
 pub const hub = @import("hub.zig");
 pub const assets = @import("assets.zig");

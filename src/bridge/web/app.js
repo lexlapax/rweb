@@ -32,6 +32,10 @@ const state = {
   fontSize: K.clampFont(LS.get('fontSize', K.FONT_DEFAULT)),
   exited: null, tried: false,             // tried: the remembered terminal has been looked for
   restore: null,                          // {attempt, timer}: `current` is being restored (see `openRetry`)
+  alerts: new Map(),                      // alertKey(session, block) -> {session, block, kind, detail, title, body, at}
+  alertLastFire: new Map(),               // alertKey(session, block) -> {kind, at} for client cooldown
+  alertSound: LS.get('alertSound', true) !== false,
+  alertNotify: LS.get('alertNotify', false) === true,
 };
 const link = {lastRx: performance.now(), healthy: false};
 
@@ -148,6 +152,7 @@ term.onData(d => {
   if (d === '\r') softReset();                       // a new line starts: forget what was typed
   const r = K.applyLatched(state.latched, d);
   if (r.used) clearLatched();
+  clearAlert(state.current.session, state.current.block);
   send({t: 'in', d: r.text});
 });
 term.onBinary(d => { d = K.stripReplies(d); if (d && canType()) send({t: 'in', d}); });
@@ -185,6 +190,7 @@ function sendPaste(text, held) {
     multi.pending = {d, view};
     multi.timer = setTimeout(forgetPaste, 15000);
   }
+  clearAlert(view.session, view.block);
   send({t: 'paste', d, session: view.session, block: view.block});
 }
 wtermPaste = sendPaste;
@@ -281,6 +287,7 @@ term.attachCustomKeyEventHandler(e => {
   if (!canType()) { if (e.type === 'keydown' && state.current && !link.healthy) notice(whyNot()); return false; }
   const mods = {shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, super: e.metaKey};
   const text = (e.key.length === 1 && !e.ctrlKey && !e.metaKey) ? e.key : '';
+  if (e.type === 'keydown') clearAlert(state.current.session, state.current.block);
   send({t: 'key', key: K.keyObject(K.snake(e.code), mods, e.type === 'keyup' ? 'release' : (e.repeat ? 'repeat' : 'press'), text)});
   e.preventDefault();
   return false;
@@ -353,10 +360,150 @@ function setFontSize(n) {
   const el = $('font-now'); if (el) el.textContent = state.fontSize + ' px';
 }
 
-// ---- status ----
-function notice(text) {
+// ---- status and alerts ----
+function notice(text, onClick) {
   const n = $('notice'); n.textContent = text; n.hidden = false;
-  clearTimeout(notice.t); notice.t = setTimeout(() => { n.hidden = true; }, 4500);
+  n.classList.toggle('clickable', typeof onClick === 'function');
+  n.onclick = typeof onClick === 'function' ? () => { n.hidden = true; n.onclick = null; n.classList.remove('clickable'); onClick(); } : null;
+  clearTimeout(notice.t); notice.t = setTimeout(() => { n.hidden = true; n.onclick = null; n.classList.remove('clickable'); }, 4500);
+}
+
+// Synthesized chime via Web Audio API: zero audio files, works under the page's strict CSP.
+// Unlocked on the first user gesture or when Alert sound is toggled on.
+let audioCtx = null;
+function ensureAudio() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) return null;
+  if (!audioCtx) { try { audioCtx = new AC(); } catch { return null; } }
+  if (audioCtx.state === 'suspended') { try { audioCtx.resume().catch(() => {}); } catch {} }
+  return audioCtx;
+}
+function unlockAudioOnce() { if (state.alertSound) ensureAudio(); }
+document.addEventListener('pointerdown', unlockAudioOnce, {passive: true});
+document.addEventListener('keydown', unlockAudioOnce, {passive: true});
+
+function playAlertChime(kind) {
+  const ctx = ensureAudio();
+  if (!ctx || ctx.state !== 'running') return;
+  try {
+    const now = ctx.currentTime;
+    const notes = kind === 'error' ? [[440, 0, 0.14], [329.63, 0.12, 0.16]]
+      : kind === 'bell' ? [[493.88, 0, 0.18]]
+      : [[523.25, 0, 0.13], [659.25, 0.11, 0.18]];
+    const peak = kind === 'bell' ? 0.11 : 0.14;
+    for (const [freq, off, dur] of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + off);
+      gain.gain.setValueAtTime(0.0001, now + off);
+      gain.gain.linearRampToValueAtTime(peak, now + off + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + off + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + off);
+      osc.stop(now + off + dur + 0.02);
+    }
+  } catch {}
+}
+
+function termLabels(session, block) {
+  for (const s of state.tree) if (s.id === session) {
+    const b = s.blocks.find(x => x.id === block);
+    return {session: s.label, block: b ? b.label : ''};
+  }
+  return {session: '', block: ''};
+}
+
+function updateTitleAndAlertDots() {
+  const info = currentInfo();
+  const names = info ? {session: info.s.label, block: info.b.label} : null;
+  document.title = K.pageTitle(names, state.alerts.size);
+  let otherAlert = false;
+  for (const a of state.alerts.values()) {
+    if (!sameTerm(a, state.current)) { otherAlert = true; break; }
+  }
+  const menu = $('menu');
+  if (menu) {
+    menu.classList.toggle('has-alert', otherAlert);
+    menu.setAttribute('aria-label', otherAlert ? 'Sessions and terminals (waiting for input)' : 'Sessions and terminals');
+  }
+}
+
+function clearAlert(session, block) {
+  const key = K.alertKey(session, block);
+  if (!state.alerts.delete(key)) return;
+  renderTree(); renderCrumb(); updateTitleAndAlertDots();
+}
+
+function pruneAlerts() {
+  if (!state.alerts.size) return;
+  let changed = false;
+  for (const [key, a] of state.alerts) {
+    const exists = state.tree.some(s => s.id === a.session && s.blocks.some(b => b.id === a.block));
+    if (!exists) { state.alerts.delete(key); changed = true; }
+  }
+  if (changed) updateTitleAndAlertDots();
+}
+
+function fireDesktopNotification(a, summary) {
+  if (!state.alertNotify || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  try {
+    const n = new Notification(summary.title, {
+      body: summary.body,
+      tag: 'rweb:' + K.alertKey(a.session, a.block),
+      renotify: true,
+      silent: state.alertSound,
+    });
+    n.onclick = () => {
+      try { window.focus(); } catch {}
+      openBlock(a.session, a.block);
+      try { n.close(); } catch {}
+    };
+  } catch {}
+}
+
+function onAlert(m) {
+  if (!m || !m.session || !m.block) return;
+  const key = K.alertKey(m.session, m.block);
+  if (m.kind === 'clear') { clearAlert(m.session, m.block); return; }
+  const fire = K.shouldFireAlert(m.kind, {sound: state.alertSound, notify: state.alertNotify});
+  if (!fire.visual) return;
+  const summary = K.alertSummary(m, termLabels(m.session, m.block));
+  state.alerts.set(key, {
+    session: m.session, block: m.block, kind: m.kind, detail: m.detail || null,
+    title: summary.title, body: summary.body, at: Date.now(),
+  });
+  renderTree(); renderCrumb(); updateTitleAndAlertDots();
+  if (!sameTerm(m, state.current)) {
+    notice(`${summary.where}: ${summary.body}`, () => openBlock(m.session, m.block));
+  }
+  if (!K.alertCooldownOk(state.alertLastFire, key, m.kind, Date.now())) return;
+  if (fire.sound) playAlertChime(m.kind);
+  if (fire.notify) fireDesktopNotification(m, summary);
+}
+
+async function toggleDesktopNotify() {
+  if (state.alertNotify) {
+    state.alertNotify = false; LS.set('alertNotify', false);
+    notice('Browser notifications off');
+    return;
+  }
+  if (typeof Notification === 'undefined') {
+    notice('This browser does not support notifications.');
+    return;
+  }
+  let perm = Notification.permission;
+  if (perm === 'default') {
+    try { perm = await Promise.resolve(Notification.requestPermission()); } catch { perm = 'denied'; }
+  }
+  if (perm === 'granted') {
+    state.alertNotify = true; LS.set('alertNotify', true);
+    notice('Browser notifications on');
+  } else {
+    state.alertNotify = false; LS.set('alertNotify', false);
+    notice('Notifications are blocked in your browser settings.');
+  }
 }
 function renderStatus() {
   const dot = $('dot');
@@ -469,7 +616,7 @@ function handleMessage(m) {
     case 'mode': state.tokenMode = K.tokenModeFrom(state.tokenMode, m); setDebug(K.debugOn(dbgAsked, m)); state.canDownload = !!m.download; state.canUpload = !!m.upload; state.observe = m.observe; state.locked = m.locked; state.rexUp = m.rex_up; state.update = K.updateVersion(m); state.version = K.pageVersion(m); renderUpdate(); updateControls(); renderStatus(); break;
     case 'rex': state.rexUp = m.up; renderStatus(); if (m.up) retryOpenNow(); break;
     case 'tree': {
-      state.tree = m.sessions; renderAll(); maybeRestore();
+      state.tree = m.sessions; pruneAlerts(); renderAll(); maybeRestore();
       const pn = state.pendingNew;                               // a terminal was just added with +: switch to it
       if (pn) { const s = state.tree.find(x => x.id === pn.session); if (s && s.blocks.length > pn.count) { state.pendingNew = null; openBlock(s.id, s.blocks[s.blocks.length - 1].id); } }
       break;
@@ -489,6 +636,7 @@ function handleMessage(m) {
       break;
     case 'theme': if (ready()) applyTheme(m); break;
     case 'info': if (ready()) { state.info = m; renderInfo(); } break;
+    case 'alert': onAlert(m); break;
     case 'exited': if (ready()) { state.exited = m.code; renderStatus(); } break;
     // A late `closed` for a terminal the page has left since is not about the one it shows (H3).
     case 'closed': if (K.aboutTerm(m, state.current)) showEmpty('That terminal was closed.'); break;
@@ -605,7 +753,7 @@ function currentInfo() {
 function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 function iconButton(text, label, on) { const b = el('button', 'small', text); b.setAttribute('aria-label', label); b.title = label; b.onclick = on; b.disabled = state.observe; return b; }
 
-function renderAll() { renderTree(); renderCrumb(); updateControls(); }
+function renderAll() { renderTree(); renderCrumb(); updateControls(); updateTitleAndAlertDots(); }
 
 // What the terminal reports about itself (title, folder, program, listening ports), shown dim under
 // the workspace name and as port chips by the tabs.
@@ -615,8 +763,9 @@ function renderInfo() {
   sub.replaceChildren(); ports.replaceChildren();
   if (!i) return;
   const bits = [];
-  if (i.state && i.state !== 'idle') { const d = el('span', 'sdot ' + i.state); d.title = i.status_msg || i.state; sub.append(d); }
+  if (i.state && i.state !== 'idle') { const d = el('span', 'sdot ' + i.state); d.title = i.status_msg || (i.state === 'blocked' ? K.detailLabel(i.status_kind) : i.state); sub.append(d); }
   if (i.status_msg) bits.push(i.status_msg + (Number.isInteger(i.progress) ? ` ${i.progress}%` : ''));
+  else if (i.state === 'blocked') bits.push(K.detailLabel(i.status_kind));
   const what = !i.status_msg && (i.program || i.title);
   if (what) bits.push(what);
   const where = shortPath(i.pwd); if (where) bits.push(where);
@@ -643,7 +792,16 @@ function renderCrumb() {
     $('crumb-count').textContent = n > 1 ? ` ${i}/${n}` : '';
     let prevWin = null;
     info.s.blocks.forEach(b => {
-      const t = el('button', '', b.label);
+      const a = state.alerts.get(K.alertKey(info.s.id, b.id));
+      const t = el('button', '', '');
+      if (a) {
+        t.classList.add('needs-input');
+        const dot = el('span', 'sdot ' + (a.kind === 'error' ? 'error' : 'blocked'));
+        dot.setAttribute('aria-hidden', 'true');
+        t.append(dot);
+        t.title = a.body;
+      }
+      t.append(document.createTextNode(b.label));
       if (prevWin !== null && b.window !== prevWin) t.classList.add('newwin');   // a different Rex window starts here
       prevWin = b.window;
       if (b.id === state.current.block) t.setAttribute('aria-current', 'true');
@@ -674,10 +832,17 @@ function renderTree() {
     box.append(name);
     for (const b of s.blocks) {
       const cur = state.current && state.current.block === b.id;
-      const row = el('div', 'block' + (cur ? ' current' : ''));
-      const open = el('button', 'label', b.label + (b.owner ? ' •' : ''));
+      const a = state.alerts.get(K.alertKey(s.id, b.id));
+      const row = el('div', 'block' + (cur ? ' current' : '') + (a ? ' needs-input' : ''));
+      const open = el('button', 'label', '');
+      if (a) {
+        const dot = el('span', 'sdot ' + (a.kind === 'error' ? 'error' : 'blocked'));
+        dot.setAttribute('aria-hidden', 'true');
+        open.append(dot);
+      }
+      open.append(document.createTextNode(b.label + (b.owner ? ' •' : '')));
       if (cur) open.setAttribute('aria-current', 'true');
-      open.title = b.owner ? `A desktop or another client is using this terminal's size` : '';
+      open.title = a ? a.body : (b.owner ? `A desktop or another client is using this terminal's size` : '');
       open.onclick = () => openBlock(s.id, b.id);
       row.append(open);
       row.append(iconButton('✎', `Rename terminal ${b.label}`, async () => {
@@ -708,6 +873,8 @@ function openBlock(session, block, restoring) {
   lastFit = '';
   if (restoring) startRestore(); else stopRestore();
   state.current = {session, block}; state.opened = false; state.exited = null; state.viewGen++; LS.set('last', state.current);
+  const existingAlert = state.alerts.get(K.alertKey(session, block));
+  if (existingAlert && (existingAlert.kind === 'bell' || existingAlert.kind === 'notify')) state.alerts.delete(K.alertKey(session, block));
   forgetPaste(); copyPendingView = null;
   dropForeignUploads();
   term.reset(); clearLatched(); softReset();
@@ -797,6 +964,19 @@ $('more').onclick = () => openPop($('more'), pop => {
   sz.append(minus, now, plus); pop.append(sz);
   const ro = item(pop, 'View only', () => send({t: 'observe', on: !state.observe}), 'pop-ro');
   ro.setAttribute('role', 'menuitemcheckbox');
+  {
+    const snd = item(pop, state.alertSound ? 'Alert sound: on' : 'Alert sound: off', () => {
+      state.alertSound = !state.alertSound; LS.set('alertSound', state.alertSound);
+      closePop();
+      if (state.alertSound) { ensureAudio(); setTimeout(() => playAlertChime('blocked'), 20); notice('Alert sound on'); }
+      else notice('Alert sound off');
+    }, 'pop-sound');
+    snd.setAttribute('role', 'menuitemcheckbox'); snd.setAttribute('aria-pressed', String(state.alertSound));
+    const ntf = item(pop, state.alertNotify ? 'Browser notifications: on' : 'Browser notifications: off', () => {
+      closePop(); toggleDesktopNotify();
+    }, 'pop-notify');
+    ntf.setAttribute('role', 'menuitemcheckbox'); ntf.setAttribute('aria-pressed', String(state.alertNotify));
+  }
   if (termKind === 'wterm') { const af = item(pop, autoFitOn() ? 'Fit Rex to this screen: on' : 'Fit Rex to this screen: off', () => { LS.set('autofit', !autoFitOn()); lastFit = ''; closePop(); layout(); }); af.setAttribute('role', 'menuitemcheckbox'); af.setAttribute('aria-pressed', String(autoFitOn())); }
   if (termKind === 'wterm') { const rt = item(pop, LS.get('rextheme', false) ? 'Use Rex colours: on' : 'Use Rex colours: off', () => { LS.set('rextheme', !LS.get('rextheme', false)); location.reload(); }); rt.setAttribute('role', 'menuitemcheckbox'); }
   item(pop, 'Fit terminal to this window…', async () => {

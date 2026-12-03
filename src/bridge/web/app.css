@@ -282,6 +282,13 @@ button { min-height: 0; padding: 0 8px; font-size: 14px; }
 .xf-empty { padding: 20px 10px; }
 #xf-note { margin: 0; padding: 8px 12px; min-height: 18px; font-size: 12px; border-top: 1px solid var(--line); }
 /* A newer rweb is out: a small dot on the ⋯ button. */
-#more { position: relative; }
+#more, #menu { position: relative; }
 #more.has-update::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+#menu.has-alert::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .pop-update { color: var(--accent); }
+#notice.clickable { cursor: pointer; border-color: var(--warn); }
+#tabs button.needs-input { color: var(--fg); }
+#list .block.needs-input > button.label { color: var(--fg); }
+@media (prefers-reduced-motion: no-preference) {
+  .sdot.blocked { animation: pulse 1.6s ease-in-out infinite; }
+}

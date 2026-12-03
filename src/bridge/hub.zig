@@ -22,6 +22,7 @@ const Mirror = rex.mirror.Mirror;
 const Data = rex.data.Data;
 const Input = rex.input.Input;
 const protocol = @import("protocol.zig");
+const alert = @import("alert.zig");
 const xfer = @import("xfer.zig");
 
 const log = std.log.scoped(.hub);
@@ -50,7 +51,7 @@ pub const Config = struct {
 };
 
 /// What a queued frame is, so that stale ones are replaced instead of piling up.
-pub const Kind = enum { live, reply, copy, opened, theme, redraw, mode, rex, tree, closed, exited };
+pub const Kind = enum { live, reply, copy, alert, opened, theme, redraw, mode, rex, tree, closed, exited };
 
 pub const Frame = struct {
     binary: bool,
@@ -81,6 +82,9 @@ pub const max_redraw_history_rows: u32 = 10_000;
 /// live-output cap and at most one queued redraw (bounded in rows), this bounds a viewer's queue.
 pub const max_text_frames = 256;
 pub const max_text_bytes: usize = 8 << 20;
+/// Most alert frames queued for one viewer: bounded apart from replies so a burst of terminal bells
+/// cannot crowd out replies or grow a slow viewer's queue.
+pub const max_alert_frames = 32;
 /// Live output joins the last unsent live frame up to this size, and every live frame is charged this
 /// much on top of its bytes, so output in tiny pieces cannot fill a queue with tiny frames.
 pub const max_live_frame: usize = 64 << 10;
@@ -108,6 +112,8 @@ pub const Viewer = struct {
     /// Reply frames queued, and their bytes.
     text_frames: usize = 0,
     text_bytes: usize = 0,
+    /// Alert frames queued.
+    alert_frames: usize = 0,
     closed: bool = false,
     needs_redraw: bool = false,
     /// Goes up with every redraw request, so a redraw that fails clears only the requests it saw.
@@ -168,13 +174,17 @@ pub const Viewer = struct {
                         v.text_frames -= 1;
                         v.text_bytes -= f.data.len;
                     },
+                    .alert => {
+                        assert(v.alert_frames >= 1);
+                        v.alert_frames -= 1;
+                    },
                     .opened, .theme, .redraw, .mode, .rex, .tree, .closed, .exited => {},
                 }
                 if (v.head == v.frames.items.len) {
                     v.frames.clearRetainingCapacity();
                     v.head = 0;
                     // Nothing queued: nothing counted.
-                    assert(v.live_bytes == 0 and v.text_frames == 0 and v.text_bytes == 0);
+                    assert(v.live_bytes == 0 and v.text_frames == 0 and v.text_bytes == 0 and v.alert_frames == 0);
                 } else if (v.head >= 64 and v.head * 2 >= v.frames.items.len) v.compactLocked();
                 v.mu.unlock(v.hub.io);
                 return f;
@@ -254,6 +264,10 @@ pub const Viewer = struct {
                 v.overflows +|= 1;
                 return gpa.free(copy);
             },
+            .alert => if (v.alert_frames >= max_alert_frames) {
+                v.overflows +|= 1;
+                return gpa.free(copy);
+            },
             else => {},
         }
         v.reserveLocked(1) catch return gpa.free(copy);
@@ -261,6 +275,8 @@ pub const Viewer = struct {
         if (kind == .reply or kind == .copy) {
             v.text_frames += 1;
             v.text_bytes += copy.len;
+        } else if (kind == .alert) {
+            v.alert_frames += 1;
         }
         v.wake.set(v.hub.io);
     }
@@ -580,6 +596,8 @@ pub const Hub = struct {
     update: ?[]u8 = null,
     /// The control connection's generation this hub has already set itself up for.
     seen_generation: u32 = 0,
+    /// Per-terminal alert cooldowns and active alert state (guarded by `mu`).
+    alerts: alert.Tracker = .{},
 
     supervisor: ?Io.Future(void) = null,
     /// Rounds of the supervisor's loop, for tests of how often it wakes.
@@ -639,6 +657,7 @@ pub const Hub = struct {
         if (h.tree) |t| t.release(h.gpa);
         if (h.known) |*k| k.arena.deinit();
         if (h.update) |u| h.gpa.free(u);
+        h.alerts.deinit(h.gpa);
         h.xfers.deinit();
         h.gpa.destroy(h);
     }
@@ -1004,7 +1023,7 @@ pub const Hub = struct {
         var res = api.termInfo(term.session_id, term.block_id) catch |e| return h.fail(v, "info", e);
         defer res.deinit();
         const i = res.value;
-        const out = std.json.Stringify.valueAlloc(h.gpa, .{ .t = "info", .state = i.state, .status_msg = i.status_msg, .progress = i.progress, .title = i.title, .pwd = i.pwd, .program = i.program, .exit_code = i.exit_code, .ports = i.ports }, .{}) catch return;
+        const out = std.json.Stringify.valueAlloc(h.gpa, .{ .t = "info", .state = i.state, .status_kind = i.status_kind, .status_msg = i.status_msg, .progress = i.progress, .title = i.title, .pwd = i.pwd, .program = i.program, .exit_code = i.exit_code, .ports = i.ports }, .{}) catch return;
         v.pushTextOwned(out);
     }
 
@@ -1640,6 +1659,7 @@ pub const Hub = struct {
         if (h.known) |*old| old.arena.deinit();
         h.known = known;
         keep_known = true;
+        h.alerts.prune(gpa, &h.known.?.keys);
         h.tree_dirty = false;
         for (h.viewers.items) |v| {
             v.push(.tree, text);
@@ -1737,6 +1757,10 @@ pub const Hub = struct {
             .server => |s| {
                 const ty = eventType(h.gpa, s.json) orelse return;
                 defer h.gpa.free(ty);
+                if (std.mem.eql(u8, ty, "block_event")) {
+                    h.handleAlert(s.json);
+                    return;
+                }
                 for (tree_events) |name| if (std.mem.eql(u8, ty, name)) {
                     h.markTreeDirty();
                     break;
@@ -1745,6 +1769,28 @@ pub const Hub = struct {
                     h.dropGoneTerminals();
             },
         }
+    }
+
+    fn handleAlert(h: *Hub, json: []const u8) void {
+        var parsed = (alert.parse(h.gpa, json) catch return) orelse return;
+        defer parsed.deinit();
+        const now = std.Io.Clock.awake.now(h.io).toMilliseconds();
+        h.mu.lockUncancelable(h.io);
+        const allow = h.alerts.allow(h.gpa, parsed.value, now) catch {
+            h.mu.unlock(h.io);
+            return;
+        };
+        if (!allow or h.viewers.items.len == 0) {
+            h.mu.unlock(h.io);
+            return;
+        }
+        h.mu.unlock(h.io);
+
+        const text = alert.formatJson(h.gpa, parsed.value) catch return;
+        defer h.gpa.free(text);
+        h.mu.lockUncancelable(h.io);
+        defer h.mu.unlock(h.io);
+        for (h.viewers.items) |v| v.push(.alert, text);
     }
 
     /// A restarted Rex knows nothing about this client: attach again, and rebuild every stream.
@@ -3291,4 +3337,80 @@ test "hub: the tree lists terminals only, not Rex's other block types" {
         // A block with no flavor is taken for a terminal (an older server may leave it out).
         try testing.expectEqual(flavor == null, std.mem.indexOf(u8, tree, extra) != null);
     }
+}
+
+fn isAlert(data: []const u8, binary: bool) bool {
+    return !binary and std.mem.indexOf(u8, data, "\"t\":\"alert\"") != null;
+}
+
+test "hub: terminal block_events forward alert frames, rate-limit bursts, and clear" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    const v = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(v);
+
+    // 1. Bell from a background terminal reaches the viewer even when no terminal is open.
+    const bell = try testing.allocator.print(
+        "{{\"type\":\"session_event\",\"payload\":{{\"session_id\":\"{s}\",\"event\":{{\"type\":\"block_event\",\"payload\":{{\"block_id\":\"{s}\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"bell\",\"payload\":{{}}}}}}}}}}",
+        .{ hs.session_id, hs.block_id },
+    );
+    defer testing.allocator.free(bell);
+    hs.f.broadcastEvent(bell);
+    // Second identical bell right away is suppressed by the cooldown.
+    hs.f.broadcastEvent(bell);
+    const f1 = (try waitFrame(v, isAlert)).?;
+    defer f1.deinit(testing.allocator);
+    try testing.expect(std.mem.indexOf(u8, f1.data, "\"kind\":\"bell\"") != null);
+    try testing.expect(std.mem.indexOf(u8, f1.data, hs.block_id) != null);
+
+    // 2. OSC 7501 blocked with kind=permission reaches the viewer immediately (different kind).
+    const blocked = try testing.allocator.print(
+        "{{\"type\":\"session_event\",\"payload\":{{\"session_id\":\"{s}\",\"event\":{{\"type\":\"block_event\",\"payload\":{{\"block_id\":\"{s}\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"program_status_changed\",\"payload\":{{\"id\":\"\",\"reason\":\"report\",\"record\":{{\"state\":\"blocked\",\"kind\":\"permission\",\"app\":\"agent\",\"msg\":\"Approve command?\",\"updated_at\":\"2026-12-03T00:00:00Z\"}}}}}}}}}}}}",
+        .{ hs.session_id, hs.block_id },
+    );
+    defer testing.allocator.free(blocked);
+    hs.f.broadcastEvent(blocked);
+    const f2 = (try waitFrame(v, isAlert)).?;
+    defer f2.deinit(testing.allocator);
+    try testing.expect(std.mem.indexOf(u8, f2.data, "\"kind\":\"blocked\"") != null);
+    try testing.expect(std.mem.indexOf(u8, f2.data, "\"detail\":\"permission\"") != null);
+    try testing.expect(std.mem.indexOf(u8, f2.data, "Approve command?") != null);
+
+    // 3. Desktop notification (OSC 9 / 777) reaches the viewer.
+    const notif = try testing.allocator.print(
+        "{{\"type\":\"session_event\",\"payload\":{{\"session_id\":\"{s}\",\"event\":{{\"type\":\"block_event\",\"payload\":{{\"block_id\":\"{s}\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"desktop_notification\",\"payload\":{{\"title\":\"Build\",\"body\":\"Needs input\"}}}}}}}}}}",
+        .{ hs.session_id, hs.block_id },
+    );
+    defer testing.allocator.free(notif);
+    hs.f.broadcastEvent(notif);
+    const f3 = (try waitFrame(v, isAlert)).?;
+    defer f3.deinit(testing.allocator);
+    try testing.expect(std.mem.indexOf(u8, f3.data, "\"kind\":\"notify\"") != null);
+    try testing.expect(std.mem.indexOf(u8, f3.data, "Needs input") != null);
+
+    // 4. program_status_removed clears the active alert once.
+    const removed = try testing.allocator.print(
+        "{{\"type\":\"session_event\",\"payload\":{{\"session_id\":\"{s}\",\"event\":{{\"type\":\"block_event\",\"payload\":{{\"block_id\":\"{s}\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"program_status_removed\",\"payload\":{{\"ids\":[\"\"],\"reason\":\"prompt\"}}}}}}}}}}",
+        .{ hs.session_id, hs.block_id },
+    );
+    defer testing.allocator.free(removed);
+    hs.f.broadcastEvent(removed);
+    const f4 = (try waitFrame(v, isAlert)).?;
+    defer f4.deinit(testing.allocator);
+    try testing.expect(std.mem.indexOf(u8, f4.data, "\"kind\":\"clear\"") != null);
+}
+
+test "hub: viewer alert queue is bounded separately from replies" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    const v = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(v);
+    for (0..max_alert_frames + 10) |_| v.push(.alert, "{\"t\":\"alert\",\"session\":\"s\",\"block\":\"b\",\"kind\":\"bell\"}");
+    v.pushText("{\"t\":\"pong\"}");
+    v.mu.lockUncancelable(testing.io);
+    const af = v.alert_frames;
+    const tf = v.text_frames;
+    v.mu.unlock(testing.io);
+    try testing.expectEqual(@as(usize, max_alert_frames), af);
+    try testing.expectEqual(@as(usize, 1), tf);
 }

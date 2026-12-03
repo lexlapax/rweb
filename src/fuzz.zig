@@ -9,6 +9,7 @@ const ws = @import("rex/ws.zig");
 const rex1 = @import("rex/rex1.zig");
 const wire = @import("rex/wire.zig");
 const protocol = @import("bridge/protocol.zig");
+const alert = @import("bridge/alert.zig");
 const access = @import("bridge/access.zig");
 const fsparse = @import("bridge/fsparse.zig");
 const escape = @import("rex/escape.zig");
@@ -430,4 +431,34 @@ test "fuzz checkPosixAcl: a refusal names whom it refuses, and an ACL without wr
             seed("\x01\x00\x00\x00"),
         },
     });
+}
+
+test "fuzz alert.parse: untrusted Rex event JSON produces only bounded, valid UTF-8 alerts" {
+    try testing.fuzz({}, struct {
+        fn run(_: void, smith: *testing.Smith) anyerror!void {
+            var buf: [1024]u8 = undefined;
+            const raw = buf[0..smith.slice(&buf)];
+            var parsed = (try alert.parse(testing.allocator, raw)) orelse return;
+            defer parsed.deinit();
+            const p = parsed.value;
+            try testing.expect(p.session.len > 0 and p.session.len <= protocol.max_id_bytes);
+            try testing.expect(p.block.len > 0 and p.block.len <= protocol.max_id_bytes);
+            if (p.app) |s| {
+                try testing.expect(s.len > 0 and s.len <= alert.max_app_bytes);
+                try testing.expect(std.unicode.utf8ValidateSlice(s));
+                for (s) |c| try testing.expect(c >= 0x20 and c != 0x7f);
+            }
+            for ([_]?[]const u8{ p.title, p.msg }) |opt| if (opt) |s| {
+                try testing.expect(s.len > 0 and s.len <= alert.max_text_bytes);
+                try testing.expect(std.unicode.utf8ValidateSlice(s));
+                for (s) |c| try testing.expect(c >= 0x20 and c != 0x7f);
+            };
+            const out = try alert.formatJson(testing.allocator, p);
+            testing.allocator.free(out);
+        }
+    }.run, .{ .corpus = &.{
+        seed("{\"type\":\"event\",\"seq\":1,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"bell\",\"payload\":{}}}}}}"),
+        seed("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"program_status_changed\",\"payload\":{\"id\":\"\",\"reason\":\"report\",\"record\":{\"state\":\"blocked\",\"kind\":\"permission\",\"msg\":\"ok?\"}}}}}}}"),
+        seed("{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"name\":\"desktop_notification\",\"payload\":{\"title\":\"t\",\"body\":\"b\"}}}}}}"),
+    } });
 }
