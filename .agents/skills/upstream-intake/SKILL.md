@@ -74,7 +74,8 @@ a new Ghostty or Zig) and for any push. Recording a document looked at needs no 
    Rex access). The browser protocol has no pass-through to Rex calls; check that still holds.
 
 6. **Live tests against the new Rex**, on a machine that runs it: a clean clone of a pushed commit in
-   `/tmp` (or a `git bundle` of the worktree when it is not pushed), then
+   a private `mktemp -d` folder (`chmod 0700`, never a shared `/tmp` path where other accounts could
+   reach `zig-pkg/`), or a `git bundle` of the worktree when it is not pushed, then
    ```sh
    export REX_SOCKET=<that machine's server.sock>
    zig build test --test-timeout 60s

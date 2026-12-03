@@ -33,32 +33,51 @@ case "$(uname -s)-$(uname -m)" in
 esac
 
 bad=0
-grep -v '^#' "$lock" | while read -r name version want; do
-  [ -n "$name" ] || continue
+unpinned=0
+while read -r name version want; do
+  case "$name" in ''|'#'*) continue ;; esac
   case "$name" in @esbuild/*) [ "$name" = "$esbuild_pkg" ] || continue ;; esac
   base=${name##*/}
   url="https://registry.npmjs.org/$name/-/$base-$version.tgz"
   tgz="$work/tgz/$base-$version.tgz"
-  curl -fsSL --proto '=https' --max-filesize 52428800 -o "$tgz" "$url" || { echo "rebuild.sh: cannot download $url" >&2; exit 1; }
+  curl -fsSL --proto '=https' --connect-timeout 10 --max-time 60 --max-filesize 52428800 -o "$tgz" "$url" || { echo "rebuild.sh: cannot download $url" >&2; exit 1; }
   got=$(integrity "$tgz")
   # What the registry publishes for this version (npm's own check): the tarball must match it.
-  published=$(curl -fsSL --proto '=https' --max-filesize 10485760 "https://registry.npmjs.org/$name/$version" |
-    tr ',' '\n' | sed -n 's/.*"integrity":"\(sha512-[A-Za-z0-9+/=]*\)".*/\1/p' | head -n 1)
+  published=$(curl -fsSL --proto '=https' --connect-timeout 10 --max-time 60 --max-filesize 10485760 "https://registry.npmjs.org/$name/$version" |
+    python3 -c 'import json, sys; print(json.load(sys.stdin).get("dist", {}).get("integrity", ""))')
   if [ "$published" != "$got" ]; then
     echo "MISMATCH  $name $version: the tarball's integrity is $got, the registry publishes ${published:-none}" >&2
     exit 1
   fi
   if [ "$want" = "-" ]; then
-    echo "integrity $name $version $got   (matches the registry; not in the lock yet: review, then record it)"
+    echo "integrity $name $version $got   (matches the registry; not in the lock yet: review, record it, and re-run)" >&2
+    unpinned=1
+    continue
   elif [ "$want" != "$got" ]; then
     echo "MISMATCH  $name $version: the tarball's integrity is $got, the lock says $want" >&2
     exit 1
   else
     echo "verified  $name $version (the lock and the registry)"
   fi
+  # Validate tarball entries before unpacking: reject links, devices, absolute paths, and `..`.
+  python3 -c '
+import posixpath, sys, tarfile
+with tarfile.open(sys.argv[1], "r:gz") as tf:
+    for m in tf.getmembers():
+        if not (m.isfile() or m.isdir()):
+            sys.exit(f"rebuild.sh: refusing non-regular tar member {m.name!r} (type {m.type!r})")
+        p = m.name
+        if p.startswith("/") or p.startswith("\\") or ".." in posixpath.normpath(p).split("/") or ".." in p.split("/") or "\x00" in p:
+            sys.exit(f"rebuild.sh: refusing unsafe tar path {p!r}")
+' "$tgz"
   mkdir -p "$work/node_modules/$name"
   tar -xzf "$tgz" -C "$work/node_modules/$name" --strip-components=1
-done
+done < "$lock"
+
+if [ "$unpinned" != 0 ]; then
+  echo "rebuild.sh: refusing to unpack or run unpinned packages; record the printed sha512 integrity in packages.lock first" >&2
+  exit 1
+fi
 
 nm=$work/node_modules
 # The files taken as they are.

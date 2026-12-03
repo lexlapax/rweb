@@ -68,6 +68,7 @@ find "$base" -mindepth 1 -maxdepth 1 -exec rm -rf {} + || true
 
 version=$(git -C "$top" show "$commit:build.zig.zon" | sed -n 's/^ *\.version = "\(.*\)",$/\1/p')
 [ -n "$version" ] || die "no .version in build.zig.zon at $commit"
+printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "unexpected .version in build.zig.zon: $version"
 out=$top/zig-out/release/$version
 [ -e "$out" ] && die "$out exists already, so $version is not built again (it would replace those archives).
 To rebuild $version on purpose, remove it first: rm -rf '$out'"
@@ -77,6 +78,7 @@ cache=$base/zig-cache
 mkdir "$build" "$cache"   # both new: the base was emptied above, and `mkdir` fails on anything there
 git -C "$top" archive "$commit" | tar -x -C "$build"
 want=$(sed -n 's/^ *\.minimum_zig_version = "\(.*\)",$/\1/p' "$build/build.zig.zon")
+printf '%s\n' "$want" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "unexpected .minimum_zig_version in build.zig.zon: $want"
 if command -v "zig-$want" >/dev/null 2>&1; then
   zig=zig-$want
 elif [ "${RWEB_RELEASE_ANY_ZIG:-}" = 1 ]; then
@@ -113,12 +115,16 @@ rm -rf "$build" "$cache"
 # against tools/release-signers of this checkout. The key's public half is in that file and the README.
 # RWEB_RELEASE_UNSIGNED=1 leaves a trial build unsigned; such archives are not for a release.
 signers=$top/tools/release-signers
+expected_pubkey='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB0wc9eAtN/xCGWv2pru3OpgCrJd6mUNNxhHU7ht0RdW'
 if [ "${RWEB_RELEASE_UNSIGNED:-}" = 1 ]; then
   echo "warning: SHA256SUMS is not signed (RWEB_RELEASE_UNSIGNED=1); these archives are not for a release" >&2
 else
   pub=$(awk '!/^#/ && NF >= 4 && $1 == "rweb-release" { print $3 " " $4; exit }' "$signers" 2>/dev/null)
   [ -n "$pub" ] || die "no rweb-release key in $signers, so SHA256SUMS cannot be signed (nothing else was changed:
 the archives are in $out). Add the key, or set RWEB_RELEASE_UNSIGNED=1 for a trial build"
+  if [ "${RWEB_TEST_SIGNERS:-}" != 1 ] && [ "$pub" != "$expected_pubkey" ]; then
+    die "rweb-release public key in $signers does not match the pinned key in release.sh"
+  fi
   keyfile=$base/release-key.pub
   printf '%s\n' "$pub" > "$keyfile"
   echo "signing SHA256SUMS with the rweb-release key (approve it in your SSH agent)"

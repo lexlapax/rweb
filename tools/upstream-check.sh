@@ -86,15 +86,17 @@ if [ "$what" != rex ]; then
   report zig "$pinned" "$found"
 
   # Each npm package once (the three esbuild platform packages share esbuild's version).
+  tmp=$(mktemp "${TMPDIR:-/tmp}/rweb-upstream.XXXXXX")
+  trap 'rm -f "$tmp"' EXIT INT TERM
   grep -v '^#' "$top/tools/vendor/packages.lock" | awk 'NF >= 2 { print $1, $2 }' | sed 's|^@esbuild/[^ ]*|esbuild|' | sort -u |
   while read -r pkg ver; do
     found=$(fetch "https://registry.npmjs.org/$pkg/latest" | grep -oE '"version": *"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
     report "$pkg" "$ver" "$found"
-  done > "${TMPDIR:-/tmp}/rweb-upstream.$$"
-  cat "${TMPDIR:-/tmp}/rweb-upstream.$$"
-  grep -q ' NEWER$' "${TMPDIR:-/tmp}/rweb-upstream.$$" && status=$(( status > 1 ? status : 1 ))
-  grep -q ' unreadable$' "${TMPDIR:-/tmp}/rweb-upstream.$$" && status=2
-  rm -f "${TMPDIR:-/tmp}/rweb-upstream.$$"
+  done > "$tmp"
+  cat "$tmp"
+  grep -q ' NEWER$' "$tmp" && status=$(( status > 1 ? status : 1 ))
+  grep -q ' unreadable$' "$tmp" && status=2
+  rm -f "$tmp"
 fi
 
 case $status in

@@ -15,6 +15,7 @@
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
+  <key>Umask</key><integer>63</integer>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>

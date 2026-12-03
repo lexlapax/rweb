@@ -64,7 +64,32 @@ fn ghosttyTag(url: []const u8) []const u8 {
     return url[start..end];
 }
 
+/// Refuse a build if a local `zig-pkg/` checkout cache has group- or world-writable entries
+/// (`mode & 0o022 != 0`): Zig trusts package directories by hash name without re-hashing, so
+/// another local account could tamper with vendored dependency sources before compilation.
+fn checkZigPkgPermissions(b: *std.Build) void {
+    if (b.graph.host.result.os.tag == .windows) return;
+    const io = b.graph.io;
+    var dir = b.root.root_dir.handle.openDir(io, "zig-pkg", .{ .iterate = true }) catch return;
+    defer dir.close(io);
+    const root_stat = dir.stat(io) catch return;
+    if ((root_stat.permissions.toMode() & 0o022) != 0) {
+        std.debug.panic("rweb build refused: zig-pkg is group- or world-writable (mode 0o{o}); inspect it and run `chmod -R go-w zig-pkg`", .{root_stat.permissions.toMode() & 0o777});
+    }
+    var walker = dir.walk(b.graph.arena) catch @panic("OOM");
+    defer walker.deinit();
+    while (walker.next(io) catch @panic("failed to walk zig-pkg")) |entry| {
+        if (entry.kind == .sym_link) continue;
+        const st = entry.dir.statFile(io, entry.basename, .{ .follow_symlinks = false }) catch continue;
+        const mode = st.permissions.toMode();
+        if ((mode & 0o022) != 0) {
+            std.debug.panic("rweb build refused: zig-pkg/{s} is group- or world-writable (mode 0o{o}); inspect it and run `chmod -R go-w zig-pkg`", .{ entry.path, mode & 0o777 });
+        }
+    }
+}
+
 pub fn build(b: *std.Build) void {
+    checkZigPkgPermissions(b);
     // On Windows, default to Zig's bundled GNU ABI so native `zig build` works without a Visual
     // Studio / Windows SDK installation (callers may still override with `-Dtarget=...`).
     const target = b.standardTargetOptions(.{

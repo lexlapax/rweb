@@ -9,11 +9,20 @@ set -eu
 version=${1:?usage: tools/packaging.sh VERSION}
 top=$(git rev-parse --show-toplevel)
 rel=${RWEB_PACKAGING_RELEASE_DIR:-$top/zig-out/release/$version}   # the override is for tests
-signers=${RWEB_PACKAGING_SIGNERS:-$top/tools/release-signers}       # likewise
+expected_pubkey='ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB0wc9eAtN/xCGWv2pru3OpgCrJd6mUNNxhHU7ht0RdW'
+if [ "${RWEB_TEST_SIGNERS:-}" = 1 ] && [ -n "${RWEB_PACKAGING_SIGNERS:-}" ]; then
+  signers=$RWEB_PACKAGING_SIGNERS
+else
+  signers=$top/tools/release-signers
+fi
 die() { echo "packaging.sh: $*" >&2; exit 1; }
 printf '%s\n' "$version" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "not a release version: $version"
 [ -f "$rel/SHA256SUMS" ] || die "no $rel/SHA256SUMS: run tools/release.sh for $version first"
 [ -f "$rel/SHA256SUMS.sig" ] || die "$rel/SHA256SUMS is not signed (no SHA256SUMS.sig); packages are made only from a signed release"
+if [ "${RWEB_TEST_SIGNERS:-}" != 1 ]; then
+  pub=$(awk '!/^#/ && NF >= 4 && $1 == "rweb-release" { print $3 " " $4; exit }' "$signers" 2>/dev/null)
+  [ "$pub" = "$expected_pubkey" ] || die "rweb-release key in $signers does not match the pinned key in packaging.sh"
+fi
 ssh-keygen -q -Y verify -f "$signers" -I rweb-release -n file -s "$rel/SHA256SUMS.sig" < "$rel/SHA256SUMS" >/dev/null ||
   die "the signature on $rel/SHA256SUMS does not verify against tools/release-signers"
 sum() { awk -v f="rweb-$version-$1.tar.gz" '$2 == f { print $1 }' "$rel/SHA256SUMS"; }
