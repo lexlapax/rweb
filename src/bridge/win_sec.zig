@@ -27,7 +27,8 @@ pub fn isWindowsAbsPath(path: []const u8) bool {
 /// Whether `name` (bare or with extension, e.g. `CON`, `nul.txt`, `COM1`) is a Windows reserved
 /// device name. Pure.
 pub fn isReservedDeviceName(name: []const u8) bool {
-    const stem = if (std.mem.indexOfScalar(u8, name, '.')) |dot| name[0..dot] else name;
+    const raw_stem = if (std.mem.indexOfScalar(u8, name, '.')) |dot| name[0..dot] else name;
+    const stem = std.mem.trimEnd(u8, raw_stem, " ");
     if (stem.len < 3 or stem.len > 4) return false;
     var upper: [4]u8 = undefined;
     for (stem, 0..) |c, i| upper[i] = std.ascii.toUpper(c);
@@ -114,6 +115,7 @@ const impl = if (builtin.os.tag == .windows) struct {
 
     const DRIVE_FIXED: DWORD = 3;
     const DRIVE_REMOTE: DWORD = 4;
+    const FILE_PERSISTENT_ACLS: DWORD = 0x0000_0008;
 
     const SE_FILE_OBJECT: DWORD = 1;
     const OWNER_SECURITY_INFORMATION: DWORD = 0x0000_0001;
@@ -204,6 +206,16 @@ const impl = if (builtin.os.tag == .windows) struct {
     extern "kernel32" fn GetFileInformationByHandle(hFile: HANDLE, lpFileInformation: *BY_HANDLE_FILE_INFORMATION) callconv(.winapi) BOOL;
     extern "kernel32" fn GetFileType(hFile: HANDLE) callconv(.winapi) DWORD;
     extern "kernel32" fn GetDriveTypeW(lpRootPathName: LPCWSTR) callconv(.winapi) DWORD;
+    extern "kernel32" fn GetVolumeInformationW(
+        lpRootPathName: LPCWSTR,
+        lpVolumeNameBuffer: ?[*]u16,
+        nVolumeNameSize: DWORD,
+        lpVolumeSerialNumber: ?*DWORD,
+        lpMaximumComponentLength: ?*DWORD,
+        lpFileSystemFlags: ?*DWORD,
+        lpFileSystemNameBuffer: ?[*]u16,
+        nFileSystemNameSize: DWORD,
+    ) callconv(.winapi) BOOL;
     extern "kernel32" fn GetCurrentProcess() callconv(.winapi) HANDLE;
     extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
     extern "kernel32" fn LocalFree(hMem: ?*anyopaque) callconv(.winapi) ?*anyopaque;
@@ -308,12 +320,15 @@ const impl = if (builtin.os.tag == .windows) struct {
         return sd;
     }
 
-    fn checkDrive(drive_letter: u8) error{ NetworkFilesystem, UnknownFilesystem }!void {
+    fn checkDrive(drive_letter: u8) error{ NetworkFilesystem, UnknownFilesystem, MountIgnoresOwnership }!void {
         const root = [_]u16{ std.ascii.toUpper(drive_letter), ':', '\\', 0 };
         const dt = GetDriveTypeW(@ptrCast(&root));
-        if (dt == DRIVE_FIXED) return;
         if (dt == DRIVE_REMOTE) return error.NetworkFilesystem;
-        return error.UnknownFilesystem;
+        if (dt != DRIVE_FIXED) return error.UnknownFilesystem;
+        var fs_flags: DWORD = 0;
+        if (GetVolumeInformationW(@ptrCast(&root), null, 0, null, null, &fs_flags, null, 0) == .FALSE)
+            return error.UnknownFilesystem;
+        if (fs_flags & FILE_PERSISTENT_ACLS == 0) return error.MountIgnoresOwnership;
     }
 
     fn checkHandleSecurity(h: HANDLE, role: CheckRole, sids: *const TrustedSids) !void {
@@ -355,8 +370,11 @@ const impl = if (builtin.os.tag == .windows) struct {
             if (hdr.AceSize < @sizeOf(ACE_HEADER) or off + hdr.AceSize > acl_size) return error.AclUnreadable;
             defer off += hdr.AceSize;
 
-            // Inherit-only ACEs apply only to newly created children, not to this object.
-            if (hdr.AceFlags & INHERIT_ONLY_ACE != 0) continue;
+            // Inherit-only ACEs apply only to newly created children: ignore on shared ancestors and
+            // programs, but enforce on private folders/files so an inherited ACE cannot expose newly
+            // created upload part files or secrets.
+            const is_private = role == .private_folder or role == .private_file;
+            if (!is_private and (hdr.AceFlags & INHERIT_ONLY_ACE != 0)) continue;
 
             if (hdr.AceType == ACCESS_ALLOWED_ACE_TYPE) {
                 if (hdr.AceSize < @sizeOf(ACCESS_ALLOWED_ACE)) return error.AclUnreadable;
@@ -435,6 +453,7 @@ const impl = if (builtin.os.tag == .windows) struct {
         var it = std.mem.tokenizeAny(u8, trimmed[3..], "\\/");
         while (it.next()) |seg| {
             if (std.mem.eql(u8, seg, ".") or std.mem.eql(u8, seg, "..")) return error.BadPath;
+            if (isReservedDeviceName(seg)) return error.BadPath;
             try parts.append(arena, seg);
         }
         if (parts.items.len == 0) return error.BadPath;
@@ -479,6 +498,7 @@ const impl = if (builtin.os.tag == .windows) struct {
         AclUnreadable,
         NetworkFilesystem,
         UnknownFilesystem,
+        MountIgnoresOwnership,
         TooLong,
         BadPath,
         StatFailed,
@@ -648,6 +668,7 @@ test "win_sec: Windows path, reserved device name and PowerShell quoting helpers
     try testing.expect(!isWindowsAbsPath(""));
 
     try testing.expect(isReservedDeviceName("CON"));
+    try testing.expect(isReservedDeviceName("CON .txt"));
     try testing.expect(isReservedDeviceName("nul.txt"));
     try testing.expect(isReservedDeviceName("com1"));
     try testing.expect(isReservedDeviceName("LPT9.log"));
@@ -693,9 +714,27 @@ test "win_sec: NTFS private files, upload folders and checked programs on Window
     up.dir.close(io);
     up.parts.close(io);
 
-    // System program check.
+    // System program check and path-hygiene refusals.
     const cmd = try win.checkedProgram(arena, "C:\\Windows\\System32\\cmd.exe", &p);
     try testing.expect(std.ascii.endsWithIgnoreCase(cmd, "\\cmd.exe"));
     try testing.expectError(error.BadPath, win.checkedProgram(arena, "cmd.exe", &p));
     try testing.expectError(error.BadPath, win.readPrivateFile(arena, io, "C:\\Windows\\..\\Windows\\System32\\cmd.exe", 4096, &p));
+    try testing.expectError(error.BadPath, win.readPrivateFile(arena, io, "C:\\Windows\\System32\\CON", 4096, &p));
+
+    // A secret file granted read to Everyone (S-1-1-0) is refused.
+    const open_secret = try arena.print("{s}\\cfg\\open-secret", .{root});
+    _ = try win.ensurePrivateFile(arena, open_secret, "0123456789abcdef0123456789abcdef\n", &p);
+    const proc = @import("proc.zig");
+    const g1 = try proc.run(arena, io, .{ .argv = &.{ "C:\\Windows\\System32\\icacls.exe", open_secret, "/grant", "*S-1-1-0:R" }, .timeout_ms = 10_000, .output_max = 65536 });
+    try testing.expect(g1.term == .exited and g1.term.exited == 0);
+    try testing.expectError(error.AclGivesOthersAccess, win.readPrivateFile(arena, io, open_secret, 4096, &p));
+
+    // An upload folder carrying an inherit-only ACE for Everyone is refused (new uploads would inherit it).
+    const io_dir = try arena.print("{s}\\io-uploads", .{root});
+    const io_up = try win.openUploadDir(arena, io_dir, xfer.upload_parts_dir, true, &p);
+    io_up.dir.close(io);
+    io_up.parts.close(io);
+    const g2 = try proc.run(arena, io, .{ .argv = &.{ "C:\\Windows\\System32\\icacls.exe", io_dir, "/grant", "*S-1-1-0:(OI)(CI)(IO)R" }, .timeout_ms = 10_000, .output_max = 65536 });
+    try testing.expect(g2.term == .exited and g2.term.exited == 0);
+    try testing.expectError(error.AclGivesOthersAccess, win.openUploadDir(arena, io_dir, xfer.upload_parts_dir, false, &p));
 }

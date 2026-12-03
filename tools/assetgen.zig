@@ -9,7 +9,7 @@ const table = @import("asset_table");
 pub fn main(init: std.process.Init) !void {
     const gpa = init.gpa;
     const io = init.io;
-    var args = init.minimal.args.iterate();
+    var args = try init.minimal.args.iterateAllocator(init.arena.allocator());
     _ = args.next();
     const out_path = args.next() orelse return error.MissingOutputFolder;
     var out = try std.Io.Dir.cwd().openDir(io, out_path, .{});

@@ -94,7 +94,10 @@ echo "building with $zig $("$zig" version) ($(command -v "$zig"))"
 (cd "$build" && ZIG_GLOBAL_CACHE_DIR="$cache" "$zig" build dist -Dcommit="$commit")
 mkdir -p "$top/zig-out/release"
 mkdir "$out" || die "$out appeared during the build; nothing was copied into it"
-cp "$build"/zig-out/dist/rweb-*.tar.gz "$build/zig-out/dist/SHA256SUMS" "$out/"
+for f in "$build"/zig-out/dist/rweb-*.tar.gz "$build"/zig-out/dist/rweb-*.zip; do
+  [ -e "$f" ] && cp "$f" "$out/"
+done
+cp "$build/zig-out/dist/SHA256SUMS" "$out/"
 # What built it, for anyone comparing archives later.
 {
   echo "version $version"

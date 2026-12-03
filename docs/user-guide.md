@@ -17,11 +17,11 @@ Contents: [1 What you need](#1-what-you-need) · [2 Install](#2-install) ·
 
 ## 1. What you need
 
-- **A machine running Rex**, Linux (x86-64) or macOS (Apple silicon), with the Rex server running for your
-  user. rweb does not start Rex. It finds Rex's socket in `~/Library/Application Support/Rex/` (macOS),
-  `$XDG_RUNTIME_DIR/rex/` or `/run/user/<uid>/rex/`; `--rex-socket PATH` names another place. If Rex is
-  not running when rweb starts, rweb waits for it (section 12).
-  Windows is not supported yet; it will come later.
+- **A machine running Rex**, Linux (x86-64), macOS (Apple silicon), or Windows (x86-64), with the Rex
+  server running for your user. rweb does not start Rex. It finds Rex's local endpoint in
+  `~/Library/Application Support/Rex/` (macOS), `$XDG_RUNTIME_DIR/rex/` or `/run/user/<uid>/rex/`
+  (Linux), or `\\.\pipe\rex-<SID>` (Windows); `--rex-socket PATH` names another place. If Rex is not
+  running when rweb starts, rweb waits for it (section 12).
 - **A way in**: Tailscale on the Rex machine and on your phone or laptop (section 4), or SSH access to the
   Rex machine (section 7).
 - **A browser** on the phone, tablet or laptop. Nothing is installed there.
@@ -60,9 +60,12 @@ OpenSSH; it should say `Good "file" signature for rweb-release`); the third that
 repository), not from the release page, so that someone who could change the release could not also
 change the key. Releases signed so: from 0.3.0 on.
 
-The archive holds `rweb`, this guide and the architecture notes (`docs/`), the README and its pictures
-(`assets/`), the services of sections 5 and 6 (`contrib/systemd/rweb.service`,
-`contrib/launchd/local.rweb.plist`), the changelog, the licence (MIT) and the third-party notices. `rweb --version` shows the
+The archive holds `rweb` (or `rweb.exe` in the `.zip` archive on Windows), this guide and the
+architecture notes (`docs/`), the README and its pictures (`assets/`), the services of sections 5 and 6
+(`contrib/systemd/rweb.service`, `contrib/launchd/local.rweb.plist`), the changelog, the licence (MIT)
+and the third-party notices. On Windows, unpack `rweb-<version>-windows-x86_64.zip` into a folder on a
+local NTFS drive (for example `%LOCALAPPDATA%\rweb\bin\rweb.exe`) and verify `SHA256SUMS.sig` with
+OpenSSH's `ssh-keygen -Y verify` and `Get-FileHash -Algorithm SHA256`. `rweb --version` shows the
 version, the commit it was built from, and the Rex API revisions it speaks. To build from source instead:
 `zig build -Doptimize=ReleaseSafe` with Zig 0.17.1 (see the README).
 
@@ -83,15 +86,17 @@ brings your browser to it. There is one command for each way:
 
 **What the commands set up.** Each command chooses where rweb listens, makes the files it needs and
 prints the one step that is left (a `tailscale serve` line, or an `ssh` line for your laptop). rweb keeps
-its files in `<config>`, which is `$XDG_CONFIG_HOME/rweb` when that is set, else `~/.config/rweb`. A
-missing secret or token is made there (32 random bytes, mode `0600`) and missing folders are made `0700`;
-an existing file is never replaced. You do not make secrets or folders by hand. Two options apply to both
-commands:
+its files in `<config>`, which is `$XDG_CONFIG_HOME/rweb` when that is set, else `~/.config/rweb` on
+Linux and macOS, and `%LOCALAPPDATA%\rweb` on Windows. A missing secret or token is made there (32 random
+bytes, mode `0600` on Unix or a protected owner/SYSTEM/Administrators NTFS DACL on Windows) and missing
+folders are made private; an existing file is never replaced. You do not make secrets or folders by hand.
+Two options apply to both commands:
 
 - `--config-dir PATH` puts `<config>` somewhere else (an absolute path). Use it when your home folder is
   on a network disk, which rweb does not trust (section 12, "Files and folders rweb checks").
 - `--port N`: for `rweb ssh`, the port on your laptop in the printed `ssh` line (default 7700); for
-  `rweb tailscale` on macOS, the loopback port Serve forwards to (default 7695).
+  `rweb tailscale` on macOS and Windows, the loopback port Serve forwards to (default 7695). On Windows,
+  `rweb ssh` listens on loopback TCP port 7696 (default) and prints `ssh -L 127.0.0.1:7700:127.0.0.1:7696`.
 
 **Starting before Rex or Tailscale.** rweb takes its socket or port first and keeps it. If Tailscale or
 Rex is not up yet (at boot, say), rweb does not exit: it says so once a minute and asks again until they
@@ -121,9 +126,11 @@ Do this once per tailnet, then once per machine.
    machine's own addresses, from fixed places only, never through `PATH`: on macOS the app's own program
    (`/Applications/Tailscale.app/Contents/MacOS/Tailscale`), then `/usr/local/bin/tailscale` and
    `/opt/homebrew/bin/tailscale`; on Linux `/usr/bin/tailscale`, `/usr/local/bin/tailscale` and
-   `/usr/sbin/tailscale`. Elsewhere, pass `--tailscale /absolute/path`. The program and every folder above
-   it must be root's or yours, so another account cannot swap it (see "Files and folders rweb checks" in
-   section 12).
+   `/usr/sbin/tailscale`; on Windows `C:\Program Files\Tailscale\tailscale.exe` and
+   `C:\Program Files (x86)\Tailscale\tailscale.exe`. Elsewhere, pass `--tailscale /absolute/path`
+   (or a full `C:\...` path on Windows). The program and every folder above it must belong only to you
+   or the system (root on Unix; `SYSTEM`, `Administrators`, or `TrustedInstaller` on Windows), so another
+   account cannot swap it (see "Files and folders rweb checks" in section 12).
 5. **Check:** `tailscale status` on the Rex machine lists your phone or laptop, and both show the same
    user.
 

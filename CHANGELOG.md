@@ -4,6 +4,29 @@ Versions follow [semantic versioning](https://semver.org). Newest first. `rweb -
 version, the commit it was built from, the build mode and target, the Ghostty (libghostty-vt) tag and
 the Rex API revisions it speaks.
 
+## Unreleased
+
+Native Windows x64 support (`rweb.exe`):
+
+- Rex client (`src/rex/`) connects to Rex Server for Windows over its per-user named pipe
+  (`\\.\pipe\rex-<SID>`) using `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` and verifies the
+  server process SID matches the current user (`error.WrongPeer` otherwise).
+- Full native Windows bridge (`rweb tailscale`, `rweb ssh`, `rweb doctor`, and advanced `--listen-tcp`):
+  - Exclusive loopback TCP binding (`AFD_SHARE_EXCLUSIVE` / `SO_EXCLUSIVEADDRUSE`) on `127.0.0.1`
+    and `[::1]`, preventing local `SO_REUSEADDR` port hijacking.
+  - NTFS security verification on local fixed ACL-capable volumes (`DRIVE_FIXED` +
+    `FILE_PERSISTENT_ACLS`), rejecting reparse points, reserved DOS device names, and permissive
+    DACLs (including inherit-only ACEs on private folders), and creating secrets and upload folders
+    with protected owner/SYSTEM/Administrators-only SDDL DACLs under `%LOCALAPPDATA%\rweb`.
+  - `tailscale.exe` lookup in `C:\Program Files\Tailscale\tailscale.exe` (never `PATH`), run
+    inside a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with deadline and output caps.
+  - Windows upload filename sanitization (reserved device names), atomic `CreateHardLinkW`
+    finalization, PowerShell single-quote path pasting, and Windows drive-path handling in the
+    browser file picker and breadcrumb.
+  - Release packaging (`zig build dist`) adds deterministic `rweb-<version>-windows-x86_64.zip`
+    archives alongside macOS and Linux `.tar.gz` archives.
+  - Dedicated Windows security review recorded in `docs/security-review-2026-12-02-windows.md`.
+
 ## 0.3.1 (2026-11-27)
 
 The page names its rweb, and Ghostty's terminal library is brought up to date. No options, files or Serve

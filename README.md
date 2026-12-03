@@ -57,7 +57,8 @@ flowchart LR
   R -- "Rex's API on its<br/>unix socket" --> X["Rex server<br/>your sessions"]
 ```
 
-rweb is one program that runs as you, next to Rex, and talks to Rex only over Rex's own unix socket. It
+rweb is one program that runs as you, next to Rex, and talks to Rex only over Rex's own local
+transport (its unix socket on Linux and macOS, or its per-user named pipe on Windows). It
 mirrors the output of each terminal someone is viewing into a [libghostty-vt](https://ghostty.org)
 terminal, so every browser that joins gets an exact redraw, then the live output. The page is built into
 the program. More: [docs/architecture.md](docs/architecture.md).
@@ -100,10 +101,12 @@ rweb sets up the rest itself and prints the one command that is left, a `tailsca
 `https://<machine>.<tailnet>.ts.net:12443/` on your phone.
 
 - **Linux:** rweb listens on a unix socket in a folder of yours that only Tailscale can connect to.
-- **macOS:** the Tailscale app cannot forward to a unix socket, so rweb listens on loopback behind a
-  secret path that only Tailscale Serve knows (rweb makes the secret). Only on a Mac where you are the
-  only local account: the secret is part of the Serve target, so other accounts may be able to read it in
-  `tailscale serve status`, or in the process list while `tailscale serve` runs.
+- **macOS and Windows:** Tailscale Serve forwards only to TCP there, so rweb listens on loopback behind
+  a secret path that only Tailscale Serve knows (rweb makes the secret). Only on a machine where you are
+  the only local account: the secret is part of the Serve target, so other accounts may be able to read
+  it in `tailscale serve status`, or in the process list while `tailscale serve` runs. On Windows, rweb
+  ships as `rweb-<version>-windows-x86_64.zip` (`rweb.exe`), keeps its files in `%LOCALAPPDATA%\rweb`,
+  and talks to Rex over `\\.\pipe\rex-<SID>`.
 
 Without Tailscale, `rweb ssh` does the same for an SSH tunnel: it makes a token and prints the `ssh` line
 to run on your laptop.

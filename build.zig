@@ -65,7 +65,11 @@ fn ghosttyTag(url: []const u8) []const u8 {
 }
 
 pub fn build(b: *std.Build) void {
-    const target = b.standardTargetOptions(.{});
+    // On Windows, default to Zig's bundled GNU ABI so native `zig build` works without a Visual
+    // Studio / Windows SDK installation (callers may still override with `-Dtarget=...`).
+    const target = b.standardTargetOptions(.{
+        .default_target = if (b.graph.host.result.os.tag == .windows) .{ .abi = .gnu } else .{},
+    });
     // Not `standardOptimizeOption`: its preferred mode would take `-Doptimize` away, which every
     // build of this repository passes. `--release` alone means ReleaseSafe, the mode releases ship.
     const optimize_help = "Debug (the default: Ghostty runs ~400x slower, for tests only) or ReleaseSafe (what releases ship; also --release); ReleaseFast and ReleaseSmall are refused when rweb compiles, since its allocator decision assumes std's SafeAllocator";
@@ -123,6 +127,7 @@ pub fn build(b: *std.Build) void {
     const dist_targets = [_]struct { name: []const u8, query: std.Target.Query }{
         .{ .name = "macos-arm64", .query = .{ .cpu_arch = .aarch64, .os_tag = .macos } },
         .{ .name = "linux-x86_64", .query = .{ .cpu_arch = .x86_64, .os_tag = .linux, .abi = .musl } },
+        .{ .name = "windows-x86_64", .query = .{ .cpu_arch = .x86_64, .os_tag = .windows, .abi = .gnu } },
     };
     const pack = b.addSystemCommand(&.{ "sh", "tools/dist.sh", zon.version });
     pack.addDirectoryArg(b.graph.path(.install_prefix, "dist"));
@@ -133,7 +138,7 @@ pub fn build(b: *std.Build) void {
         const inst = b.addInstallArtifact(d, .{ .dest_dir = .{ .override = .{ .custom = b.fmt("dist/stage/{s}", .{t.name}) } } });
         pack.step.dependOn(&inst.step);
     }
-    b.step("dist", "Release archives for macOS ARM64 and Linux x86-64 in zig-out/dist").dependOn(&pack.step);
+    b.step("dist", "Release archives for macOS ARM64, Linux x86-64 and Windows x86-64 in zig-out/dist").dependOn(&pack.step);
 
     const bridge_tests = b.addTest(.{ .root_module = host.bridge, .filters = filters });
     const run_bridge_tests = b.addRunArtifact(bridge_tests);

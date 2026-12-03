@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (Windows Phases W0–W3 complete: full Windows bridge + frontend Windows file picker paths verified; next: Phase W4 native Windows `zig build`, security review, live verification, and `.zip` dist packaging).
+Last updated: 2026-12-02 (Windows native support code, native Windows build/test, security review, `.zip` dist packaging and docs complete on `wt/windows-native`; pending owner go-ahead for live Serve verification / merge, then 0.4.0 notifications + upstream intake).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,31 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: Windows Phase W4 complete (native Windows build/test, security review, `.zip` packaging, docs)
+
+Completed Phase W4 implementation and verification on `wt/windows-native` ([docs/windows.md](../docs/windows.md)):
+- **Native Windows buildability:** fixed `tools/assetgen.zig` (`iterateAllocator`) and defaulted
+  native Windows builds in `build.zig` to Zig's bundled GNU ABI so `zig build` and `zig build test`
+  work natively in PowerShell with zero POSIX shell and zero Visual Studio SDK.
+- **Windows security review ([docs/security-review-2026-12-02-windows.md](../docs/security-review-2026-12-02-windows.md)):**
+  7 findings (W-1..W-7) identified and fixed, including `FILE_PERSISTENT_ACLS` volume verification,
+  enforcing `INHERIT_ONLY_ACE` on private folders, trimming trailing spaces in `isReservedDeviceName`,
+  and rejecting reserved DOS device segments before `CreateFileW`, with live `icacls` regression tests
+  in `src/bridge/win_sec.zig`.
+- **Native Windows verification (`windows-box`, Windows 11 x64, Zig `0.17.1`, Rex `0.1.0-preview.27`
+  API revision 31, negotiated 24):**
+  - `zig fmt --check src build.zig tools` (exit 0), `zig build -Doptimize=ReleaseSafe` (exit 0),
+    `zig build web-test` (**48/48 passed**), `zig build test -Doptimize=ReleaseSafe --test-timeout 120s`
+    with `REX_SOCKET=\\.\pipe\rex-<SID>` (**exit 0**, all 3 suites: Rex, Bridge + live PowerShell
+    browser round trip + NTFS `icacls` tests, Fuzz).
+- **Packaging & docs:** added `windows-x86_64` deterministic `.zip` archive to `build.zig`
+  `dist_targets`, `tools/dist.sh`, and `tools/release.sh` (verified `zig build dist` produces all
+  three archives + `SHA256SUMS`); updated `README.md`, `docs/user-guide.md`, `CHANGELOG.md`, and
+  `docs/windows.md`.
+- **Next:** owner approval to run live `rweb tailscale` behind Tailscale Serve on `windows-box` (or
+  merge `wt/windows-native` to `main`), then remaining `0.4.0` items in [docs/PLAN.md](../docs/PLAN.md)
+  (waiting-for-input browser/sound notifications + upstream intake).
 
 ## 2026-12-02: Windows Phase W3 complete (frontend Windows paths)
 

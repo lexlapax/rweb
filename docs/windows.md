@@ -125,19 +125,32 @@ API revision 31):
 
 ### Phase W4 — Build, verification, security review & packaging
 
-- [x] **Pure-Zig build steps (`build.zig`):** replaced `sh -c` in `commitFile` with pure-Zig
-  `tools/gitcommit.zig` so `zig build` and `zig build test` need no POSIX `sh`.
-- [ ] **Native Windows test suite:** run `zig fmt --check`, `zig build test -Doptimize=ReleaseSafe`,
-  `zig build web-test`, and live tests against Windows Rex (`rweb-test-` sessions) on `windows-box`.
-- [ ] **Windows security review:** dedicated pass covering Winsock `SO_EXCLUSIVEADDRUSE`, named-pipe
-  peer-SID verification and pipe-squatting defenses, NTFS DACLs and reparse-point checks,
-  `tailscale.exe` trust, Job Object process cleanup, and upload path quoting. Record in `docs/`.
-- [ ] **Live browser & Serve run:** run `rweb tailscale` on `windows-box` behind Tailscale Serve and
-  verify from desktop Chrome and mobile simulators from another node (page 200, Origin 101/403,
-  PowerShell typing, Unicode, resize, reconnect, file download/upload, `rweb doctor`).
-- [ ] **Packaging & release integration:** add `windows-x86_64` `.zip` archive to `zig build dist`
-  and `tools/release.sh` (with `SHA256SUMS.sig`), update `docs/user-guide.md`, `README.md`, and
-  `CHANGELOG.md`.
+- [x] **Pure-Zig build steps (`build.zig`, `tools/gitcommit.zig`, `tools/assetgen.zig`):** replaced
+  `sh -c` in `commitFile` with pure-Zig `tools/gitcommit.zig`, switched `tools/assetgen.zig` to
+  `iterateAllocator`, and defaulted native Windows builds in `build.zig` to Zig's bundled GNU ABI
+  so `zig build` and `zig build test` work natively in PowerShell with zero POSIX shell and zero
+  Visual Studio SDK required.
+- [x] **Native Windows test suite (`windows-box`, Windows 11 x64, Zig `0.17.1`, Rex `0.1.0-preview.27`
+  API revision 31, negotiated 24):**
+  - `zig fmt --check src build.zig tools` — exit 0.
+  - `zig build -Doptimize=ReleaseSafe` — exit 0 (native `rweb.exe` built in PowerShell).
+  - `zig build web-test` — **48/48 passed, 0 failed**.
+  - `zig build test -Doptimize=ReleaseSafe --test-timeout 120s` with `REX_SOCKET=\\.\pipe\rex-<SID>`
+    — **exit 0** (all three suites: Rex client, full bridge including live PowerShell browser round
+    trip and NTFS `icacls` security-review tests, and parser fuzz suite).
+- [x] **Windows security review:** completed and recorded in
+  [docs/security-review-2026-12-02-windows.md](security-review-2026-12-02-windows.md) (7 findings
+  W-1 through W-7 found and fixed with regression tests: `AFD_SHARE_EXCLUSIVE`,
+  `AFD_ABORTIVE_DISCONNECT`, `TrustedSids` `CopySid`, `INHERIT_ONLY_ACE` enforcement on private
+  folders, `FILE_PERSISTENT_ACLS` check, reserved DOS device name rejections, and `proc_win`
+  concurrent drain + Job Object kill).
+- [x] **Packaging & documentation:** added `windows-x86_64` to `build.zig` `dist_targets`,
+  deterministic `.zip` archive packing in `tools/dist.sh` (verified `rweb-0.3.1-windows-x86_64.zip`
+  and `SHA256SUMS` alongside macOS and Linux `.tar.gz`), updated `tools/release.sh`, `README.md`,
+  `docs/user-guide.md`, and `CHANGELOG.md`.
+- [ ] **Live browser & Serve deployment check:** run `rweb tailscale` behind Tailscale Serve on
+  `windows-box` and verify from desktop Chrome and mobile simulators from another node (pending
+  owner approval to add the Serve entry / deploy via `setup-repo`).
 
 ---
 
