@@ -267,7 +267,7 @@ pub const Mirror = struct {
         const used = reader.seek;
         if (used != end) return error.BadSnapshot;
         // The decoder's own word on the size, whatever the first record looked like.
-        const dt = &decoded.terminal.?;
+        const dt = &(decoded.terminal orelse return error.BadSnapshot);
         if (!resizeAllowed(dt.cols, dt.rows)) return error.BadSnapshot;
         m.emu = .{ .term = decoded.toOwned(), .vt = undefined }; // the stream is made in place, next
         const e = &m.emu.?;

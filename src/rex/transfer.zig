@@ -79,10 +79,17 @@ pub const Stream = struct {
     /// The next chunk of a download (1 to 64 KiB), owned by the caller, or null when Rex ended
     /// the stream cleanly.
     pub fn next(s: *Stream) Error!?[]u8 {
+        var empty: u32 = 0;
         while (true) {
             const m = s.conn.readMessage(s.gpa) catch return error.Failed;
             switch (m.opcode) {
                 .binary => {
+                    if (m.data.len == 0) {
+                        s.gpa.free(m.data);
+                        empty += 1;
+                        if (empty > 16) return error.Failed;
+                        continue;
+                    }
                     s.bytes += m.data.len;
                     return m.data;
                 },
@@ -92,7 +99,10 @@ pub const Stream = struct {
                     if (s.close_status == 1000) return null;
                     return error.Failed;
                 },
-                else => s.gpa.free(m.data),
+                else => {
+                    s.gpa.free(m.data);
+                    return error.Failed;
+                },
             }
         }
     }

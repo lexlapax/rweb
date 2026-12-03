@@ -171,10 +171,6 @@ pub const Options = struct {
     max_viewers: u32 = 32,
     /// With a unix listener: where a failed check of the socket's folders was, for the message.
     problem: ?*xfer.Problem = null,
-    /// Wrong tokens (in the header or the query, from this origin) counted in any `token_window_ms`:
-    /// past them every wrong one gets 429 until the window ends, so a token cannot be guessed online
-    /// at any useful rate (it is all one budget: every local account reaches a loopback port from the
-    /// same address). A right token always gets in (see `TokenLimiter`).
     /// With own addresses read from Tailscale while running: how long the list may go without being
     /// confirmed (`refreshOwnAddresses`) before requests are refused until it is again. The time is
     /// judged at each request, so a refresh that hangs or stops closes the door by itself. Null: the
@@ -183,7 +179,11 @@ pub const Options = struct {
     /// When the own addresses in `access` were read from Tailscale (the server may start long after:
     /// the wait for Rex). Null: now.
     own_addresses_read_ms: ?i64 = null,
+    /// Wrong tokens in the header or query (from this origin) allowed in any `token_window_ms`:
+    /// once used up, further header/query attempts get 429 before comparison until the window ends.
+    /// Wrong cookies on non-login paths use a separate budget (`max_cookie_failures`).
     max_token_failures: u32 = 10,
+    max_cookie_failures: u32 = 30,
     token_window_ms: u32 = 60_000,
     /// Log what browsers send, typed text included. For keyboard testing only.
     debug_input: bool = false,
@@ -204,11 +204,13 @@ pub const Options = struct {
     /// A browser that has said nothing for this long (the page pings every 3 s, and answers our
     /// pings) is gone: a connection through Serve can die without telling anyone.
     silent_limit_ms: u32 = 20_000,
-    /// The longest one WebSocket frame may take to write: a browser that stops reading is dropped
-    /// instead of holding its writer (and the connection) for ever.
+    /// The longest one WebSocket frame or plain HTTP response may take to write: a browser that
+    /// stops reading is dropped instead of holding its writer (and the connection) for ever.
     write_deadline_ms: u32 = 30_000,
     /// A transfer that moves no bytes for this long is cut (and a partial upload removed).
     transfer_idle_ms: u32 = 30_000,
+    /// Hard wall-clock cap on a single transfer (even when trickling bytes slowly).
+    max_transfer_duration_ms: u32 = 30 * 60 * 1000,
 };
 
 const security_headers = [_]std.http.Header{
@@ -301,30 +303,45 @@ fn containsAddress(list: []const access.Ip, a: access.Ip) bool {
     return false;
 }
 
-/// One budget of wrong tokens for the whole server, per window. Only a wrong token in the header or
-/// the query counts, and only from a request that passed every other check and came from this
-/// origin (`access.checkToken`): a refused request, a page elsewhere and a planted cookie take
-/// nothing from it. A right token is compared first and always gets in, so the budget caps how fast
-/// tokens can be guessed without ever locking the owner out; and comparing while over the budget
-/// tells a guesser nothing a right guess would not give anyway.
+/// One budget of wrong tokens for the whole server, per window. Once the budget is exhausted,
+/// `isExhausted` returns true before token comparison so a guesser cannot keep probing with
+/// unlimited 429s; an existing valid cookie uses a separate `cookie_limiter` budget.
 const TokenLimiter = struct {
     mu: Io.Mutex = .init,
-    window_start: i64 = 0,
+    window_start: i64 = std.math.minInt(i64),
     used: u32 = 0,
     /// Whether this window's "over the limit" was logged.
     logged: bool = false,
+
+    /// True when the current window's failure budget is already exhausted (refuse 429 before comparing).
+    fn isExhausted(l: *TokenLimiter, io: Io, now: i64, max: u32, window_ms: u32) bool {
+        l.mu.lockUncancelable(io);
+        defer l.mu.unlock(io);
+        if (now -| l.window_start >= window_ms) {
+            l.window_start = now;
+            l.used = 0;
+            l.logged = false;
+            return false;
+        }
+        if (l.used >= max) {
+            if (!l.logged) log.warn("wrong tokens over the limit ({d} in {d} s): further attempts are answered 429 until the window ends", .{ max, window_ms / 1000 });
+            l.logged = true;
+            return true;
+        }
+        return false;
+    }
 
     /// Count one wrong token; false when the window's budget was already used up (answer 429).
     fn fail(l: *TokenLimiter, io: Io, now: i64, max: u32, window_ms: u32) bool {
         l.mu.lockUncancelable(io);
         defer l.mu.unlock(io);
-        if (now - l.window_start >= window_ms) {
+        if (now -| l.window_start >= window_ms) {
             l.window_start = now;
             l.used = 0;
             l.logged = false;
         }
         if (l.used >= max) {
-            if (!l.logged) log.warn("wrong tokens over the limit ({d} in {d} s): every wrong one is answered 429 until the window ends", .{ max, window_ms / 1000 });
+            if (!l.logged) log.warn("wrong tokens over the limit ({d} in {d} s): further attempts are answered 429 until the window ends", .{ max, window_ms / 1000 });
             l.logged = true;
             return false;
         }
@@ -389,6 +406,13 @@ pub const Server = struct {
     own_stale_logged: std.atomic.Value(bool) = .init(false),
     /// Failed token checks in the current window (see `Options.max_token_failures`).
     limiter: TokenLimiter = .{},
+    /// Failed cookie token checks on non-login paths (`Options.max_cookie_failures`).
+    cookie_limiter: TokenLimiter = .{},
+    /// Rate limit for refused-request log lines (30 per 60 s, then a suppressed summary).
+    refusal_log_mu: Io.Mutex = .init,
+    refusal_log_window: i64 = std.math.minInt(i64),
+    refusal_log_count: u32 = 0,
+    refusal_log_suppressed: u32 = 0,
     /// Accepted connections that have not sent a request head yet, oldest first (under `conns_mu`).
     waiting: std.ArrayList(Io.net.Stream) = .empty,
     /// Connections evicted from `waiting`, for tests and logs.
@@ -438,6 +462,9 @@ pub const Server = struct {
             s.stopping.store(true, .release);
             s.wakeAccept();
             s.accept_task.?.cancel(io);
+            s.group.cancel(io);
+            s.conns.deinit(gpa);
+            s.waiting.deinit(gpa);
             return e;
         };
         return s;
@@ -520,6 +547,7 @@ pub const Server = struct {
         s.stopping.store(true, .release);
         s.conns_mu.lockUncancelable(s.io);
         for (s.conns.items) |c| sys.shutdownStream(s.io, c);
+        for (s.waiting.items) |c| sys.shutdownStream(s.io, c);
         s.conns_mu.unlock(s.io);
         s.wakeAccept();
         if (s.accept_task) |*t| t.cancel(s.io);
@@ -652,13 +680,46 @@ pub const Server = struct {
         }
     }
 
+    /// Cuts a plain HTTP connection whose response write takes longer than `write_deadline_ms`.
+    fn plainWatchdog(s: *Server, conn: Io.net.Stream, done: *std.atomic.Value(bool)) void {
+        s.io.sleep(.fromMilliseconds(s.opts.write_deadline_ms), .awake) catch return;
+        if (!done.load(.acquire)) {
+            log.info("dropping a connection whose HTTP response took over {d} ms", .{s.opts.write_deadline_ms});
+            sys.shutdownStream(s.io, conn);
+        }
+    }
+
+    fn logRefused(s: *Server, reason: []const u8) void {
+        const now = nowMs(s.io);
+        s.refusal_log_mu.lockUncancelable(s.io);
+        var suppressed: u32 = 0;
+        var emit = false;
+        if (now -| s.refusal_log_window >= 60_000) {
+            suppressed = s.refusal_log_suppressed;
+            s.refusal_log_window = now;
+            s.refusal_log_count = 0;
+            s.refusal_log_suppressed = 0;
+        }
+        if (s.refusal_log_count < 30) {
+            s.refusal_log_count += 1;
+            emit = true;
+        } else {
+            s.refusal_log_suppressed +|= 1;
+        }
+        s.refusal_log_mu.unlock(s.io);
+        if (suppressed > 0) log.info("refused: ({d} earlier refusal log lines suppressed)", .{suppressed});
+        if (emit) log.info("refused: {s}", .{reason});
+    }
+
     fn handleConn(s: *Server, conn: Io.net.Stream) void {
         s.conns_mu.lockUncancelable(s.io);
-        // A connection `stop` could not shut is not served.
-        const tracked = if (s.conns.append(s.gpa, conn)) true else |_| false;
+        // A connection `stop` could not shut (or arriving after stopping began) is not served.
+        const tracked = if (s.stopping.load(.acquire)) false else if (s.conns.append(s.gpa, conn)) true else |_| false;
+        if (!tracked) s.unlistWaiting(conn);
         s.conns_mu.unlock(s.io);
         if (!tracked) {
             _ = s.pending.fetchSub(1, .acq_rel);
+            _ = s.active.fetchSub(1, .acq_rel);
             conn.close(s.io);
             return;
         }
@@ -698,19 +759,31 @@ pub const Server = struct {
         }
         var http = std.http.Server.init(&r.interface, &w.interface);
         var req = try http.receiveHead();
+        // Suppress automatic 100-Continue on unauthenticated or rejected requests: `std.http.Server`
+        // would otherwise emit `100 Continue` inside `respond`. Only `serveUpload` restores it after
+        // auth and size checks pass.
+        const saved_expect = req.head.expect;
+        req.head.expect = null;
         head_done.store(true, .release);
         s.conns_mu.lockUncancelable(s.io);
         s.unlistWaiting(conn); // it has spoken: no longer the one to evict
         s.conns_mu.unlock(s.io);
+        // Plain HTTP write deadline (`L13`): cancelled before handing off to WS or transfer watchdogs.
+        var plain_done: std.atomic.Value(bool) = .init(false);
+        var plain_dog: ?Io.Future(void) = s.io.concurrent(plainWatchdog, .{ s, conn, &plain_done }) catch null;
+        defer {
+            plain_done.store(true, .release);
+            if (plain_dog) |*d| d.cancel(s.io);
+        }
         const t_head = std.Io.Clock.awake.now(s.io).toMilliseconds();
         // The request log names only a path the bridge knows (never the secret prefix, a query,
         // or text a client chose, which could carry a token or forge log lines).
         var logged_path: []const u8 = "(unparsed)";
         defer log.info("request {s} {s} (head read at {d}, handled in {d} ms)", .{ @tagName(req.head.method), logged_path, t_head, std.Io.Clock.awake.now(s.io).toMilliseconds() - t_head });
 
-        // ---- a target with a control byte or a space: refused before anything looks at it ----
-        if (!targetIsClean(req.head.target)) {
-            logged_path = "(bad target)";
+        // ---- a target with a control byte or a space, or CL+TE smuggling: refused immediately ----
+        if (!targetIsClean(req.head.target) or (req.head.content_length != null and req.head.transfer_encoding != .none)) {
+            logged_path = "(bad request)";
             try req.respond("bad request\n", .{ .status = .bad_request, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
             return;
         }
@@ -744,10 +817,15 @@ pub const Server = struct {
         var n: usize = 0;
         var it = req.iterateHeaders();
         while (it.next()) |h| {
+            if (!headerNameValid(h.name) or !headerValueClean(h.value)) {
+                logged_path = "(bad header)";
+                try req.respond("bad request\n", .{ .status = .bad_request, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
+                return;
+            }
             if (n == hdrs.len) { // never judge a request on part of its headers
                 s.last_refusal.store(@backingInt(access.Refusal.ambiguous_header), .release);
                 _ = s.refusals.fetchAdd(1, .acq_rel);
-                log.info("refused: too many headers", .{});
+                s.logRefused("too many headers");
                 try req.respond("too many headers\n", .{ .status = .request_header_fields_too_large, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
                 return;
             }
@@ -762,43 +840,88 @@ pub const Server = struct {
             .is_websocket_upgrade = upgrade == .websocket,
             .requires_origin = req.head.method != .GET and req.head.method != .HEAD,
         };
+        const is_login_get = s.token_prefix != null and !under_prefix and
+            req.head.method == .GET and upgrade == .none and
+            areq.query_token == null and areq.header("rweb-token") == null and
+            loginAsset(path) != null;
         // Every check but the token's first: a request refused for anything else never counts as a
-        // guess. Then the token (`access.checkToken`): a right one gets in whatever the budget; a
-        // wrong one in the header or the query from this origin is counted, and over the budget it
-        // gets 429; a wrong cookie and a token sent from another origin are refused uncounted.
+        // guess. Then the token: header/query guesses are gated on `limiter` before comparison
+        // (`IA-12`), while wrong cookies on non-login paths use a separate `cookie_limiter` (`L1`).
         var why: ?access.Refusal = switch (s.decideAllButToken(areq)) {
             .allow => null,
             .deny => |refusal| refusal,
         };
-        if (why == null) switch (access.checkToken(s.opts.access, areq)) {
-            .none, .right => {},
-            .missing => why = .no_token,
-            .wrong_cookie => why = .bad_token,
-            .cross_site => why = .cross_site_token,
-            .wrong => {
-                if (!s.limiter.fail(s.io, nowMs(s.io), s.opts.max_token_failures, s.opts.token_window_ms)) {
+        if (why == null and s.opts.access.token != null) {
+            const has_direct = areq.header("rweb-token") != null or areq.query_token != null;
+            if (has_direct) {
+                if (access.fromAnotherOrigin(s.opts.access, areq)) {
+                    why = .cross_site_token;
+                } else if (s.limiter.isExhausted(s.io, nowMs(s.io), s.opts.max_token_failures, s.opts.token_window_ms)) {
+                    s.last_refusal.store(@backingInt(access.Refusal.bad_token), .release);
+                    _ = s.refusals.fetchAdd(1, .acq_rel);
+                    try req.respond("too many wrong tokens: try again in a minute\n", .{ .status = .too_many_requests, .keep_alive = false, .extra_headers = &(security_headers ++ no_store ++ [_]std.http.Header{.{ .name = "retry-after", .value = "60" }}) });
+                    return;
+                } else switch (access.checkToken(s.opts.access, areq)) {
+                    .none, .right => {},
+                    .missing => why = .no_token,
+                    .wrong_cookie => why = .bad_token,
+                    .cross_site => why = .cross_site_token,
+                    .wrong => {
+                        if (!s.limiter.fail(s.io, nowMs(s.io), s.opts.max_token_failures, s.opts.token_window_ms)) {
+                            s.last_refusal.store(@backingInt(access.Refusal.bad_token), .release);
+                            _ = s.refusals.fetchAdd(1, .acq_rel);
+                            try req.respond("too many wrong tokens: try again in a minute\n", .{ .status = .too_many_requests, .keep_alive = false, .extra_headers = &(security_headers ++ no_store ++ [_]std.http.Header{.{ .name = "retry-after", .value = "60" }}) });
+                            return;
+                        }
+                        why = .bad_token;
+                    },
+                }
+            } else if (is_login_get) {
+                // Static token form at `/`: never count a planted cookie from another port against
+                // the cookie budget, and still serve the form when no valid cookie is present.
+                switch (access.checkToken(s.opts.access, areq)) {
+                    .none, .right => {},
+                    .missing => why = .no_token,
+                    .wrong_cookie => why = .bad_token,
+                    .cross_site => why = .cross_site_token,
+                    .wrong => why = .bad_token,
+                }
+            } else {
+                const has_cookie = access.presentedToken(areq) != null;
+                if (has_cookie and s.cookie_limiter.isExhausted(s.io, nowMs(s.io), s.opts.max_cookie_failures, s.opts.token_window_ms)) {
                     s.last_refusal.store(@backingInt(access.Refusal.bad_token), .release);
                     _ = s.refusals.fetchAdd(1, .acq_rel);
                     try req.respond("too many wrong tokens: try again in a minute\n", .{ .status = .too_many_requests, .keep_alive = false, .extra_headers = &(security_headers ++ no_store ++ [_]std.http.Header{.{ .name = "retry-after", .value = "60" }}) });
                     return;
                 }
-                why = .bad_token;
-            },
-        };
+                switch (access.checkToken(s.opts.access, areq)) {
+                    .none, .right => {},
+                    .missing => why = .no_token,
+                    .cross_site => why = .cross_site_token,
+                    .wrong => why = .bad_token,
+                    .wrong_cookie => {
+                        if (!s.cookie_limiter.fail(s.io, nowMs(s.io), s.opts.max_cookie_failures, s.opts.token_window_ms)) {
+                            s.last_refusal.store(@backingInt(access.Refusal.bad_token), .release);
+                            _ = s.refusals.fetchAdd(1, .acq_rel);
+                            try req.respond("too many wrong tokens: try again in a minute\n", .{ .status = .too_many_requests, .keep_alive = false, .extra_headers = &(security_headers ++ no_store ++ [_]std.http.Header{.{ .name = "retry-after", .value = "60" }}) });
+                            return;
+                        }
+                        why = .bad_token;
+                    },
+                }
+            }
+        }
         if (why) |refusal| {
             // Token mode: the token form, at `/` (outside the prefix) for a page load that carries
             // no token in its header or address (every other check passed to get here).
-            if (s.token_prefix != null and (refusal == .no_token or refusal == .bad_token) and !under_prefix and
-                req.head.method == .GET and upgrade == .none and areq.query_token == null and areq.header("rweb-token") == null)
-            {
-                if (loginAsset(path)) |p| {
-                    logged_path = if (std.mem.eql(u8, path, "/")) "(token form)" else p;
-                    return s.serveAsset(&req, assets.indexOf(p).?, null, hdrs[0..n]);
-                }
+            if (is_login_get and (refusal == .no_token or refusal == .bad_token)) {
+                const p = loginAsset(path).?;
+                logged_path = if (std.mem.eql(u8, path, "/")) "(token form)" else p;
+                return s.serveAsset(&req, assets.indexOf(p).?, hdrs[0..n]);
             }
             s.last_refusal.store(@backingInt(refusal), .release);
             _ = s.refusals.fetchAdd(1, .acq_rel);
-            log.info("refused: {s}", .{refusal.text()});
+            s.logRefused(refusal.text());
             try req.respond("forbidden\n", .{ .status = .forbidden, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
             return;
         }
@@ -823,7 +946,12 @@ pub const Server = struct {
             }
             var xtoken: [32]u8 = undefined;
             @memcpy(&xtoken, tail);
-            return if (req.head.method == .GET) s.serveDownload(conn, &req, &xtoken) else s.serveUpload(conn, &req, &xtoken);
+            plain_done.store(true, .release);
+            if (plain_dog) |*d| {
+                d.cancel(s.io);
+                plain_dog = null;
+            }
+            return if (req.head.method == .GET) s.serveDownload(conn, &req, &xtoken) else s.serveUpload(conn, &req, &xtoken, saved_expect);
         }
         if (req.head.method != .GET) {
             try req.respond("method not allowed\n", .{ .status = .method_not_allowed, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
@@ -837,28 +965,35 @@ pub const Server = struct {
         }
 
         if (std.mem.eql(u8, path, "/ws")) {
-            const key = switch (upgrade) {
-                .websocket => |k| k orelse return error.NoKey,
-                else => {
-                    try req.respond("expected a WebSocket upgrade\n", .{ .status = .bad_request, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
-                    return;
-                },
+            const key = validWsUpgrade(&req, upgrade, hdrs[0..n], r.interface.bufferedLen()) orelse {
+                try req.respond("expected a WebSocket upgrade\n", .{ .status = .bad_request, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
+                return;
             };
             if (!s.takeViewerSlot()) return s.refuseViewer(&req);
             defer _ = s.viewers.fetchSub(1, .acq_rel);
             var sock = try req.respondWebSocket(.{ .key = key });
             try sock.flush();
+            plain_done.store(true, .release);
+            if (plain_dog) |*d| {
+                d.cancel(s.io);
+                plain_dog = null;
+            }
             return s.viewerSession(conn, &sock);
         }
         if (std.mem.eql(u8, path, "/labws")) {
-            const key = switch (upgrade) {
-                .websocket => |k| k orelse return error.NoKey,
-                else => return,
+            const key = validWsUpgrade(&req, upgrade, hdrs[0..n], r.interface.bufferedLen()) orelse {
+                try req.respond("expected a WebSocket upgrade\n", .{ .status = .bad_request, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
+                return;
             };
             if (!s.takeViewerSlot()) return s.refuseViewer(&req);
             defer _ = s.viewers.fetchSub(1, .acq_rel);
             var sock = try req.respondWebSocket(.{ .key = key });
             try sock.flush();
+            plain_done.store(true, .release);
+            if (plain_dog) |*d| {
+                d.cancel(s.io);
+                plain_dog = null;
+            }
             return s.labSession(conn, &sock);
         }
         if (std.mem.eql(u8, path, "/api/lab/hb")) {
@@ -877,13 +1012,14 @@ pub const Server = struct {
             try req.respond(tree, .{ .keep_alive = false, .extra_headers = &(security_headers ++ no_store ++ [_]std.http.Header{.{ .name = "content-type", .value = "application/json" }}) });
             return;
         }
-        // The page opened with `?token=` outside its prefix, or the token form sent the token in its
-        // header: move to the prefix, where the token's cookie lives, and take the token out of the
-        // address.
-        if (s.token_prefix) |pfx| if (!under_prefix and (areq.query_token != null or areq.header("rweb-token") != null) and std.mem.eql(u8, path, "/")) {
-            return s.redirect(&req, pfx, rest[std.mem.indexOfScalar(u8, rest, '?') orelse rest.len ..], true, behindHttps(hdrs[0..n]));
+        // The page opened with `?token=` (outside or inside its prefix) or the token form sent the
+        // token in its header at `/`: redirect to `<prefix>/` setting the prefix-scoped cookie and
+        // stripping `?token=` from the browser URL bar and history. (A followed fetch to `<prefix>/`
+        // still carries the `rweb-token` header with no query token and must receive 200, not loop.)
+        if (s.token_prefix) |pfx| if (std.mem.eql(u8, path, "/") and (areq.query_token != null or (!under_prefix and areq.header("rweb-token") != null))) {
+            return s.redirect(&req, pfx, rest[std.mem.indexOfScalar(u8, rest, '?') orelse rest.len ..], true, access.pageScheme(s.opts.access) == .https);
         };
-        if (assets.indexOf(path)) |idx| return s.serveAsset(&req, idx, if (under_prefix) areq.query_token else null, hdrs[0..n]);
+        if (assets.indexOf(path)) |idx| return s.serveAsset(&req, idx, hdrs[0..n]);
         try req.respond("not found\n", .{ .status = .not_found, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
     }
 
@@ -932,56 +1068,48 @@ pub const Server = struct {
         try req.respond("", .{ .status = if (set_cookie) .see_other else .found, .keep_alive = false, .extra_headers = withSecurity(&hb, extra[0..n]) });
     }
 
-    /// A page asset: validated with an ETag, compressed when the browser accepts it, and kept
-    /// by the browser (private, never by a shared cache) but revalidated on every use, the
-    /// vendored files too, so a new binary's files are used at once. A response that sets the
-    /// token cookie is never stored.
-    fn serveAsset(s: *Server, req: *std.http.Server.Request, idx: usize, query_token: ?[]const u8, headers: []const access.Header) !void {
+    /// A page asset: validated with a representation-specific ETag (plain vs `-gz`), compressed
+    /// when the browser accepts it, and kept by the browser (private, never by a shared cache) but
+    /// revalidated on every use, the vendored files too, so a new binary's files are used at once.
+    fn serveAsset(s: *Server, req: *std.http.Server.Request, idx: usize, headers: []const access.Header) !void {
+        _ = s;
         const a = assets.all[idx];
-        const is_root = std.mem.eql(u8, a.path, "/");
-        // A page opened with `?token=` under its prefix keeps the token in a cookie scoped to that
-        // prefix, so its scripts, styles and socket need no query string. Never a 304.
-        var cookie_buf: [cookie_max]u8 = undefined;
-        const cookie: ?[]const u8 = if (s.token_prefix != null and query_token != null and is_root)
-            s.tokenCookie(&cookie_buf, behindHttps(headers))
-        else
-            null;
-
-        const tag = assets.etagOf(idx);
         var if_none_match: ?[]const u8 = null;
         var accept_encoding: ?[]const u8 = null;
         for (headers) |h| {
             if (std.ascii.eqlIgnoreCase(h.name, "if-none-match")) if_none_match = h.value;
             if (std.ascii.eqlIgnoreCase(h.name, "accept-encoding")) accept_encoding = h.value;
         }
-        const cache_control = if (cookie != null) "no-store" else "private, no-cache";
+        const gz_body: ?[]const u8 = if (accept_encoding) |ae| (if (assets.acceptsGzip(ae)) assets.gzipOf(idx) else null) else null;
+        const base_tag = assets.etagOf(idx);
+        var gz_tag_buf: [40]u8 = undefined;
+        const tag: []const u8 = if (gz_body != null and base_tag.len >= 2 and base_tag[base_tag.len - 1] == '"')
+            std.fmt.bufPrint(&gz_tag_buf, "{s}-gz\"", .{base_tag[0 .. base_tag.len - 1]}) catch base_tag
+        else
+            base_tag;
 
         var hb: [16]std.http.Header = undefined;
         var extra: [8]std.http.Header = undefined;
         var n: usize = 0;
         extra[n] = .{ .name = "content-type", .value = a.content_type };
         n += 1;
-        extra[n] = .{ .name = "cache-control", .value = cache_control };
+        extra[n] = .{ .name = "cache-control", .value = "private, no-cache" };
         n += 1;
         extra[n] = .{ .name = "etag", .value = tag };
         n += 1;
         extra[n] = .{ .name = "vary", .value = "accept-encoding" };
         n += 1;
-        if (cookie) |ck| {
-            extra[n] = .{ .name = "set-cookie", .value = ck };
-            n += 1;
-        }
 
-        if (cookie == null) if (if_none_match) |inm| if (std.mem.eql(u8, inm, tag)) {
+        if (if_none_match) |inm| if (std.mem.eql(u8, inm, tag)) {
             return req.respond("", .{ .status = .not_modified, .keep_alive = false, .extra_headers = withSecurity(&hb, extra[0..n]) });
         };
 
         var body: []const u8 = a.body;
-        if (accept_encoding) |ae| if (assets.acceptsGzip(ae)) if (assets.gzipOf(idx)) |z| {
+        if (gz_body) |z| {
             body = z;
             extra[n] = .{ .name = "content-encoding", .value = "gzip" };
             n += 1;
-        };
+        }
         try req.respond(body, .{ .keep_alive = false, .extra_headers = withSecurity(&hb, extra[0..n]) });
     }
 
@@ -1004,15 +1132,19 @@ pub const Server = struct {
         try req.respond(text, .{ .status = status, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
     }
 
-    /// Cuts a transfer that has moved no bytes for `transfer_idle_ms`: shuts the browser's
-    /// connection and, for a download, Rex's stream, so whichever side is blocked returns.
+    /// Cuts a transfer that has moved no bytes for `transfer_idle_ms` or exceeded
+    /// `max_transfer_duration_ms` total: shuts the browser's connection and, for a download, Rex's
+    /// stream, so whichever side is blocked returns.
     fn progressWatchdog(s: *Server, p: *Progress, browser_conn: Io.net.Stream, rex_stream: ?rex.ws.Stream) void {
+        const start_ms = nowMs(s.io);
         const limit: i64 = s.opts.transfer_idle_ms;
+        const max_dur: i64 = s.opts.max_transfer_duration_ms;
         const step: i64 = @max(10, @min(1000, s.opts.transfer_idle_ms / 4));
         while (true) {
             s.io.sleep(.fromMilliseconds(step), .awake) catch return;
-            if (nowMs(s.io) - p.last_ms.load(.acquire) > limit) {
-                log.info("transfer stalled: no bytes for {d} ms; cut", .{limit});
+            const now = nowMs(s.io);
+            if (now - p.last_ms.load(.acquire) > limit or now - start_ms > max_dur) {
+                log.info("transfer stalled or over duration cap; cut", .{});
                 sys.shutdownStream(s.io, browser_conn);
                 if (rex_stream) |r| r.shutdown(s.io, .both) catch {};
                 return;
@@ -1074,12 +1206,18 @@ pub const Server = struct {
     /// `PUT /xfer/<token>`: write the body into the upload directory under a safe, new name, then
     /// paste its quoted path into the terminal. The file is created relative to the folder opened
     /// at startup (`upload_dir_handle`), never by path.
-    fn serveUpload(s: *Server, conn: Io.net.Stream, req: *std.http.Server.Request, xtoken: []const u8) !void {
+    fn serveUpload(s: *Server, conn: Io.net.Stream, req: *std.http.Server.Request, xtoken: []const u8, saved_expect: ?[]const u8) !void {
         // The folder's real path, resolved when it was opened, not the path as given (a link in it
         // could later lead elsewhere).
         const dir_path = s.hub.cfg.transfer.upload_dir_real orelse s.hub.cfg.transfer.upload_dir orelse return refuseXfer(req, .not_found, "not found\n");
         const dir = s.hub.cfg.transfer.upload_dir_handle orelse return refuseXfer(req, .not_found, "not found\n");
         const parts = s.hub.cfg.transfer.upload_parts_handle orelse return refuseXfer(req, .not_found, "not found\n");
+        if (req.head.transfer_encoding != .none or req.head.transfer_compression != .identity) {
+            return refuseXfer(req, .bad_request, "chunked or compressed uploads are not supported\n");
+        }
+        if (saved_expect) |exp| {
+            if (!std.ascii.eqlIgnoreCase(exp, "100-continue")) return refuseXfer(req, .expectation_failed, "expectation failed\n");
+        }
         if (!s.hub.xfers.acquire()) return refuseXfer(req, .too_many_requests, "too many transfers\n");
         defer s.hub.xfers.release();
         var entry = s.hub.xfers.take(xtoken, .upload) orelse return refuseXfer(req, .not_found, "not found\n");
@@ -1109,6 +1247,7 @@ pub const Server = struct {
             var progress: Progress = .{ .last_ms = .init(nowMs(s.io)) };
             var dog = s.io.concurrent(progressWatchdog, .{ s, &progress, conn, null }) catch return refuseXfer(req, .service_unavailable, "busy\n");
             defer dog.cancel(s.io);
+            req.head.expect = saved_expect;
             var body_buf: [16 * 1024]u8 = undefined;
             const reader = try req.readerExpectContinue(&body_buf);
             var chunk: [64 * 1024]u8 = undefined;
@@ -1184,27 +1323,41 @@ pub const Server = struct {
         const gpa = s.gpa;
         const c = try rex.ws.Conn.fromHttp(gpa, s.io, conn, sock.input, sock.output, 4096);
         defer c.deinit(gpa);
-        var pusher = try s.io.concurrent(labPush, .{ s, c });
+        c.write_timeout_ms = s.opts.write_deadline_ms;
+        var live: Liveness = .{ .last_rx = .init(nowMs(s.io)) };
+        var watchdog = try s.io.concurrent(viewerWatchdog, .{ s, c, &live });
+        defer watchdog.cancel(s.io);
+        var pusher = try s.io.concurrent(labPush, .{ s, c, &live });
         defer pusher.cancel(s.io);
+        var window_start: i64 = nowMs(s.io);
+        var window_count: u32 = 0;
         while (true) {
             const m = c.readMessage(gpa) catch return;
             defer gpa.free(m.data);
+            const now = nowMs(s.io);
+            live.last_rx.store(now, .release);
+            if (now - window_start >= 1000) {
+                window_start = now;
+                window_count = 0;
+            }
+            window_count += 1;
+            if (window_count > max_messages_per_second) return;
             switch (m.opcode) {
-                .text, .binary => c.writeFrame(m.opcode, m.data) catch return,
+                .text, .binary => s.writeTimed(c, &live, m.opcode, m.data) catch return,
                 .close => return,
                 else => {},
             }
         }
     }
 
-    fn labPush(s: *Server, c: *rex.ws.Conn) void {
+    fn labPush(s: *Server, c: *rex.ws.Conn, live: *Liveness) void {
         var n: u32 = 0;
         while (true) {
             s.io.sleep(.fromMilliseconds(1000), .awake) catch return;
             n += 1;
             var buf: [48]u8 = undefined;
             const text = std.fmt.bufPrint(&buf, "{{\"push\":{d}}}", .{n}) catch return;
-            c.writeFrame(.text, text) catch return;
+            s.writeTimed(c, live, .text, text) catch return;
         }
     }
 
@@ -1232,12 +1385,14 @@ pub const Server = struct {
         var window_start: i64 = nowMs(s.io);
         var window_count: u32 = 0;
         var too_large = false;
+        var invalid_utf8 = false;
         // One buffer for the socket: a message is parsed into the arena before the next read.
         var read_buf: rex.ws.Conn.ReadBuffer = .{};
         defer read_buf.deinit(gpa);
         while (true) {
             const m = c.readMessageInto(gpa, &read_buf) catch |e| {
                 too_large = e == error.TooLarge;
+                invalid_utf8 = e == error.InvalidUtf8;
                 if (too_large) log.warn("closing a browser that sent a message over {d} bytes", .{protocol.max_message_bytes});
                 break;
             };
@@ -1255,8 +1410,8 @@ pub const Server = struct {
             switch (m.opcode) {
                 .close => break,
                 .text => {
-                    if (s.opts.debug_input) log.info("browser at {d}: {s}", .{ std.Io.Clock.awake.now(s.io).toMilliseconds(), m.data });
-                    _ = arena_state.reset(.retain_capacity);
+                    if (s.opts.debug_input) log.info("browser at {d}: {f}", .{ std.Io.Clock.awake.now(s.io).toMilliseconds(), xfer.Clean{ .s = m.data } });
+                    _ = arena_state.reset(.{ .retain_with_limit = 256 * 1024 });
                     const msg = protocol.parse(arena_state.allocator(), m.data) catch |e| {
                         const text = gpa.print("{{\"t\":\"error\",\"for\":\"message\",\"msg\":\"{t}\"}}", .{e}) catch continue;
                         defer gpa.free(text);
@@ -1278,7 +1433,8 @@ pub const Server = struct {
         // The rest of an oversize message is never read, so the stream cannot go on; the page is
         // told why first. Written under the same deadline as any frame (the watchdog still runs).
         if (too_large) s.writeTimed(c, &live, .text, too_large_text) catch {};
-        s.writeTimed(c, &live, .close, &.{ 0x03, 0xe8 }) catch {};
+        const close_code: []const u8 = if (invalid_utf8) &.{ 0x03, 0xef } else &.{ 0x03, 0xe8 };
+        s.writeTimed(c, &live, .close, close_code) catch {};
         s.hub.removeViewer(v);
     }
 
@@ -1386,9 +1542,50 @@ pub fn stripPrefix(target: []const u8, prefix: []const u8) ?[]const u8 {
     return rest;
 }
 
-fn behindHttps(headers: []const access.Header) bool {
-    for (headers) |h| if (std.ascii.eqlIgnoreCase(h.name, "x-forwarded-proto") and std.ascii.eqlIgnoreCase(h.value, "https")) return true;
-    return false;
+/// RFC 9110 §5.6.2 `tchar` header-name validation.
+fn headerNameValid(name: []const u8) bool {
+    if (name.len == 0) return false;
+    for (name) |c| {
+        if (std.ascii.isAlphanumeric(c)) continue;
+        if (std.mem.indexOfScalar(u8, "!#$%&'*+-.^_`|~", c) != null) continue;
+        return false;
+    }
+    return true;
+}
+
+/// Reject control bytes (other than HTAB) in HTTP header values.
+fn headerValueClean(val: []const u8) bool {
+    for (val) |c| {
+        if ((c < 0x20 and c != '\t') or c == 0x7f) return false;
+    }
+    return true;
+}
+
+/// Strict RFC 6455 §4.2.1 WebSocket upgrade check on `/ws` and `/labws`.
+fn validWsUpgrade(req: *const std.http.Server.Request, upgrade: std.http.Server.Request.UpgradeRequest, headers: []const access.Header, buffered_len: usize) ?[]const u8 {
+    const key = switch (upgrade) {
+        .websocket => |k| k orelse return null,
+        else => return null,
+    };
+    if (key.len != 24) return null;
+    var raw: [16]u8 = undefined;
+    std.base64.standard.Decoder.decode(&raw, key) catch return null;
+    if (req.head.content_length != null or req.head.transfer_encoding != .none) return null;
+    if (buffered_len != 0) return null;
+    var has_conn_upgrade = false;
+    var version_ok = false;
+    for (headers) |h| {
+        if (std.ascii.eqlIgnoreCase(h.name, "connection")) {
+            var it = std.mem.tokenizeAny(u8, h.value, ", \t");
+            while (it.next()) |tok| if (std.ascii.eqlIgnoreCase(tok, "upgrade")) {
+                has_conn_upgrade = true;
+            };
+        } else if (std.ascii.eqlIgnoreCase(h.name, "sec-websocket-version")) {
+            if (std.mem.eql(u8, std.mem.trim(u8, h.value, " \t"), "13")) version_ok = true;
+        }
+    }
+    if (!has_conn_upgrade or !version_ok) return null;
+    return key;
 }
 
 /// The path to write in the log: one the bridge serves, or a fixed word. Never client text.
@@ -1663,17 +1860,24 @@ fn getT(r: Rig, path: []const u8, headers: []const u8) !Http {
 /// A token rule; each rig replaces the placeholder with its own random token (`Rig.initExtra`).
 const token_cfg: access.Config = .{ .token = "replaced-by-each-rig" };
 
-/// The page's address under the rig token's prefix, with the token: `/s/<id>/?token=...`.
+/// The page's address under the rig token's prefix: `/s/<id>/`.
 fn pagePath(rig: Rig, buf: []u8) []const u8 {
     var pb: [35]u8 = undefined;
-    return std.fmt.bufPrint(buf, "{s}/?token={s}", .{ tokenPrefix(&pb, rig.token()), rig.token() }) catch unreachable;
+    return std.fmt.bufPrint(buf, "{s}/", .{tokenPrefix(&pb, rig.token())}) catch unreachable;
+}
+
+/// Request the page under its prefix using the rig's token cookie.
+fn getPage(rig: Rig) !Http {
+    var ppb: [64]u8 = undefined;
+    var cb: [96]u8 = undefined;
+    const ck = std.fmt.bufPrint(&cb, "Cookie: rweb-token={s}\r\n", .{rig.token()}) catch unreachable;
+    return get(rig, pagePath(rig, &ppb), ck);
 }
 
 test "server: assets are served with a strict content security policy" {
     const rig = try Rig.init(.{}, token_cfg, .{ .tcp_loopback = 0 });
     defer rig.deinit();
-    var ppb: [128]u8 = undefined;
-    const h = try get(rig, pagePath(rig, &ppb), "");
+    const h = try getPage(rig);
     defer freeHttp(h);
     try testing.expectEqual(@as(u16, 200), h.status);
     try testing.expect(std.mem.indexOf(u8, h.body, "<title>rweb</title>") != null);
@@ -1748,32 +1952,39 @@ test "server: assets are compressed, validated and cached, so a phone loads them
     // Kept, but revalidated: a new binary's vendored files are used at once.
     try testing.expectEqualStrings("private, no-cache", headerValue(z.head, "cache-control").?);
     const tag = headerValue(z.head, "etag").?;
-    try testing.expect(tag.len == 34 and tag[0] == '"');
+    try testing.expect(tag.len == 37 and tag[0] == '"' and std.mem.endsWith(u8, tag, "-gz\""));
 
-    // A browser that has it asks "still this?" and gets no body.
-    const hdr = try testing.allocator.print("If-None-Match: {s}\r\n", .{tag});
+    // A browser that has the gzipped copy asks "still this?" with gzip accepted and gets 304.
+    const hdr = try testing.allocator.print("Accept-Encoding: gzip, br\r\nIf-None-Match: {s}\r\n", .{tag});
     defer testing.allocator.free(hdr);
     const nm = try get(rig, path, hdr);
     defer freeHttp(nm);
     try testing.expectEqual(@as(u16, 304), nm.status);
     try testing.expectEqual(@as(usize, 0), nm.body.len);
+    // Asking for the uncompressed representation with the `-gz` validator gets 200 (distinct ETag).
+    const hdr_plain = try testing.allocator.print("If-None-Match: {s}\r\n", .{tag});
+    defer testing.allocator.free(hdr_plain);
+    const mismatch = try get(rig, path, hdr_plain);
+    defer freeHttp(mismatch);
+    try testing.expectEqual(@as(u16, 200), mismatch.status);
     // A different validator gets the file.
     const other = try get(rig, path, "If-None-Match: \"nope\"\r\n");
     defer freeHttp(other);
     try testing.expectEqual(@as(u16, 200), other.status);
 
-    // A token page sets the cookie: never stored, and never a 304.
+    // Opening `/s/<id>/?token=...` redirects to `/s/<id>/` setting the cookie (never stored, never 304).
     var ppb: [128]u8 = undefined;
-    const page = try get(rig, pagePath(rig, &ppb), "");
+    var pb: [35]u8 = undefined;
+    const qpath = try std.fmt.bufPrint(&ppb, "{s}/?token={s}", .{ tokenPrefix(&pb, rig.token()), rig.token() });
+    const page = try get(rig, qpath, "");
     defer freeHttp(page);
+    try testing.expectEqual(@as(u16, 303), page.status);
     try testing.expectEqualStrings("no-store", headerValue(page.head, "cache-control").?);
     try testing.expect(headerValue(page.head, "set-cookie") != null);
-    const page_tag = headerValue(page.head, "etag").?;
-    const hdr2 = try testing.allocator.print("If-None-Match: {s}\r\n", .{page_tag});
-    defer testing.allocator.free(hdr2);
-    const page2 = try get(rig, pagePath(rig, &ppb), hdr2);
+    try testing.expect(std.mem.indexOf(u8, headerValue(page.head, "location").?, rig.token()) == null);
+    const page2 = try get(rig, qpath, "If-None-Match: \"anything\"\r\n");
     defer freeHttp(page2);
-    try testing.expectEqual(@as(u16, 200), page2.status);
+    try testing.expectEqual(@as(u16, 303), page2.status);
 
     // Errors are never cached.
     const forbidden = try get(rig, "/vendor/xterm.js", "");
@@ -2305,8 +2516,7 @@ test "server: the diagnostic pages are off unless asked for, and never log a que
         defer freeHttp(h);
         try testing.expectEqual(@as(u16, 404), h.status);
     }
-    var ppb: [128]u8 = undefined;
-    const ok = try get(rig, pagePath(rig, &ppb), "");
+    const ok = try getPage(rig);
     defer freeHttp(ok);
     try testing.expectEqual(@as(u16, 200), ok.status);
 }
@@ -2321,8 +2531,7 @@ test "server: a connection that never sends a request is cut, and cannot fill th
     defer idle2.close(testing.io);
     try testing.io.sleep(.fromMilliseconds(600), .awake);
     // After the deadline the idle ones are gone and a real request is served.
-    var ppb: [128]u8 = undefined;
-    const ok = try get(rig, pagePath(rig, &ppb), "");
+    const ok = try getPage(rig);
     defer freeHttp(ok);
     try testing.expectEqual(@as(u16, 200), ok.status);
 }
@@ -2340,9 +2549,8 @@ test "server: idle connections filling the pending slots do not keep a real requ
     defer for (idle) |c| c.close(testing.io);
     // A real request still gets through, at once, and more than once.
     for (0..3) |_| {
-        var ppb: [128]u8 = undefined;
         const t0 = Io.Clock.awake.now(testing.io).toMilliseconds();
-        const ok = try get(rig, pagePath(rig, &ppb), "");
+        const ok = try getPage(rig);
         defer freeHttp(ok);
         try testing.expectEqual(@as(u16, 200), ok.status);
         try testing.expect(Io.Clock.awake.now(testing.io).toMilliseconds() - t0 < 5_000);
@@ -2506,8 +2714,7 @@ test "server: at most max_viewers WebSockets, and plain requests still get in" {
     defer freeHttp(third);
     try testing.expectEqual(@as(u16, 503), third.status);
     // The page's files are still served.
-    var ppb: [128]u8 = undefined;
-    const page = try get(rig, pagePath(rig, &ppb), "");
+    const page = try getPage(rig);
     defer freeHttp(page);
     try testing.expectEqual(@as(u16, 200), page.status);
     // A viewer that leaves frees its place.
@@ -3325,15 +3532,20 @@ test "server: wrong tokens are limited, and a right one is not counted" {
         try testing.expectEqual(@as(u16, 200), r.status);
     }
     try testing.expectEqual(@as(u32, 0), rig.srv.limiter.used);
-    // Three wrong ones (header, address, header) use the budget; a wrong cookie does not.
+    // Three wrong ones (header, address, header) use the direct budget; a wrong cookie uses the
+    // separate cookie budget.
     for ([_][]const u8{ "rweb-token: nope\r\n", "", "Cookie: rweb-token=nope\r\n", "rweb-token: nope\r\n" }) |h| {
         const r = try get(rig, if (h.len == 0) "/app.js?token=nope" else "/app.js", h);
         defer freeHttp(r);
         try testing.expectEqual(@as(u16, 403), r.status);
     }
     try testing.expectEqual(@as(u32, 3), rig.srv.limiter.used);
-    // Then a wrong one gets 429, and the right one still gets in.
-    for ([_]struct { []const u8, u16 }{ .{ "rweb-token: nope2\r\n", 429 }, .{ good, 200 } }) |c| {
+    try testing.expectEqual(@as(u32, 1), rig.srv.cookie_limiter.used);
+    // Once exhausted, further header/query attempts get 429 before comparison (no unlimited oracle),
+    // while an already-logged-in browser's valid cookie still gets in.
+    var cb: [96]u8 = undefined;
+    const good_cookie = try std.fmt.bufPrint(&cb, "Cookie: rweb-token={s}\r\n", .{rig.token()});
+    for ([_]struct { []const u8, u16 }{ .{ "rweb-token: nope2\r\n", 429 }, .{ good, 429 }, .{ good_cookie, 200 } }) |c| {
         const r = try get(rig, "/app.js", c[0]);
         defer freeHttp(r);
         try testing.expectEqual(c[1], r.status);
@@ -3342,10 +3554,13 @@ test "server: wrong tokens are limited, and a right one is not counted" {
     const form = try get(rig, "/", "");
     defer freeHttp(form);
     try testing.expectEqual(@as(u16, 200), form.status);
-    // A new window: the budget is back.
+    // A new window: the budget is back, and the right header token works again.
     rig.srv.limiter.mu.lockUncancelable(testing.io);
     rig.srv.limiter.window_start -= rig.srv.opts.token_window_ms;
     rig.srv.limiter.mu.unlock(testing.io);
+    const back_ok = try get(rig, "/app.js", good);
+    defer freeHttp(back_ok);
+    try testing.expectEqual(@as(u16, 200), back_ok.status);
     const again = try get(rig, "/app.js", "rweb-token: nope3\r\n");
     defer freeHttp(again);
     try testing.expectEqual(@as(u16, 403), again.status);
@@ -3388,7 +3603,7 @@ test "server: guesses from another site, or with another Host, never lock the ow
     try testing.expectEqual(@as(u32, 0), rig.srv.limiter.used);
 }
 
-test "server: 100 wrong header tokens get 429 after 10, and the right cookie and header still pass" {
+test "server: 100 wrong header tokens get 429 after 10, stopping further header/query guesses while valid cookie still passes" {
     const rig = try Rig.init(.{}, token_cfg, .{ .tcp_loopback = 0 });
     defer rig.deinit();
     try testing.expectEqual(@as(u32, 10), rig.srv.opts.max_token_failures);
@@ -3412,33 +3627,46 @@ test "server: 100 wrong header tokens get 429 after 10, and the right cookie and
     const by_cookie = try get(rig, page, try std.fmt.bufPrint(&cb, "Cookie: rweb-token={s}\r\n", .{rig.token()}));
     defer freeHttp(by_cookie);
     try testing.expectEqual(@as(u16, 200), by_cookie.status);
+    // Header and query attempts stay gated at 429 until the window resets.
     var hb: [96]u8 = undefined;
     const by_header = try get(rig, "/app.js", try std.fmt.bufPrint(&hb, "Origin: http://localhost\r\nrweb-token: {s}\r\n", .{rig.token()}));
     defer freeHttp(by_header);
-    try testing.expectEqual(@as(u16, 200), by_header.status);
-    // The form's own header login still works, and so does the address the startup line prints.
-    const login = try get(rig, "/", try std.fmt.bufPrint(&hb, "rweb-token: {s}\r\n", .{rig.token()}));
-    defer freeHttp(login);
-    try testing.expectEqual(@as(u16, 303), login.status);
+    try testing.expectEqual(@as(u16, 429), by_header.status);
     var qb: [96]u8 = undefined;
     const typed = try get(rig, try std.fmt.bufPrint(&qb, "/?token={s}", .{rig.token()}), "Sec-Fetch-Site: none\r\n");
     defer freeHttp(typed);
-    try testing.expectEqual(@as(u16, 303), typed.status);
+    try testing.expectEqual(@as(u16, 429), typed.status);
+    // Once the window rolls over, login works again.
+    rig.srv.limiter.mu.lockUncancelable(testing.io);
+    rig.srv.limiter.window_start -= rig.srv.opts.token_window_ms;
+    rig.srv.limiter.mu.unlock(testing.io);
+    const login = try get(rig, "/", try std.fmt.bufPrint(&hb, "rweb-token: {s}\r\n", .{rig.token()}));
+    defer freeHttp(login);
+    try testing.expectEqual(@as(u16, 303), login.status);
 }
 
-test "server: a planted wrong cookie on the form and its files takes nothing from the budget" {
+test "server: a planted wrong cookie on the form and its files takes nothing from either budget; wrong cookies elsewhere are rate-limited" {
     const rig = try Rig.init(.{}, token_cfg, .{ .tcp_loopback = 0 });
     defer rig.deinit();
+    rig.srv.opts.max_cookie_failures = 3;
     for (0..30) |_| for ([_][]const u8{ "/", "/login.js", "/login.css" }) |p| {
         const r = try get(rig, p, "Cookie: rweb-token=planted-by-another-port\r\n");
         defer freeHttp(r);
         try testing.expectEqual(@as(u16, 200), r.status);
     };
-    // Elsewhere it is refused, still uncounted.
-    const other = try get(rig, "/app.js", "Cookie: rweb-token=planted-by-another-port\r\n");
-    defer freeHttp(other);
-    try testing.expectEqual(@as(u16, 403), other.status);
     try testing.expectEqual(@as(u32, 0), rig.srv.limiter.used);
+    try testing.expectEqual(@as(u32, 0), rig.srv.cookie_limiter.used);
+    // Elsewhere wrong cookies count against the separate cookie budget and hit 429.
+    for (0..3) |_| {
+        const other = try get(rig, "/app.js", "Cookie: rweb-token=planted-by-another-port\r\n");
+        defer freeHttp(other);
+        try testing.expectEqual(@as(u16, 403), other.status);
+    }
+    try testing.expectEqual(@as(u32, 0), rig.srv.limiter.used);
+    try testing.expectEqual(@as(u32, 3), rig.srv.cookie_limiter.used);
+    const limited = try get(rig, "/app.js", "Cookie: rweb-token=planted-by-another-port\r\n");
+    defer freeHttp(limited);
+    try testing.expectEqual(@as(u16, 429), limited.status);
 }
 
 test "server: token mode with the default hosts serves 127.0.0.1 and localhost on its port, never another Host" {
@@ -3641,4 +3869,42 @@ test "server: start fails cleanly at every allocation" {
     const h = try Hub.open(testing.allocator, testing.io, ctl, .{});
     defer h.close();
     try testing.checkAllAllocationFailures(testing.allocator, startAndStop, .{h});
+}
+
+test "server: round 8 HTTP and WebSocket hardening" {
+    const rig = try Rig.init(.{}, token_cfg, .{ .tcp_loopback = 0 });
+    defer rig.deinit();
+
+    // Unauthenticated request with Expect: 100-continue gets 403 directly without 100 Continue.
+    const exp_unauth = try httpRequest(try rig.tcp(), "PUT /app.js HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 4\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n");
+    defer freeHttp(exp_unauth);
+    try testing.expectEqual(@as(u16, 403), exp_unauth.status);
+    try testing.expect(std.mem.indexOf(u8, exp_unauth.head, "100 Continue") == null);
+
+    // Content-Length + Transfer-Encoding smuggling rejected with 400.
+    const cl_te = try httpRequest(try rig.tcp(), "GET / HTTP/1.1\r\nHost: localhost\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+    defer freeHttp(cl_te);
+    try testing.expectEqual(@as(u16, 400), cl_te.status);
+
+    // WebSocket upgrade missing Connection: Upgrade or wrong Sec-WebSocket-Version gets 400 on /ws and /labws.
+    const ws_path = try rig.withToken("/ws");
+    defer testing.allocator.free(ws_path);
+    const bad_ver = try testing.allocator.print("GET {s} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 8\r\nConnection: close\r\n\r\n", .{ws_path});
+    defer testing.allocator.free(bad_ver);
+    const rv = try httpRequest(try rig.tcp(), bad_ver);
+    defer freeHttp(rv);
+    try testing.expectEqual(@as(u16, 400), rv.status);
+
+    const lab_path = try rig.withToken("/labws");
+    defer testing.allocator.free(lab_path);
+    const non_ws_lab = try get(rig, lab_path, "");
+    defer freeHttp(non_ws_lab);
+    try testing.expectEqual(@as(u16, 400), non_ws_lab.status);
+
+    // Cookie Secure attribute follows configured pageScheme, not spoofed X-Forwarded-Proto.
+    var hb: [128]u8 = undefined;
+    const spoof = try get(rig, "/", try std.fmt.bufPrint(&hb, "rweb-token: {s}\r\nX-Forwarded-Proto: https\r\n", .{rig.token()}));
+    defer freeHttp(spoof);
+    try testing.expectEqual(@as(u16, 303), spoof.status);
+    try testing.expect(std.mem.indexOf(u8, spoof.head, "; Secure") == null);
 }

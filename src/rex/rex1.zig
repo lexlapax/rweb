@@ -185,21 +185,28 @@ pub fn parseBody(arena: Allocator, body: []const u8) !Message {
     const ty = (o.get("type") orelse return .unknown);
     if (ty != .string) return .unknown;
     if (std.mem.eql(u8, ty.string, "resize")) {
+        const owner_raw = strField(o, "owner");
+        const owner = if (owner_raw) |ow| (if (ow.len <= max_owner_len) ow else null) else null;
         return .{ .resize = .{
             .cols = u16Field(o, "cols") orelse return .unknown,
             .rows = u16Field(o, "rows") orelse return .unknown,
             .cell_width_px = u32Field(o, "cell_width_px") orelse 0,
             .cell_height_px = u32Field(o, "cell_height_px") orelse 0,
-            .owner = strField(o, "owner"),
+            .owner = owner,
         } };
     } else if (std.mem.eql(u8, ty.string, "theme")) {
         var palette: std.ArrayList([]const u8) = .empty;
-        if (o.get("palette")) |p| if (p == .array) for (p.array.items) |e| if (e == .string) try palette.append(arena, e.string);
+        if (o.get("palette")) |p| if (p == .array) for (p.array.items) |e| {
+            if (palette.items.len >= max_palette_entries) break;
+            if (e == .string and validPaletteEntry(e.string)) try palette.append(arena, e.string);
+        };
+        const scheme_raw = strField(o, "scheme");
+        const scheme = if (scheme_raw) |sc| (if (std.mem.eql(u8, sc, "dark") or std.mem.eql(u8, sc, "light")) sc else null) else null;
         return .{ .theme = .{
-            .foreground = strField(o, "foreground"),
-            .background = strField(o, "background"),
-            .cursor = strField(o, "cursor"),
-            .scheme = strField(o, "scheme"),
+            .foreground = colorField(o, "foreground"),
+            .background = colorField(o, "background"),
+            .cursor = colorField(o, "cursor"),
+            .scheme = scheme,
             .palette = palette.items,
         } };
     } else if (std.mem.eql(u8, ty.string, "child_exited")) {
@@ -207,6 +214,29 @@ pub fn parseBody(arena: Allocator, body: []const u8) !Message {
         return if (c == .integer) .{ .child_exited = .{ .exit_code = c.integer } } else .unknown;
     }
     return .unknown;
+}
+
+const max_owner_len = 256;
+const max_palette_entries = 256;
+
+fn validHexColor(s: []const u8) bool {
+    const hex = if (s.len == 7 and s[0] == '#') s[1..] else if (s.len == 6) s else return false;
+    for (hex) |c| if (!std.ascii.isHex(c)) return false;
+    return true;
+}
+
+fn colorField(o: std.json.ObjectMap, name: []const u8) ?[]const u8 {
+    const s = strField(o, name) orelse return null;
+    return if (validHexColor(s)) s else null;
+}
+
+fn validPaletteEntry(s: []const u8) bool {
+    const eq = std.mem.indexOfScalar(u8, s, '=') orelse return false;
+    if (eq == 0 or eq > 3) return false;
+    for (s[0..eq]) |c| if (!std.ascii.isDigit(c)) return false;
+    const idx = std.fmt.parseInt(u16, s[0..eq], 10) catch return false;
+    if (idx > 255) return false;
+    return validHexColor(s[eq + 1 ..]);
 }
 
 fn strField(o: std.json.ObjectMap, name: []const u8) ?[]const u8 {
@@ -415,6 +445,19 @@ test "theme message" {
     var c = try feedAll(1, &.{"\x1b_rex1;1;{\"type\":\"theme\",\"background\":\"#101010\",\"palette\":[\"1=ff0000\",\"2=00ff00\"]}\x1b\\"});
     defer c.deinit();
     try testing.expectEqualStrings("theme bg=#101010 palette=2;", c.log.items);
+    // Invalid color/scheme/palette values and overlong resize owners are filtered out.
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const bad = try parseBody(arena.allocator(), "{\"type\":\"theme\",\"foreground\":\"red; url(x)\",\"background\":\"#123456\",\"cursor\":\"#zzzzzz\",\"scheme\":\"neon\",\"palette\":[\"1=ff0000\",\"999=00ff00\",\"2=bad\"]}");
+    try testing.expectEqual(@as(?[]const u8, null), bad.theme.foreground);
+    try testing.expectEqualStrings("#123456", bad.theme.background.?);
+    try testing.expectEqual(@as(?[]const u8, null), bad.theme.cursor);
+    try testing.expectEqual(@as(?[]const u8, null), bad.theme.scheme);
+    try testing.expectEqual(@as(usize, 1), bad.theme.palette.len);
+    const long_owner: [300]u8 = @splat('a');
+    const resize_json = try std.fmt.allocPrint(arena.allocator(), "{{\"type\":\"resize\",\"cols\":80,\"rows\":24,\"owner\":\"{s}\"}}", .{&long_owner});
+    const r = try parseBody(arena.allocator(), resize_json);
+    try testing.expectEqual(@as(?[]const u8, null), r.resize.owner);
 }
 
 test "an unfinished message at the end is flushed as program output" {

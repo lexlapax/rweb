@@ -99,6 +99,20 @@ pub const Registry = struct {
         return Io.Clock.boot.now(r.io).toMilliseconds();
     }
 
+    /// Whether another waiting token can be registered for `viewer_id` right now (best-effort
+    /// pre-check before starting an upstream Rex `download_begin` call).
+    pub fn hasCapacity(r: *Registry, viewer_id: u64) bool {
+        r.mu.lockUncancelable(r.io);
+        defer r.mu.unlock(r.io);
+        r.sweepLocked();
+        if (r.items.items.len >= max_waiting) return false;
+        var mine: usize = 0;
+        for (r.items.items) |w| {
+            if (w.viewer_id == viewer_id) mine += 1;
+        }
+        return mine < max_waiting_per_viewer;
+    }
+
     /// Take ownership of `e` (its strings), give it a token and a deadline, and return the token.
     /// Fails when too many are waiting, in all or for `e.viewer_id` (so one page cannot take every
     /// slot); expired entries are dropped first.

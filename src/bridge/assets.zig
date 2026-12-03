@@ -42,12 +42,47 @@ pub fn gzipOf(idx: usize) ?[]const u8 {
     return made.gz[idx];
 }
 
-/// Whether an `Accept-Encoding` header value allows gzip.
+/// Whether an `Accept-Encoding` header value allows gzip (RFC 9110 §12.5.3).
 pub fn acceptsGzip(value: []const u8) bool {
-    var it = std.mem.tokenizeAny(u8, value, ", ");
-    while (it.next()) |tok| {
-        const semi = std.mem.indexOfScalar(u8, tok, ';') orelse tok.len;
-        if (std.ascii.eqlIgnoreCase(tok[0..semi], "gzip")) return !std.mem.eql(u8, std.mem.trim(u8, tok[semi..], "; "), "q=0");
+    var it = std.mem.splitScalar(u8, value, ',');
+    while (it.next()) |raw| {
+        const entry = std.mem.trim(u8, raw, " \t");
+        if (entry.len == 0) continue;
+        var parts = std.mem.splitScalar(u8, entry, ';');
+        const coding = std.mem.trim(u8, parts.next() orelse continue, " \t");
+        if (!std.ascii.eqlIgnoreCase(coding, "gzip")) continue;
+        while (parts.next()) |param_raw| {
+            const param = std.mem.trim(u8, param_raw, " \t");
+            if (param.len == 0) continue;
+            const eq = std.mem.indexOfScalar(u8, param, '=') orelse continue;
+            const key = std.mem.trim(u8, param[0..eq], " \t");
+            if (!std.ascii.eqlIgnoreCase(key, "q")) continue;
+            const q = std.mem.trim(u8, param[eq + 1 ..], " \t");
+            return parsePositiveQ(q);
+        }
+        return true;
+    }
+    return false;
+}
+
+/// True when `q` is a valid HTTP qvalue strictly greater than 0 (`0.001`..`1.000`).
+fn parsePositiveQ(q: []const u8) bool {
+    if (q.len == 0 or q.len > 5) return false;
+    if (q[0] == '1') {
+        if (q.len == 1) return true;
+        if (q[1] != '.' or q.len == 2) return false;
+        for (q[2..]) |c| if (c != '0') return false;
+        return true;
+    }
+    if (q[0] == '0') {
+        if (q.len == 1) return false;
+        if (q[1] != '.' or q.len == 2) return false;
+        var nonzero = false;
+        for (q[2..]) |c| {
+            if (!std.ascii.isDigit(c)) return false;
+            if (c != '0') nonzero = true;
+        }
+        return nonzero;
     }
     return false;
 }
@@ -75,8 +110,15 @@ test "etag is stable and quoted; acceptsGzip" {
     try std.testing.expect(!std.mem.eql(u8, etag(&b1, "abc"), etag(&b2, "abd")));
     try std.testing.expect(acceptsGzip("gzip, deflate, br"));
     try std.testing.expect(acceptsGzip("br;q=1.0, gzip;q=0.8"));
+    try std.testing.expect(acceptsGzip("gzip; q=0.001"));
+    try std.testing.expect(acceptsGzip("gzip; q=1"));
+    try std.testing.expect(acceptsGzip("gzip; q=1.000"));
     try std.testing.expect(!acceptsGzip("br, deflate"));
     try std.testing.expect(!acceptsGzip("gzip;q=0"));
+    try std.testing.expect(!acceptsGzip("gzip; q=0"));
+    try std.testing.expect(!acceptsGzip("gzip;q=0.0"));
+    try std.testing.expect(!acceptsGzip("gzip; q=0.000"));
+    try std.testing.expect(!acceptsGzip("gzip;q=invalid"));
     try std.testing.expect(!acceptsGzip(""));
 }
 

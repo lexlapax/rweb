@@ -144,9 +144,9 @@ pub const Viewer = struct {
     overflows: u32 = 0,
     /// Calls that make Rex or the mirror do real work, counted per second: a page cannot turn one
     /// browser tab into a load on Rex.
-    heavy_window_start: i64 = 0,
+    heavy_window_start: i64 = std.math.minInt(i64),
     heavy_count: u32 = 0,
-    read_window_start: i64 = 0,
+    read_window_start: i64 = std.math.minInt(i64),
     read_count: u32 = 0,
 
     /// Wait up to `timeout_ms` for the next frame; null on timeout or when closed. Does any
@@ -246,7 +246,7 @@ pub const Viewer = struct {
         if (v.closed) return gpa.free(copy);
         switch (kind) {
             // Latest value wins: the first queued copy takes the new value, any later copy goes.
-            .mode, .rex, .theme, .tree => {
+            .mode, .rex, .theme, .tree, .exited => {
                 var placed = false;
                 var w: usize = v.head;
                 for (v.frames.items[v.head..]) |f| {
@@ -272,7 +272,7 @@ pub const Viewer = struct {
                 v.overflows +|= 1;
                 return gpa.free(copy);
             },
-            else => {},
+            .live, .opened, .redraw, .closed => {},
         }
         v.reserveLocked(1) catch return gpa.free(copy);
         v.frames.appendAssumeCapacity(.{ .binary = false, .data = copy, .kind = kind });
@@ -453,7 +453,7 @@ pub const Viewer = struct {
         var w: usize = 0;
         for (v.frames.items[v.head..]) |f| switch (f.kind) {
             .live, .redraw, .opened, .theme => f.deinit(gpa), // a redraw brings the current theme
-            else => {
+            .reply, .copy, .alert, .mode, .rex, .tree, .closed, .exited => {
                 v.frames.items[w] = f;
                 w += 1;
             },
@@ -621,18 +621,31 @@ const SharedText = struct {
 /// Server events that change the tree.
 const tree_events = [_][]const u8{ "session_created", "session_destroyed", "session_label_changed", "session_view_changed", "block_created", "block_closed", "block_owner_changed", "window_created", "window_closed" };
 
-/// A server event's name: the payload's `type`, or for an event inside a session, the `type` of the
-/// `session_event`'s inner event (see Rex's llms.txt, "Events").
-fn eventType(gpa: Allocator, json: []const u8) ?[]u8 {
+/// Copy a server event's name into `buf` without heap-allocating the result string.
+fn eventTypeBuf(gpa: Allocator, json: []const u8, buf: []u8) ?[]const u8 {
     var parsed = std.json.parseFromSlice(std.json.Value, gpa, json, .{}) catch return null;
     defer parsed.deinit();
     const pl = field(parsed.value, "payload") orelse return null;
     const ty = field(pl, "type") orelse return null;
     if (ty != .string) return null;
-    if (!std.mem.eql(u8, ty.string, "session_event")) return gpa.dupe(u8, ty.string) catch null;
-    const inner = field(field(field(pl, "payload") orelse return null, "event") orelse return null, "type") orelse return null;
-    if (inner != .string) return null;
-    return gpa.dupe(u8, inner.string) catch null;
+    const name = if (!std.mem.eql(u8, ty.string, "session_event"))
+        ty.string
+    else blk: {
+        const inner = field(field(field(pl, "payload") orelse return null, "event") orelse return null, "type") orelse return null;
+        if (inner != .string) return null;
+        break :blk inner.string;
+    };
+    if (name.len > buf.len) return null;
+    @memcpy(buf[0..name.len], name);
+    return buf[0..name.len];
+}
+
+/// A server event's name: the payload's `type`, or for an event inside a session, the `type` of the
+/// `session_event`'s inner event (see Rex's llms.txt, "Events").
+fn eventType(gpa: Allocator, json: []const u8) ?[]u8 {
+    var buf: [64]u8 = undefined;
+    const name = eventTypeBuf(gpa, json, &buf) orelse return null;
+    return gpa.dupe(u8, name) catch null;
 }
 
 fn field(v: std.json.Value, name: []const u8) ?std.json.Value {
@@ -662,7 +675,7 @@ pub const Hub = struct {
     /// The hub-wide budget for work done under a mirror's lock (redraws, Copy), over all
     /// viewers. Guarded by `rate_mu`.
     rate_mu: Io.Mutex = .init,
-    work_window_start: i64 = 0,
+    work_window_start: i64 = std.math.minInt(i64),
     work_count: u32 = 0,
     /// Terminal keys (`session|block`) in the last tree, and `session|*` for a session whose blocks
     /// could not be read (its terminals are kept). Null before the first tree.
@@ -927,7 +940,7 @@ pub const Hub = struct {
             defer v.mu.unlock(h.io);
             const start = if (class == .read) &v.read_window_start else &v.heavy_window_start;
             const count = if (class == .read) &v.read_count else &v.heavy_count;
-            if (now - start.* >= 1000) {
+            if (now -| start.* >= 1000) {
                 start.* = now;
                 count.* = 0;
             }
@@ -937,7 +950,7 @@ pub const Hub = struct {
         if (!underMirrorLock(tag)) return true;
         h.rate_mu.lockUncancelable(h.io);
         defer h.rate_mu.unlock(h.io);
-        if (now - h.work_window_start >= 1000) {
+        if (now -| h.work_window_start >= 1000) {
             h.work_window_start = now;
             h.work_count = 0;
         }
@@ -1046,6 +1059,7 @@ pub const Hub = struct {
             },
             .dl => |d| {
                 if (!h.forTerminal(v, what, term, d.at)) return;
+                if (!h.xfers.hasCapacity(v.id)) return h.refuse(v, what, "too many transfers waiting");
                 const path = d.path;
                 const ref = rex.transfer.newRef(h.io, "download:");
                 var api = h.rexApi();
@@ -1438,7 +1452,7 @@ pub const Hub = struct {
         errdefer gpa.free(bid_c);
         t.* = .{ .hub = h, .session_id = sid_c, .block_id = bid_c, .input = undefined, .mirror = undefined, .data = undefined };
 
-        const live = try h.openStream(sid, bid, t);
+        const live = try h.openStream(sid, bid, null);
         errdefer {
             live.data.close();
             live.mirror.deinit();
@@ -1446,6 +1460,8 @@ pub const Hub = struct {
         t.mirror = live.mirror;
         t.data = live.data;
         t.input = try Input.open(gpa, h.io, rex.input.Sender.forControl(h.ctl), sid, bid);
+        t.mirror.setObserver(t.observer());
+        if (t.mirror.endReason()) |why| Terminal.onEnded(t, why);
         return t;
     }
 
@@ -1454,11 +1470,11 @@ pub const Hub = struct {
     /// Longest wait for a new stream's snapshot.
     const snapshot_wait_ms = 5000;
 
-    /// A new mirror following a new data stream, live and observed by `t`.
-    fn openStream(h: *Hub, sid: []const u8, bid: []const u8, t: *Terminal) error{ OutOfMemory, Canceled, NoSnapshot, StreamFailed }!Stream {
+    /// A new mirror following a new data stream, optionally observed by `obs`.
+    fn openStream(h: *Hub, sid: []const u8, bid: []const u8, obs: ?rex.mirror.Observer) error{ OutOfMemory, Canceled, NoSnapshot, StreamFailed }!Stream {
         const m = try Mirror.initPending(h.gpa, h.io);
         errdefer m.deinit();
-        m.setObserver(t.observer());
+        if (obs) |o| m.setObserver(o);
         // Opening the stream can fail in some forty ways (the socket, the upgrade, Rex's ticket): to
         // a page they are one, "the terminal's output could not be reached"; the log keeps which.
         const d = Data.openTerminal(h.gpa, h.io, h.ctl, sid, bid, m.sink()) catch |e| {
@@ -1498,7 +1514,64 @@ pub const Hub = struct {
         v.mu.lockUncancelable(h.io);
         v.needs_redraw = false;
         v.mu.unlock(h.io);
-        try h.redrawInto(v, t, true);
+        h.redrawInto(v, t, true) catch |e| switch (e) {
+            // Keep the terminal open and subscribed when the initial redraw exceeds the byte
+            // budget so the browser can still send `fit` to resize it down (L7).
+            error.RedrawTooLarge => try h.subscribeWithoutRedraw(v, t),
+            else => return e,
+        };
+    }
+
+    fn subscribeWithoutRedraw(h: *Hub, v: *Viewer, t: *Terminal) Allocator.Error!void {
+        const gpa = h.gpa;
+        t.tmu.lockUncancelable(h.io);
+        defer t.tmu.unlock(h.io);
+        const m = t.mirror;
+        m.mu.lockUncancelable(h.io);
+        defer m.mu.unlock(h.io);
+        const cols: u16, const rows: u16, const history_rows: usize = if (m.emu) |*e| blk: {
+            const primary = e.term.screens.get(.primary);
+            const total = if (primary) |p| p.pages.total_rows else 0;
+            break :blk .{ e.term.cols, e.term.rows, if (total > e.term.rows) total - e.term.rows else 0 };
+        } else .{ 0, 0, 0 };
+        const opened = try std.json.Stringify.valueAlloc(gpa, .{
+            .t = "opened",
+            .session = t.session_id,
+            .block = t.block_id,
+            .cols = cols,
+            .rows = rows,
+            .history_rows = history_rows,
+            .history_max = max_redraw_history_rows,
+            .owner = m.owner,
+            .exited = m.exit_code,
+        }, .{});
+        var queued = false;
+        defer if (!queued) gpa.free(opened);
+        const theme = if (m.theme) |*th| try themeFrame(gpa, th) else null;
+        defer if (!queued) if (theme) |x| gpa.free(x);
+        const notice = try gpa.dupe(u8, "{\"t\":\"notice\",\"msg\":\"the terminal is too large to show; resize or tap Fit\"}");
+        defer if (!queued) gpa.free(notice);
+
+        t.vmu.lockUncancelable(h.io);
+        defer t.vmu.unlock(h.io);
+        v.mu.lockUncancelable(h.io);
+        defer v.mu.unlock(h.io);
+        if (v.term != t) return;
+        var present = false;
+        for (t.viewers.items) |x| if (x == v) {
+            present = true;
+        };
+        if (!present) try t.viewers.append(gpa, v);
+        v.dropScreenLocked();
+        try v.reserveLocked(3);
+        v.frames.appendAssumeCapacity(.{ .binary = false, .data = opened, .kind = .opened });
+        if (theme) |x| v.frames.appendAssumeCapacity(.{ .binary = false, .data = x, .kind = .theme });
+        v.frames.appendAssumeCapacity(.{ .binary = false, .data = notice, .kind = .reply });
+        v.text_frames += 1;
+        v.text_bytes += notice.len;
+        queued = true;
+        v.needs_redraw = false;
+        v.wake.set(h.io);
     }
 
     /// Build a redraw for `v` from `t`'s mirror and, atomically with the mirror's live output,
@@ -1684,6 +1757,7 @@ pub const Hub = struct {
         const Blk = struct { id: []const u8, label: []const u8, flavor: ?[]const u8, owner: ?[]const u8, window: ?[]const u8, placement: []const u8 };
         const Ses = struct { id: []const u8, label: []const u8, blocks: []Blk };
         var out: std.ArrayList(Ses) = .empty;
+        var live_sessions: std.StringHashMapUnmanaged(void) = .empty;
         var known: Known = .{ .arena = std.heap.ArenaAllocator.init(gpa) };
         var keep_known = false;
         defer if (!keep_known) known.arena.deinit();
@@ -1695,6 +1769,8 @@ pub const Hub = struct {
             var sessions = try api.sessions();
             defer sessions.deinit();
             for (sessions.value) |s| {
+                const sid_copy = try arena.dupe(u8, s.session_id);
+                try live_sessions.put(arena, sid_copy, {});
                 var blocks = api.blocks(s.session_id) catch {
                     // A session that just went away, or one that failed to answer: keep its
                     // terminals until a tree says which blocks it has.
@@ -1720,7 +1796,7 @@ pub const Hub = struct {
                     };
                     try known.keys.put(ka, try ka.print("{s}|{s}", .{ s.session_id, b.block_id }), {});
                 }
-                try out.append(arena, .{ .id = try arena.dupe(u8, s.session_id), .label = try arena.dupe(u8, s.label), .blocks = bl[0..n] });
+                try out.append(arena, .{ .id = sid_copy, .label = try arena.dupe(u8, s.label), .blocks = bl[0..n] });
             }
         }
 
@@ -1729,26 +1805,44 @@ pub const Hub = struct {
             .observe_only = h.cfg.observe_only,
             .sessions = out.items,
         }, .{});
-        const shared = gpa.create(SharedText) catch |e| {
+        var shared: ?*SharedText = gpa.create(SharedText) catch |e| {
             gpa.free(text);
             return e;
         };
-        shared.* = .{ .bytes = text };
+        defer if (shared) |sh| sh.release(gpa);
+        shared.?.* = .{ .bytes = text };
         h.mu.lockUncancelable(h.io);
         defer h.mu.unlock(h.io);
-        if (h.tree) |old| old.release(gpa);
-        h.tree = shared;
-        h.tree_gen += 1;
+        const changed = h.tree == null or !std.mem.eql(u8, h.tree.?.bytes, text);
+        if (changed) {
+            if (h.tree) |old| old.release(gpa);
+            h.tree = shared;
+            shared = null;
+            h.tree_gen += 1;
+        }
         if (h.known) |*old| old.arena.deinit();
         h.known = known;
         keep_known = true;
+        // Prune attached sessions that no longer exist in Rex.
+        {
+            var stale: std.ArrayList([]const u8) = .empty;
+            var ai = h.attached.keyIterator();
+            while (ai.next()) |k| {
+                if (!live_sessions.contains(k.*)) stale.append(arena, k.*) catch break;
+            }
+            for (stale.items) |sid| {
+                if (h.attached.fetchRemove(sid)) |kv| gpa.free(kv.key);
+            }
+        }
         h.alerts.prune(gpa, &h.known.?.keys);
         h.tree_dirty = false;
-        for (h.viewers.items) |v| {
-            v.push(.tree, text);
-            v.mu.lockUncancelable(h.io);
-            v.tree_gen = h.tree_gen;
-            v.mu.unlock(h.io);
+        if (changed) {
+            for (h.viewers.items) |v| {
+                v.push(.tree, text);
+                v.mu.lockUncancelable(h.io);
+                v.tree_gen = h.tree_gen;
+                v.mu.unlock(h.io);
+            }
         }
     }
 
@@ -1788,9 +1882,17 @@ pub const Hub = struct {
             if (h.isClosing()) return;
             const ev = h.ctl.nextEvent(@intCast(std.math.clamp(wait_ms, 0, supervisor_idle_ms))) catch return;
             _ = h.supervisor_rounds.fetchAdd(1, .monotonic);
-            if (ev) |e| {
-                defer e.deinit(h.gpa);
-                h.onEvent(e);
+            if (ev) |first| {
+                defer first.deinit(h.gpa);
+                h.onEvent(first);
+                // Drain a small batch of already-queued events before refreshing the tree so a
+                // burst of Rex events coalesces into one refresh.
+                var drained: u32 = 1;
+                while (drained < 64 and !h.isClosing()) : (drained += 1) {
+                    const more = (h.ctl.nextEvent(0) catch return) orelse break;
+                    defer more.deinit(h.gpa);
+                    h.onEvent(more);
+                }
             }
             if (h.isClosing()) return;
             // The next thing due: a restart, or a tree read held back by `tree_gap_ms`.
@@ -1842,8 +1944,8 @@ pub const Hub = struct {
                 h.markTreeDirty();
             },
             .server => |s| {
-                const ty = eventType(h.gpa, s.json) orelse return;
-                defer h.gpa.free(ty);
+                var ty_buf: [64]u8 = undefined;
+                const ty = eventTypeBuf(h.gpa, s.json, &ty_buf) orelse return;
                 if (std.mem.eql(u8, ty, "block_event")) {
                     h.handleAlert(s.json);
                     return;
@@ -1950,21 +2052,29 @@ pub const Hub = struct {
     /// Needs no memory past the tree.
     fn dropGoneTerminals(h: *Hub) void {
         h.refreshTree() catch return;
+        var detached: [64]u64 = undefined;
+        var detached_n: usize = 0;
         h.mu.lockUncancelable(h.io);
-        const dead = h.closeGoneLocked();
+        const dead = h.closeGoneLockedWith(&detached, &detached_n);
         h.mu.unlock(h.io);
+        for (detached[0..detached_n]) |id| h.xfers.revokeViewerUploads(id);
         h.destroyList(dead);
     }
 
     /// Caller holds `mu`. Close every terminal the last tree does not have; returns those the caller
     /// destroys after releasing `mu`.
     fn closeGoneLocked(h: *Hub) ?*Terminal {
+        var n: usize = 0;
+        return h.closeGoneLockedWith(&.{}, &n);
+    }
+
+    fn closeGoneLockedWith(h: *Hub, detached: []u64, detached_n: *usize) ?*Terminal {
         assert(lockHeld(&h.mu));
         const known = if (h.known) |*k| k else return null;
         var dead: ?*Terminal = null;
         // One at a time: closing takes a terminal out of `terminals`, which must not change while it
         // is iterated.
-        while (h.goneLocked(known)) |t| if (h.closeTerminalLocked(t)) {
+        while (h.goneLocked(known)) |t| if (h.closeTerminalLockedWith(t, detached, detached_n)) {
             assert(t.link == null); // on no other list
             t.link = dead;
             dead = t;
@@ -2002,6 +2112,11 @@ pub const Hub = struct {
     /// left and the caller must destroy `t` after releasing `mu`; otherwise the last task holding
     /// it does. Never allocates: every viewer of `t` is told `closed` (see `Viewer.closed_frame`).
     fn closeTerminalLocked(h: *Hub, t: *Terminal) bool {
+        var n: usize = 0;
+        return h.closeTerminalLockedWith(t, &.{}, &n);
+    }
+
+    fn closeTerminalLockedWith(h: *Hub, t: *Terminal, detached: []u64, detached_n: *usize) bool {
         assert(lockHeld(&h.mu));
         h.unregisterLocked(t);
         // Detach every viewer and empty the list in one step under `vmu`: a subscribe in progress
@@ -2012,6 +2127,11 @@ pub const Hub = struct {
             defer v.mu.unlock(h.io);
             if (v.term != t) continue;
             v.term = null;
+            v.view_gen +%= 1;
+            if (detached_n.* < detached.len) {
+                detached[detached_n.*] = v.id;
+                detached_n.* += 1;
+            }
             v.queueClosedLocked();
             assert(t.refs > 0);
             t.refs -= 1;
@@ -2029,6 +2149,8 @@ pub const Hub = struct {
         // Lists linked through `Terminal.link`: no memory needed, so no terminal is skipped or leaked.
         var todo: ?*Terminal = null;
         var dead: ?*Terminal = null;
+        var detached: [64]u64 = undefined;
+        var detached_n: usize = 0;
         const now = std.Io.Clock.awake.now(h.io).toMilliseconds();
         {
             h.mu.lockUncancelable(h.io);
@@ -2048,7 +2170,7 @@ pub const Hub = struct {
                 t.link = null;
                 const why: rex.data.End = @fromBackingInt(@intCast(t.ended.load(.acquire) - 1));
                 if (why == .block_closed) {
-                    if (h.closeTerminalLocked(t)) {
+                    if (h.closeTerminalLockedWith(t, &detached, &detached_n)) {
                         t.link = dead;
                         dead = t;
                     }
@@ -2064,6 +2186,7 @@ pub const Hub = struct {
                 todo = t;
             }
         }
+        for (detached[0..detached_n]) |id| h.xfers.revokeViewerUploads(id);
         h.destroyList(dead);
         while (todo) |t| {
             todo = t.link;
@@ -2093,7 +2216,7 @@ pub const Hub = struct {
         try h.ensureAttached(t.session_id);
         // Taken now, so an end of the new stream that comes while it opens is not lost.
         const code = t.ended.swap(0, .acq_rel);
-        const live = h.openStream(t.session_id, t.block_id, t) catch |e| {
+        const live = h.openStream(t.session_id, t.block_id, null) catch |e| {
             // Still to do; unless the new stream already said why it ended.
             _ = t.ended.cmpxchgStrong(0, code, .acq_rel, .acquire);
             return e;
@@ -2111,8 +2234,11 @@ pub const Hub = struct {
         t.tmu.lockUncancelable(h.io);
         const old_m = t.mirror;
         const old_d = t.data;
+        old_m.setObserver(null);
         t.mirror = live.mirror;
         t.data = live.data;
+        live.mirror.setObserver(t.observer());
+        if (live.mirror.endReason()) |why| Terminal.onEnded(t, why);
         t.tmu.unlock(h.io);
         old_d.close();
         old_m.deinit();
@@ -2898,8 +3024,16 @@ test "hub: a viewer that already has the current tree is not sent another copy" 
     const queued = v.frames.items.len - v.head;
     v.mu.unlock(testing.io);
     try testing.expectEqual(@as(usize, 0), queued);
+    // An unchanged refresh skips broadcasting a duplicate tree (L6).
     try hs.hub.refreshTree();
-    (try waitFrame(v, isTree)).?.deinit(testing.allocator); // a new tree is sent once
+    v.mu.lockUncancelable(testing.io);
+    const after_same = v.frames.items.len - v.head;
+    v.mu.unlock(testing.io);
+    try testing.expectEqual(@as(usize, 0), after_same);
+    // Once the tree changes, viewers receive the new tree once.
+    _ = try hs.f.createSession("rweb-test-tree-change");
+    try hs.hub.refreshTree();
+    (try waitFrame(v, isTree)).?.deinit(testing.allocator);
 }
 
 test "hub: a second Copy before the first is sent is refused before any work" {

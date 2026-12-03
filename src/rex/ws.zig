@@ -184,8 +184,11 @@ pub fn parseHeader(bytes: []const u8, max_len: u64) ParseError!Header {
         if (len >> 63 != 0) return error.Protocol;
         n = 10;
     }
-    if (op.isControl() and (!fin or len > 125)) return error.BadControl;
-    if (len > max_len) return error.TooLarge;
+    if (op.isControl()) {
+        if (!fin or len > 125) return error.BadControl;
+    } else if (len > max_len) {
+        return error.TooLarge;
+    }
     var mask: [4]u8 = .{ 0, 0, 0, 0 };
     if (masked) {
         if (bytes.len < n + 4) return error.NeedMore;
@@ -597,18 +600,36 @@ pub const Conn = struct {
         const expected = acceptKey(&key);
         const r = c.in();
         const status = try r.takeDelimiterInclusive('\n');
-        if (std.mem.indexOf(u8, status, " 101 ") == null) return error.UpgradeRefused;
+        if (!std.mem.startsWith(u8, status, "HTTP/1.1 101 ")) return error.UpgradeRefused;
         var accepted = false;
+        var accept_count: usize = 0;
+        var proto_ok = subprotocol == null;
+        var proto_count: usize = 0;
+        var lines: usize = 0;
         while (true) {
             const line = std.mem.trimEnd(u8, try r.takeDelimiterInclusive('\n'), "\r\n");
             if (line.len == 0) break;
+            lines += 1;
+            if (lines > 64) return error.UpgradeRefused;
             const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
             const name = line[0..colon];
             const value = std.mem.trim(u8, line[colon + 1 ..], " \t");
-            if (std.ascii.eqlIgnoreCase(name, "sec-websocket-accept") and std.mem.eql(u8, value, &expected))
-                accepted = true;
+            if (std.ascii.eqlIgnoreCase(name, "sec-websocket-accept")) {
+                accept_count += 1;
+                if (std.mem.eql(u8, value, &expected)) accepted = true;
+            } else if (std.ascii.eqlIgnoreCase(name, "sec-websocket-protocol")) {
+                proto_count += 1;
+                if (subprotocol) |sp| {
+                    if (std.mem.eql(u8, value, sp)) proto_ok = true;
+                }
+            }
         }
-        if (!accepted) return error.BadAccept;
+        if (accept_count != 1 or !accepted) return error.BadAccept;
+        if (subprotocol != null) {
+            if (proto_count != 1 or !proto_ok) return error.BadSubprotocol;
+        } else if (proto_count != 0) {
+            return error.BadSubprotocol;
+        }
         return c;
     }
 
@@ -788,8 +809,6 @@ pub const Conn = struct {
         var msg_op: ?Opcode = null;
         var frames: u32 = 0;
         while (true) {
-            frames += 1;
-            if (frames > max_frames_per_message) return error.Protocol; // a message made of endless empty fragments
             // The longest header is 14 bytes; peek progressively.
             var h: Header = undefined;
             var want: usize = 2;
@@ -811,6 +830,10 @@ pub const Conn = struct {
             r.toss(h.size);
             const len: usize = @intCast(h.len);
             const op = h.opcode;
+            if (!op.isControl()) {
+                frames += 1;
+                if (frames > max_frames_per_message) return error.Protocol; // a message made of endless empty fragments
+            }
             if (op == .continuation and msg_op == null) return error.Protocol;
             if ((op == .text or op == .binary) and msg_op != null) return error.Protocol;
 
@@ -847,7 +870,9 @@ pub const Conn = struct {
                 else => msg_op = op,
             }
             if (h.fin) {
-                return msg_op.?;
+                const final_op = msg_op.?;
+                if (final_op == .text and !std.unicode.utf8ValidateSlice(buf.items)) return error.InvalidUtf8;
+                return final_op;
             }
         }
     }
@@ -1388,4 +1413,45 @@ test "writeFrame: timed writes share one deadline watcher per connection" {
     // Untimed writes start none.
     try p.server.writeFrame(.text, "back");
     try std.testing.expectEqual(@as(u32, 0), p.server.watch_starts);
+}
+
+test "round 8: control frames do not trip max_frames_per_message or max_len, and text validates UTF-8" {
+    const gpa = std.testing.allocator;
+    // More than max_frames_per_message pings before a text frame must succeed (L3).
+    var stream: std.ArrayList(u8) = .empty;
+    defer stream.deinit(gpa);
+    const ping = try maskedFrame(gpa, 0x9, true, "p");
+    defer gpa.free(ping);
+    for (0..max_frames_per_message + 10) |_| try stream.appendSlice(gpa, ping);
+    const msg = try maskedFrame(gpa, 0x1, true, "ok");
+    defer gpa.free(msg);
+    try stream.appendSlice(gpa, msg);
+
+    var sink: std.Io.Writer.Allocating = .init(gpa);
+    defer sink.deinit();
+    var r: std.Io.Reader = undefined;
+    var c = memConn(stream.items, &sink.writer, &r, false);
+    c.control_limit = max_frames_per_message + 100;
+    const m = try c.readMessage(gpa);
+    defer gpa.free(m.data);
+    try std.testing.expectEqual(Opcode.text, m.opcode);
+    try std.testing.expectEqualStrings("ok", m.data);
+
+    // Control frame payload <= 125 bytes is exempt from remaining data max_len.
+    try std.testing.expectEqual(@as(u64, 4), (try parseHeader(&.{ 0x89, 0x04 }, 0)).len);
+    try std.testing.expectError(error.TooLarge, parseHeader(&.{ 0x81, 0x04 }, 0));
+
+    // Invalid UTF-8 in a text frame returns error.InvalidUtf8; binary accepts arbitrary bytes.
+    const bad_txt = try maskedFrame(gpa, 0x1, true, &.{ 0xff, 0xfe });
+    defer gpa.free(bad_txt);
+    var c_bad = memConn(bad_txt, &sink.writer, &r, false);
+    try std.testing.expectError(error.InvalidUtf8, c_bad.readMessage(gpa));
+
+    const bin = try maskedFrame(gpa, 0x2, true, &.{ 0xff, 0xfe });
+    defer gpa.free(bin);
+    var c_bin = memConn(bin, &sink.writer, &r, false);
+    const mb = try c_bin.readMessage(gpa);
+    defer gpa.free(mb.data);
+    try std.testing.expectEqual(Opcode.binary, mb.opcode);
+    try std.testing.expectEqualSlices(u8, &.{ 0xff, 0xfe }, mb.data);
 }

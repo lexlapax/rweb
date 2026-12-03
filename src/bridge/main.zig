@@ -86,6 +86,7 @@ comptime {
 var held: ?struct { bound: *server.Bound, io: Io } = null;
 
 fn releaseListener() void {
+    if (comptime builtin.os.tag != .windows) StopSocket.dir_fd = -1;
     if (held) |h| h.bound.deinit(h.io);
     held = null;
 }
@@ -186,6 +187,7 @@ pub fn main(init: std.process.Init) !void {
     var listen_problem: xfer.Problem = .{};
     var bound = server.bind(gpa, io, listen, &listen_problem) catch |e| listenFailed(listen, e, &listen_problem, parsed.command, argv);
     held = .{ .bound = &bound, .io = io };
+    defer releaseListener();
     handleStopSignals(&bound);
 
     const secrets = try readSecrets(arena, io, parsed);
@@ -298,7 +300,7 @@ fn commandLine(init: std.process.Init, arena: std.mem.Allocator) !struct { argv:
                 std.process.exit(2);
             },
             else => {
-                if (diag.arg.len > 0) say("rweb: {s}: {s}\n", .{ diag.arg, cli.explainArg(e, diag.arg) }) else say("rweb: {s}\n", .{cli.explain(e)});
+                if (diag.arg.len > 0) say("rweb: {f}: {s}\n", .{ xfer.Clean{ .s = diag.arg }, cli.explainArg(e, diag.arg) }) else say("rweb: {s}\n", .{cli.explain(e)});
                 say("rweb: `rweb help` lists every option\n", .{});
                 std.process.exit(2);
             },
@@ -935,6 +937,7 @@ pub fn readSecretFile(arena: std.mem.Allocator, io: Io, path: []const u8, min_le
     const raw = try xfer.readPrivateFile(arena, io, path, 4096, problem);
     const text = std.mem.trim(u8, raw, " \t\r\n");
     if (text.len < min_len) return error.TooShort;
+    if (text.len > cli.max_token_len) return error.TooLong;
     if (path_safe and !cli.isSafeSecret(text)) return error.BadCharacters;
     return text;
 }

@@ -143,8 +143,9 @@ pub const Parsed = struct {
 
 pub const PeerUid = union(enum) { uid: u32, self };
 
-/// The shortest token accepted, from `--token` or `--token-file`.
+/// The shortest and longest tokens accepted, from `--token` or `--token-file`.
 pub const min_token_len = 32;
+pub const max_token_len = 256;
 
 /// Whether a secret holds only characters that are safe in a URL path, a query and a cookie:
 /// letters, digits, `-` and `_` (so no CR or LF can reach a header).
@@ -207,7 +208,7 @@ pub fn explain(e: Error) []const u8 {
         error.NeedBackendSecret => "an owner rule on a TCP port needs --backend-secret-file PATH: without it any program on this machine can send your Tailscale identity. `rweb tailscale` sets this up on macOS and Windows",
         error.BadAddress => "takes an IP address (this node's Tailscale address, from `tailscale ip`)",
         error.NeedAllowHost => "--owner needs --allow-host NAME (this node's DNS name, repeatable): without it a page on any host name, a rebound DNS name included, reaches the bridge with the owner's identity. --owner-from-tailscale adds this node's name itself",
-        error.BadToken => "must be at least 32 characters of letters, digits, - and _; better, use `rweb ssh`, which makes a token file",
+        error.BadToken => "must be 32 to 256 characters of letters, digits, - and _; better, use `rweb ssh`, which makes a token file",
         error.NotAbsolute => "this option takes an absolute path (starting with / on Linux/macOS, or a drive letter such as C:\\ on Windows)",
         error.TwoTokens => "give either --token or --token-file, not both",
         error.TwoOwners => "give either --owner or --owner-from-tailscale, not both",
@@ -333,14 +334,18 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
         } else if (eql(u8, a, "--token")) {
             const v = try value(args, &i);
             // The same rules as a token file: it reaches a cookie and a URL, so no CR, LF or space.
-            if (v.len < min_token_len or !isSafeSecret(v)) return error.BadToken;
+            if (v.len < min_token_len or v.len > max_token_len or !isSafeSecret(v)) return error.BadToken;
             p.token = v;
         } else if (eql(u8, a, "--token-file")) {
-            p.token_file = try value(args, &i);
+            const v = try value(args, &i);
+            if (!isAbsoluteFor(env.os, v)) return error.NotAbsolute;
+            p.token_file = v;
         } else if (eql(u8, a, "--allow-host")) {
             try hosts.append(arena, try value(args, &i));
         } else if (eql(u8, a, "--backend-secret-file")) {
-            p.backend_secret_file = try value(args, &i);
+            const v = try value(args, &i);
+            if (!isAbsoluteFor(env.os, v)) return error.NotAbsolute;
+            p.backend_secret_file = v;
         } else if (eql(u8, a, "--allow-forgeable-loopback-identity")) {
             p.allow_forgeable_loopback_identity = true;
         } else if (eql(u8, a, "--enable-file-transfer")) {
@@ -365,7 +370,9 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
             const v = try value(args, &i);
             if (eql(u8, v, "self")) try uids.append(arena, .self) else try uids.append(arena, .{ .uid = std.fmt.parseInt(u32, v, 10) catch return error.BadNumber });
         } else if (eql(u8, a, "--rex-socket")) {
-            p.rex_socket = try value(args, &i);
+            const v = try value(args, &i);
+            if (!isRexSocketFor(env.os, v)) return error.NotAbsolute;
+            p.rex_socket = v;
         } else if (eql(u8, a, "--tailscale")) {
             p.tailscale = try value(args, &i);
             if (!isAbsoluteFor(env.os, p.tailscale.?)) return error.NotAbsolute;
@@ -468,6 +475,11 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
 
 fn isAbsoluteFor(os: std.Target.Os.Tag, path: []const u8) bool {
     if (os == .windows) return win_sec.isWindowsAbsPath(path);
+    return path.len > 0 and path[0] == '/';
+}
+
+fn isRexSocketFor(os: std.Target.Os.Tag, path: []const u8) bool {
+    if (os == .windows) return std.mem.startsWith(u8, path, "\\\\.\\pipe\\") or std.mem.startsWith(u8, path, "npipe://");
     return path.len > 0 and path[0] == '/';
 }
 
@@ -849,4 +861,14 @@ test "cli: Windows tailscale and ssh layouts, absolute paths and unix refusal" {
     try testing.expectEqualStrings("C:\\Program Files\\Tailscale\\tailscale.exe", xfer_p.tailscale.?);
     try testing.expectError(error.NotAbsolute, parseEnv(a, &.{ "tailscale", "--enable-file-transfer", "--upload-dir", "/tmp/up" }, win_env, &d));
     try testing.expectError(error.UnixListenerUnsupported, parseEnv(a, &.{ "--listen-unix", "C:\\tmp\\b.sock", "--token-file", "C:\\tmp\\t" }, win_env, &d));
+    // Relative secret files and invalid Rex socket paths are refused on both POSIX and Windows.
+    try testing.expectError(error.NotAbsolute, parseT(&.{ "--listen-tcp", "0", "--token-file", "rel/token" }));
+    try testing.expectError(error.NotAbsolute, parseT(&.{ "--listen-tcp", "7695", "--owner-from-tailscale", "--backend-secret-file", "rel/secret" }));
+    try testing.expectError(error.NotAbsolute, parseT(&.{ "--listen-tcp", "0", "--rex-socket", "rel/server.sock" }));
+    try testing.expectError(error.NotAbsolute, parseEnv(a, &.{ "--listen-tcp", "0", "--token-file", "rel\\token" }, win_env, &d));
+    try testing.expectError(error.NotAbsolute, parseEnv(a, &.{ "--listen-tcp", "0", "--rex-socket", "C:\\tmp\\server.sock" }, win_env, &d));
+    _ = try parseEnv(a, &.{ "--listen-tcp", "0", "--rex-socket", "\\\\.\\pipe\\rex-S-1-5-21" }, win_env, &d);
+    // Overlong --token is refused.
+    const overlong: [max_token_len + 1]u8 = @splat('a');
+    try testing.expectError(error.BadToken, parseT(&.{ "--listen-tcp", "0", "--token", &overlong }));
 }

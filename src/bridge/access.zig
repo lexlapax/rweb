@@ -144,9 +144,16 @@ pub fn decideLoginPage(cfg: Config, request: Request) Decision {
 /// The token a request presents, from the header, the query or the cookie, in that order (the
 /// order `checkToken` reads them in); null when it presents none.
 pub fn presentedToken(request: Request) ?[]const u8 {
-    return request.header("rweb-token") orelse request.query_token orelse
-        cookieValue(request.header("cookie") orelse "", "rweb-token");
+    if (request.header("rweb-token") orelse request.query_token) |t| return t;
+    for (request.headers) |h| {
+        if (!std.ascii.eqlIgnoreCase(h.name, "cookie")) continue;
+        if (cookieValue(h.value, "rweb-token")) |v| return v;
+    }
+    return null;
 }
+
+/// Most `rweb-token` cookie values compared in one request.
+pub const max_cookie_token_checks: usize = 4;
 
 /// What a request's token says, in token mode.
 pub const TokenCheck = enum {
@@ -157,8 +164,9 @@ pub const TokenCheck = enum {
     missing,
     /// A wrong token in the header or the query: a guess, which the server counts.
     wrong,
-    /// Only a cookie, and none of its `rweb-token` values is right. Not a guess: a page on another
-    /// port of the same host can set a cookie for this one, so a wrong cookie is never counted.
+    /// Only a cookie, and none of its checked `rweb-token` values is right. The server tracks wrong
+    /// cookies on non-login paths under a separate budget so planted cookies on `/` do not lock the
+    /// owner out while cookie guessing cannot run unthrottled.
     wrong_cookie,
     /// A token in the header or the query sent by a page of another origin: refused without being
     /// compared or counted (no page elsewhere has any business sending one).
@@ -166,7 +174,7 @@ pub const TokenCheck = enum {
 };
 
 /// The token, in constant time: the header's or the query's when there is one (from this origin
-/// only), else any `rweb-token` cookie.
+/// only), else up to `max_cookie_token_checks` `rweb-token` cookies across all `Cookie` headers.
 pub fn checkToken(cfg: Config, request: Request) TokenCheck {
     const want = cfg.token orelse return .none;
     if (request.header("rweb-token") orelse request.query_token) |got| {
@@ -175,13 +183,20 @@ pub fn checkToken(cfg: Config, request: Request) TokenCheck {
     }
     var any = false;
     var right = false;
-    var it = std.mem.tokenizeAny(u8, request.header("cookie") orelse "", "; ");
-    while (it.next()) |kv| {
-        const eq = std.mem.indexOfScalar(u8, kv, '=') orelse continue;
-        if (!std.mem.eql(u8, kv[0..eq], "rweb-token")) continue;
-        any = true;
-        // Every value is compared: a cookie planted beside the right one must not hide it.
-        if (constantTimeEql(want, kv[eq + 1 ..])) right = true;
+    var checked: usize = 0;
+    for (request.headers) |h| {
+        if (!std.ascii.eqlIgnoreCase(h.name, "cookie")) continue;
+        var it = std.mem.tokenizeAny(u8, h.value, "; ");
+        while (it.next()) |kv| {
+            const eq = std.mem.indexOfScalar(u8, kv, '=') orelse continue;
+            if (!std.mem.eql(u8, kv[0..eq], "rweb-token")) continue;
+            any = true;
+            if (checked >= max_cookie_token_checks) continue;
+            checked += 1;
+            // Up to `max_cookie_token_checks` values are compared so a planted cookie beside the
+            // right one does not hide it while one request cannot pack hundreds of guesses.
+            if (constantTimeEql(want, kv[eq + 1 ..])) right = true;
+        }
     }
     if (right) return .right;
     return if (any) .wrong_cookie else .missing;
@@ -263,6 +278,7 @@ pub fn decideAllButToken(cfg: Config, request: Request) Decision {
         while (it.next()) |addr| {
             seen = true;
             const a = parseAddress(addr) orelse return .{ .deny = .bad_forwarded_for };
+            if (isLoopbackOrLinkLocal(a)) return .{ .deny = .own_address };
             for (cfg.own_addresses) |own| if (sameAddress(a, own)) return .{ .deny = .own_address };
         }
         if (!seen) return .{ .deny = .bad_forwarded_for };
@@ -282,6 +298,19 @@ pub fn decideAllButToken(cfg: Config, request: Request) Decision {
     return .allow;
 }
 
+/// Loopback (`127.0.0.0/8`, `::1`) or link-local (`169.254.0.0/16`, `fe80::/10`): always local to
+/// this host (or its direct link) and never a remote Tailscale peer.
+pub fn isLoopbackOrLinkLocal(a: Ip) bool {
+    return switch (a) {
+        .v4 => |b| b[0] == 127 or (b[0] == 169 and b[1] == 254),
+        .v6 => |b| blk: {
+            if (std.mem.allEqual(u8, b[0..15], 0) and b[15] == 1) break :blk true;
+            if (b[0] == 0xfe and (b[1] & 0xc0) == 0x80) break :blk true;
+            break :blk false;
+        },
+    };
+}
+
 /// Headers whose single value the decision relies on. Two of them cannot both be the proxy's.
 const single_headers = [_][]const u8{
     "host",
@@ -292,6 +321,9 @@ const single_headers = [_][]const u8{
     "rweb-token",
     "x-forwarded-proto",
     "sec-fetch-site",
+    "upgrade",
+    "sec-websocket-key",
+    "sec-websocket-version",
 };
 
 fn duplicatedSecurityHeader(headers: []const Header) bool {
@@ -877,4 +909,44 @@ test "round 7: a page of another scheme or port is refused on every path that ch
     try testing.expect(hostAllowed(&.{"localhost:80"}, "localhost", .http));
     try testing.expect(!hostAllowed(&.{"box:443"}, "box:4430", .https));
     try testing.expect(!hostAllowed(&.{"box"}, "box:x", .https));
+}
+
+test "round 8: multiple Cookie headers, cookie check cap, loopback/link-local XFF, duplicate WS headers" {
+    const cfg: Config = .{ .token = "tok123" };
+    // Token in a second Cookie header is still found.
+    const two_hdrs = [_]Header{
+        .{ .name = "Cookie", .value = "a=1; rweb-token=wrong1" },
+        .{ .name = "Cookie", .value = "rweb-token=tok123" },
+    };
+    try testing.expectEqual(TokenCheck.right, checkToken(cfg, req(&two_hdrs)));
+    try testing.expectEqualStrings("wrong1", presentedToken(req(&two_hdrs)).?);
+    const second_only = [_]Header{
+        .{ .name = "Cookie", .value = "a=1" },
+        .{ .name = "Cookie", .value = "rweb-token=tok123" },
+    };
+    try testing.expectEqualStrings("tok123", presentedToken(req(&second_only)).?);
+
+    // At most max_cookie_token_checks (4) rweb-token cookie values are compared per request.
+    const within = [_]Header{.{ .name = "Cookie", .value = "rweb-token=1; rweb-token=2; rweb-token=3; rweb-token=tok123" }};
+    try testing.expectEqual(TokenCheck.right, checkToken(cfg, req(&within)));
+    const past_cap = [_]Header{.{ .name = "Cookie", .value = "rweb-token=1; rweb-token=2; rweb-token=3; rweb-token=4; rweb-token=tok123" }};
+    try testing.expectEqual(TokenCheck.wrong_cookie, checkToken(cfg, req(&past_cap)));
+
+    // Loopback and link-local XFF addresses are refused as own_address when own-address protection is on.
+    const login = Header{ .name = "Tailscale-User-Login", .value = owner };
+    for ([_][]const u8{ "127.0.0.1", "127.0.0.2", "::ffff:127.0.0.1", "::1", "169.254.1.2", "fe80::1", "100.64.0.9, 127.0.0.1" }) |addr| {
+        const h = [_]Header{ login, .{ .name = "X-Forwarded-For", .value = addr } };
+        try expectDeny(.own_address, base_cfg, req(&h));
+    }
+
+    // Duplicated WebSocket upgrade headers are refused as ambiguous.
+    const xff = Header{ .name = "X-Forwarded-For", .value = "100.64.0.9" };
+    for ([_][2]Header{
+        .{ .{ .name = "Upgrade", .value = "websocket" }, .{ .name = "upgrade", .value = "h2c" } },
+        .{ .{ .name = "Sec-WebSocket-Key", .value = "a" }, .{ .name = "sec-websocket-key", .value = "b" } },
+        .{ .{ .name = "Sec-WebSocket-Version", .value = "13" }, .{ .name = "sec-websocket-version", .value = "8" } },
+    }) |pair| {
+        const h = [_]Header{ login, xff, pair[0], pair[1] };
+        try expectDeny(.ambiguous_header, base_cfg, req(&h));
+    }
 }
