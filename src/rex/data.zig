@@ -61,7 +61,7 @@ pub const Data = struct {
     resume_window_ms: u32,
     conn: ?*ws.Conn,
     /// The socket of a connection still in its handshake (a resume), so `close` can shut it.
-    connecting: ?Io.net.Stream = null,
+    connecting: ?ws.Stream = null,
     /// Guards `conn` and `connecting`, which the reader replaces when it resumes.
     conn_mu: Io.Mutex = .init,
     /// Longest wait for a connection's upgrade and WELCOME.
@@ -180,7 +180,7 @@ pub const Data = struct {
     /// `nonce` and `resume_window_ms` from the WELCOME.
     fn handshake(d: *Data, first: []const u8) !void {
         const io = d.io;
-        const stream = try ws.connect(io, d.socket_path, d.connector);
+        const stream = try ws.connect(d.gpa, io, d.socket_path, d.connector);
         // While the handshake runs, `close` can shut the socket. On failure it is unpublished
         // (and the watchdog stopped) before it is closed: defers run in reverse order.
         errdefer stream.close(io);
@@ -219,7 +219,7 @@ pub const Data = struct {
         d.conn_up_ms = Io.Clock.awake.now(d.io).toMilliseconds();
     }
 
-    fn setConnecting(d: *Data, stream: ?Io.net.Stream) error{Canceled}!void {
+    fn setConnecting(d: *Data, stream: ?ws.Stream) error{Canceled}!void {
         d.conn_mu.lockUncancelable(d.io);
         defer d.conn_mu.unlock(d.io);
         if (stream != null and d.closing.load(.acquire)) return error.Canceled;
@@ -540,7 +540,8 @@ test "data: after a server restart the stream needs restarting, and a new one wo
 
 test "live: stream a throwaway terminal on a real Rex (needs REX_SOCKET)" {
     const a = testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
     defer ctl.close();
@@ -570,7 +571,11 @@ test "live: stream a throwaway terminal on a real Rex (needs REX_SOCKET)" {
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
 
-    const wr = try a.print("{{\"session_id\":\"{s}\",\"block_id\":\"{s}\",\"args\":{{\"data\":\"echo rweb-live-$((6*7))\\n\"}}}}", .{ sid, bid });
+    const cmd = if (comptime @import("builtin").os.tag == .windows)
+        "Write-Output \\\"rweb-live-$(6*7)\\\"\\r"
+    else
+        "echo rweb-live-$((6*7))\\n";
+    const wr = try a.print("{{\"session_id\":\"{s}\",\"block_id\":\"{s}\",\"args\":{{\"data\":\"{s}\"}}}}", .{ sid, bid, cmd });
     defer a.free(wr);
     var w = try ctl.call("com.superlogical.terminal.write", wr);
     defer w.deinit();

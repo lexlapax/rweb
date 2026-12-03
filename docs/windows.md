@@ -40,25 +40,30 @@ API revision 31):
   (`ReleaseSafe`) with Zig `0.17.1` and `libghostty-vt` `vt-1.0.2`.
 - [x] Verify Rex `0.1.0-preview.27` (API revision 31) Windows local transport, `SECURITY_IDENTIFICATION`
   requirement, and `llms.txt` hash.
-- [ ] Run `windows-smoke-test` natively on Windows x64 and record the result.
+- [x] Run `rweb-windows-smoke-test.exe` natively on Windows x64 (`2/2` passed, exit 0).
 
 ### Phase W1 — Rex client library (`src/rex/`)
 
-- [ ] **Named-pipe stream transport (`src/rex/ws.zig`, `src/rex/control.zig`, `src/rex/data.zig`, `src/rex/transfer.zig`):**
-  abstract the underlying stream so `ws.Conn` and `Watchdog` work over both `Io.net.Stream` (sockets)
-  and Windows Named Pipes (`CreateFileW` with `FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT |
-  SECURITY_IDENTIFICATION`, overlapped read/write with `CancelIoEx` on watchdog timeout or `abort()`).
-- [ ] **Windows peer-SID verification:** after connecting to `\\.\pipe\rex-<SID>`, verify the pipe
-  server process belongs to the current user's SID (`GetNamedPipeServerProcessId` +
-  `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)` + `OpenProcessToken` + `GetTokenInformation(TokenUser)`
-  + `EqualSid`), failing closed with `error.WrongPeer` on mismatch or unreadable peer.
-- [ ] **Default pipe discovery helper:** derive current user SID (`ConvertSidToStringSidW` / formatting)
-  to construct `\\.\pipe\rex-<SID>`.
-- [ ] **Windows fake server (`src/rex/fake.zig`):** support Windows named pipes (or loopback +
-  dedicated named-pipe tests) so the `src/rex/` unit suite runs natively on Windows without a live Rex.
-- [ ] **Live Rex gate on Windows:** run `src/rex/` live tests against a real Windows Rex server using
-  disposable `rweb-test-` sessions (control hello/negotiation, PowerShell output, Unicode, input,
-  resize, reconnect, download stream) and close all throwaway sessions.
+- [x] **Named-pipe stream transport (`src/rex/pipe_win.zig`, `src/rex/ws.zig`, `src/rex/control.zig`, `src/rex/data.zig`, `src/rex/transfer.zig`):**
+  abstracted `ws.Stream` over `Io.net.Stream` and Windows Named Pipes (`CreateFileW` with
+  `FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`, overlapped read/write
+  with `SRWLOCK`-guarded handle lifetime + `CancelIoEx` on `shutdown()` so peers see immediate EOF
+  without discarding unread buffered data).
+- [x] **Windows peer-SID verification:** verifies `GetFileType == FILE_TYPE_PIPE` and matches
+  server process SID (`GetNamedPipeServerProcessId` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`
+  + `OpenProcessToken` + `GetTokenInformation(TokenUser)` + `EqualSid`) against the current user's
+  SID, failing closed with `error.WrongPeer`.
+- [x] **Default pipe discovery helper:** `pipe_win.defaultRexPipe` derives `\\.\pipe\rex-<SID>`
+  from the current process token SID; `normalizePipePath` converts `npipe:////./pipe/...`.
+- [x] **Windows fake server (`src/rex/fake.zig`):** `Fake.start` and `Silent.start` listen on
+  Windows Named Pipes (`PipeServer` with owner-only SDDL DACL `D:(A;;GA;;;OW)` and
+  `PIPE_REJECT_REMOTE_CLIENTS`) so the entire `src/rex/` unit suite exercises real named pipes.
+- [x] **Live Rex gate on Windows:** `test.exe` (`ReleaseSafe`, `REX_SOCKET=\\.\pipe\rex-<SID>`)
+  passed **137/139 tests (2 skipped, 0 failed)** on Windows 11 x64 against live Rex `0.1.0-preview.27`
+  (API revision 31, negotiated 24): control hello, session/block API, PowerShell output/Unicode/ANSI
+  mirror parity with Rex capture, ordered input queue, download stream and directory listing in
+  disposable `rweb-test-` sessions (all closed). Also replaced `sh -c` in `build.zig` `commitFile`
+  with pure-Zig `tools/gitcommit.zig`.
 
 ### Phase W2 — Bridge OS & security layer (`src/bridge/`)
 

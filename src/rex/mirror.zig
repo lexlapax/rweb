@@ -1141,7 +1141,8 @@ fn normalize(a: Allocator, text: []const u8) ![]u8 {
 
 test "live: the mirror agrees with Rex's own capture of a throwaway terminal (needs REX_SOCKET)" {
     const a = testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
     defer ctl.close();
@@ -1169,7 +1170,11 @@ test "live: the mirror agrees with Rex's own capture of a throwaway terminal (ne
     const d = try data.Data.openTerminal(a, testing.io, ctl, sid, bid, m.sink());
     defer d.close();
 
-    const wr = try a.print("{{\"session_id\":\"{s}\",\"block_id\":\"{s}\",\"args\":{{\"data\":\"printf 'plain \\\\033[31mred\\\\033[0m wide:\\\\xe4\\\\xb8\\\\xad e\\\\xcc\\\\x81\\\\n'; echo done-$((6*7))\\n\"}}}}", .{ sid, bid });
+    const cmd = if (comptime @import("builtin").os.tag == .windows)
+        "Write-Host \\\"plain $([char]27)[31mred$([char]27)[0m wide:$([char]0x4e2d) e$([char]0x0301)\\\"; Write-Output \\\"done-$(6*7)\\\"\\r"
+    else
+        "printf 'plain \\\\033[31mred\\\\033[0m wide:\\\\xe4\\\\xb8\\\\xad e\\\\xcc\\\\x81\\\\n'; echo done-$((6*7))\\n";
+    const wr = try a.print("{{\"session_id\":\"{s}\",\"block_id\":\"{s}\",\"args\":{{\"data\":\"{s}\"}}}}", .{ sid, bid, cmd });
     defer a.free(wr);
     var w = try ctl.call("com.superlogical.terminal.write", wr);
     w.deinit();
@@ -1205,12 +1210,15 @@ test "live: the mirror agrees with Rex's own capture of a throwaway terminal (ne
 
 test "live: recovery across a real Rex server restart (needs REX_SOCKET, REX_RESTART_OK=1, REX_RESTART_CMD)" {
     const a = testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     // Restarting ends every program in every session: only when the owner has said so.
-    const ok = std.testing.environ.getPosix("REX_RESTART_OK") orelse return error.SkipZigTest;
+    const ok = std.testing.environ.getAlloc(a, "REX_RESTART_OK") catch return error.SkipZigTest;
+    defer a.free(ok);
     if (!std.mem.eql(u8, ok, "1")) return error.SkipZigTest;
-    const cmd = std.testing.environ.getPosix("REX_RESTART_CMD") orelse return error.SkipZigTest;
+    const cmd = std.testing.environ.getAlloc(a, "REX_RESTART_CMD") catch return error.SkipZigTest;
+    defer a.free(cmd);
 
     const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
     defer ctl.close();

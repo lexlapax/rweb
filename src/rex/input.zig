@@ -529,7 +529,8 @@ test "input: through the control connection to the fake, the echo arrives in ord
 
 test "live: characters submitted one at a time reach a real shell in order (needs REX_SOCKET)" {
     const a = testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
     defer ctl.close();
@@ -564,7 +565,10 @@ test "live: characters submitted one at a time reach a real shell in order (need
     var n: u32 = 0;
     while (n < 10) : (n += 1) {
         var buf: [64]u8 = undefined;
-        const line = try std.fmt.bufPrint(&buf, "echo ord-$((1000+{d}))\n", .{n});
+        const line = if (comptime @import("builtin").os.tag == .windows)
+            try std.fmt.bufPrint(&buf, "Write-Output \"ord-$(1000+{d})\"\r", .{n})
+        else
+            try std.fmt.bufPrint(&buf, "echo ord-$((1000+{d}))\n", .{n});
         for (line) |c| try q.writeText(&.{c});
     }
     try q.flush(20000);

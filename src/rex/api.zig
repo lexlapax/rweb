@@ -473,7 +473,8 @@ test "api: sessions, create, rename, attach and destroy against the fake" {
 
 test "live: every typed call on a throwaway session, and what ownership does (needs REX_SOCKET)" {
     const a = testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
     defer ctl.close();
@@ -770,26 +771,27 @@ test "fake: downloads and listings are served only from the fake's own folder" {
     defer r.deinit(a);
     const root = r.f.files_root.?;
     // A file inside, a folder inside, and a file outside.
-    const inside = try a.print("{s}/in.txt", .{root});
+    const inside = try std.fs.path.join(a, &.{ root, "in.txt" });
     defer a.free(inside);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = inside, .data = "inside" });
-    const sub = try a.print("{s}/sub", .{root});
+    const sub = try std.fs.path.join(a, &.{ root, "sub" });
     defer a.free(sub);
     try Io.Dir.cwd().createDirPath(io, sub);
-    var rnd: [4]u8 = undefined;
-    io.random(&rnd);
-    var ob: [64]u8 = undefined;
-    const outside_dir = try std.fmt.bufPrint(&ob, "/tmp/rweb-test-outside-{x}", .{rnd});
-    try Io.Dir.cwd().createDirPath(io, outside_dir);
-    defer Io.Dir.cwd().deleteTree(io, outside_dir) catch {};
-    const outside = try a.print("{s}/out.txt", .{outside_dir});
+    var outside_tmp = testing.tmpDir(.{});
+    defer outside_tmp.cleanup();
+    const outside_dir = try outside_tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(outside_dir);
+    const outside = try std.fs.path.join(a, &.{ outside_dir, "out.txt" });
     defer a.free(outside);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = outside, .data = "outside" });
     // A link inside that points outside, and a path that climbs out.
-    const link = try a.print("{s}/link.txt", .{root});
+    const link = try std.fs.path.join(a, &.{ root, "link.txt" });
     defer a.free(link);
-    try Io.Dir.cwd().symLink(io, outside, link, .{});
-    const climb = try a.print("{s}/sub/../../{s}/out.txt", .{ root, std.fs.path.basename(outside_dir) });
+    var has_link = true;
+    Io.Dir.cwd().symLink(io, outside, link, .{}) catch |e| {
+        if (@import("builtin").os.tag == .windows and e == error.AccessDenied) has_link = false else return e;
+    };
+    const climb = try std.fs.path.join(a, &.{ root, "sub", "..", "..", std.fs.path.basename(outside_dir), "out.txt" });
     defer a.free(climb);
 
     {
@@ -803,14 +805,15 @@ test "fake: downloads and listings are served only from the fake's own folder" {
         defer a.free(chunk);
         try testing.expectEqualStrings("inside", chunk);
     }
-    for ([_][]const u8{ outside, link, climb, "/etc/hosts", "", root }) |p| {
+    for ([_][]const u8{ outside, climb, "/etc/hosts", "", root }) |p| {
         try testing.expectError(error.RexError, r.api.downloadBegin(r.sid, r.bid, "download:2", p));
     }
+    if (has_link) try testing.expectError(error.RexError, r.api.downloadBegin(r.sid, r.bid, "download:2", link));
     {
         var d = try r.api.listDir(r.sid, r.bid, ""); // the terminal's folder: the root
         defer d.deinit();
         try testing.expectEqualStrings("ok", d.value.status);
-        try testing.expectEqual(@as(usize, 3), d.value.entries.len);
+        try testing.expectEqual(@as(usize, if (has_link) 3 else 2), d.value.entries.len);
         var s2 = try r.api.listDir(r.sid, r.bid, sub);
         defer s2.deinit();
         try testing.expectEqualStrings("ok", s2.value.status);

@@ -2,6 +2,7 @@
 //! directory should know Rex's wire format.
 
 pub const ws = @import("ws.zig");
+pub const pipe_win = @import("pipe_win.zig");
 pub const wire = @import("wire.zig");
 pub const fake = @import("fake.zig");
 pub const control = @import("control.zig");
@@ -17,6 +18,7 @@ pub const counting = @import("counting.zig");
 
 test {
     _ = ws;
+    _ = pipe_win;
     _ = wire;
     _ = fake;
     _ = control;

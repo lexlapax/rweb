@@ -132,7 +132,7 @@ pub const Control = struct {
     mu: Io.Mutex = .init,
     conn: ?*ws.Conn = null,
     /// The socket of a connection still in its handshake, so `close` can shut it.
-    connecting: ?Io.net.Stream = null,
+    connecting: ?ws.Stream = null,
     token: ?[]u8 = null,
     generation: u32 = 0,
     revision: u32 = 0,
@@ -225,7 +225,7 @@ pub const Control = struct {
         var hello_buf: [max_hello]u8 = undefined;
         const hello = try c.buildHello(&hello_buf);
 
-        const stream = try ws.connect(io, c.opts.socket_path, c.opts.connector);
+        const stream = try ws.connect(gpa, io, c.opts.socket_path, c.opts.connector);
         // While the handshake runs, `close` can shut the socket. On failure it is unpublished
         // (and the watchdog stopped) before it is closed: defers run in reverse order.
         errdefer stream.close(io);
@@ -265,7 +265,7 @@ pub const Control = struct {
         c.pushLocked(.{ .connected = .{ .generation = c.generation, .resumed = w.resumed } });
     }
 
-    fn setConnecting(c: *Control, stream: ?Io.net.Stream) error{Closed}!void {
+    fn setConnecting(c: *Control, stream: ?ws.Stream) error{Closed}!void {
         c.mu.lockUncancelable(c.io);
         defer c.mu.unlock(c.io);
         if (stream != null and c.closing) return error.Closed;
@@ -850,7 +850,8 @@ test "control: a short drop resumes the same client" {
 }
 
 test "live: session.list and server.version on a real Rex (needs REX_SOCKET)" {
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(testing.allocator, "REX_SOCKET") catch return error.SkipZigTest;
+    defer testing.allocator.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const c = try Control.open(testing.allocator, testing.io, .{ .socket_path = sock });
     defer c.close();

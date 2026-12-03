@@ -39,11 +39,15 @@ pub const Stream = struct {
     /// Open the stream a ticket names, and complete the handshake within
     /// `ws.handshake_timeout_ms`.
     pub fn open(gpa: Allocator, io: Io, socket_path: []const u8, ticket: [16]u8) !Stream {
-        return openTimeout(gpa, io, socket_path, ticket, ws.handshake_timeout_ms);
+        return openWith(gpa, io, socket_path, null, ticket, ws.handshake_timeout_ms);
     }
 
     pub fn openTimeout(gpa: Allocator, io: Io, socket_path: []const u8, ticket: [16]u8, timeout_ms: u32) !Stream {
-        const stream = try ws.connectUnix(io, socket_path);
+        return openWith(gpa, io, socket_path, null, ticket, timeout_ms);
+    }
+
+    pub fn openWith(gpa: Allocator, io: Io, socket_path: []const u8, connector: ?ws.Connector, ticket: [16]u8, timeout_ms: u32) !Stream {
+        const stream = try ws.connect(gpa, io, socket_path, connector);
         // The watchdog is stopped before the stream can be closed (defers run in reverse order).
         errdefer stream.close(io);
         var dog = try ws.Watchdog.start(io, stream, timeout_ms);
@@ -158,7 +162,8 @@ const Control = @import("control.zig").Control;
 test "live: download and list a directory against a real Rex (needs REX_SOCKET)" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const ctl = try Control.open(a, io, .{ .socket_path = sock });
     defer ctl.close();
@@ -172,19 +177,17 @@ test "live: download and list a directory against a real Rex (needs REX_SOCKET)"
     try api.attach(sid);
 
     // A file of known contents, in a directory only this test uses.
-    var rnd: [4]u8 = undefined;
-    io.random(&rnd);
-    var dir_buf: [64]u8 = undefined;
-    const dir = try std.fmt.bufPrint(&dir_buf, "/tmp/rweb-test-xfer-{x}", .{rnd});
-    try std.Io.Dir.cwd().createDirPath(io, dir);
-    defer std.Io.Dir.cwd().deleteTree(io, dir) catch {};
-    const src_path = try a.print("{s}/source.bin", .{dir});
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const dir = try tmp.dir.realPathFileAlloc(io, ".", a);
+    defer a.free(dir);
+    const src_path = try std.fs.path.join(a, &.{ dir, "source.bin" });
     defer a.free(src_path);
     const content = try a.alloc(u8, 150_000);
     defer a.free(content);
     for (content, 0..) |*b, i| b.* = @truncate(i *% 2654435761 >> 7);
     {
-        const f = try std.Io.Dir.cwd().createFile(io, src_path, .{});
+        const f = try tmp.dir.createFile(io, "source.bin", .{});
         defer f.close(io);
         try f.writeStreamingAll(io, content);
     }

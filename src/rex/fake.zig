@@ -5,6 +5,7 @@
 //! simplified where noted. A test against it does not prove behaviour against a real Rex.
 
 const std = @import("std");
+const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const ghostty_vt = @import("ghostty-vt");
@@ -43,38 +44,51 @@ const Session = struct {
     block: *Block,
 };
 
-/// A unix socket that accepts connections and never says a word: for handshake deadlines.
+/// A local endpoint (unix socket on POSIX, named pipe on Windows) that accepts connections and
+/// never says a word: for handshake deadlines.
 pub const Silent = struct {
     gpa: Allocator,
     io: Io,
     path: []u8,
-    server: Io.net.Server,
+    server: if (builtin.os.tag == .windows) ws.pipe_win.PipeServer else Io.net.Server,
     mu: Io.Mutex = .init,
-    accepted: std.ArrayList(Io.net.Stream) = .empty,
+    accepted: std.ArrayList(ws.Stream) = .empty,
     task: ?Io.Future(void) = null,
     stopping: bool = false,
 
-    /// Listen at `path` (a fresh one under /tmp if null).
+    /// Listen at `path` (a fresh one under `/tmp` on POSIX or `\\.\pipe\` on Windows if null).
     pub fn start(gpa: Allocator, io: Io, path: ?[]const u8) !*Silent {
         const p = if (path) |x| try gpa.dupe(u8, x) else blk: {
             var rnd: [6]u8 = undefined;
             io.random(&rnd);
-            break :blk try gpa.print("/tmp/rweb-silent-{x}.sock", .{rnd});
+            if (comptime builtin.os.tag == .windows)
+                break :blk try gpa.print("\\\\.\\pipe\\rweb-silent-{x}", .{rnd})
+            else
+                break :blk try gpa.print("/tmp/rweb-silent-{x}.sock", .{rnd});
         };
         errdefer gpa.free(p);
-        Io.Dir.deleteFileAbsolute(io, p) catch {};
-        const addr = try Io.net.UnixAddress.init(p);
         const s = try gpa.create(Silent);
         errdefer gpa.destroy(s);
-        s.* = .{ .gpa = gpa, .io = io, .path = p, .server = try addr.listen(io, .{}) };
-        errdefer s.server.deinit(io);
+        if (comptime builtin.os.tag == .windows) {
+            s.* = .{ .gpa = gpa, .io = io, .path = p, .server = try ws.pipe_win.PipeServer.init(gpa, p) };
+        } else {
+            Io.Dir.deleteFileAbsolute(io, p) catch {};
+            const addr = try Io.net.UnixAddress.init(p);
+            s.* = .{ .gpa = gpa, .io = io, .path = p, .server = try addr.listen(io, .{}) };
+        }
+        errdefer {
+            if (comptime builtin.os.tag == .windows) s.server.deinit() else s.server.deinit(io);
+        }
         s.task = try io.concurrent(acceptLoop, .{s});
         return s;
     }
 
     fn acceptLoop(s: *Silent) void {
         while (true) {
-            const st = s.server.accept(s.io) catch return;
+            const st: ws.Stream = if (comptime builtin.os.tag == .windows)
+                ws.Stream.fromPipe(s.server.accept() catch return)
+            else
+                ws.Stream.fromNet(s.server.accept(s.io) catch return);
             s.mu.lockUncancelable(s.io);
             defer s.mu.unlock(s.io);
             if (s.stopping) {
@@ -95,14 +109,20 @@ pub const Silent = struct {
         s.mu.lockUncancelable(s.io);
         s.stopping = true;
         s.mu.unlock(s.io);
-        if (Io.net.UnixAddress.init(s.path)) |addr| {
+        if (comptime builtin.os.tag == .windows) {
+            s.server.stop();
+        } else if (Io.net.UnixAddress.init(s.path)) |addr| {
             if (addr.connect(s.io)) |c| c.close(s.io) else |_| {}
         } else |_| {}
         if (s.task) |*t| t.cancel(s.io);
         for (s.accepted.items) |st| st.close(s.io);
         s.accepted.deinit(s.gpa);
-        s.server.deinit(s.io);
-        Io.Dir.deleteFileAbsolute(s.io, s.path) catch {};
+        if (comptime builtin.os.tag == .windows) {
+            s.server.deinit();
+        } else {
+            s.server.deinit(s.io);
+            Io.Dir.deleteFileAbsolute(s.io, s.path) catch {};
+        }
         s.gpa.free(s.path);
         s.gpa.destroy(s);
     }
@@ -125,6 +145,7 @@ pub const Fake = struct {
 
     mu: Io.Mutex = .init,
     server: ?Io.net.Server = null,
+    pipe_server: if (builtin.os.tag == .windows) ?ws.pipe_win.PipeServer else void = if (builtin.os.tag == .windows) null else {},
     group: Io.Group = .init,
     accept_task: ?Io.Future(void) = null,
     sessions: std.ArrayList(*Session) = .empty,
@@ -138,7 +159,7 @@ pub const Fake = struct {
     /// Live control connections, so a test can cut them.
     control_conns: std.ArrayList(*ws.Conn) = .empty,
     /// Every accepted stream (control and data), shut when the fake stops listening.
-    live_streams: std.ArrayList(Io.net.Stream) = .empty,
+    live_streams: std.ArrayList(ws.Stream) = .empty,
     stopping: bool = false,
     event_seq: u64 = 0,
     /// Wait this long before sending a new data stream's first bytes (a slow snapshot), for tests.
@@ -166,11 +187,15 @@ pub const Fake = struct {
     /// Close statuses data clients sent, newest last, for tests (at most 64 kept).
     data_close_codes: std.ArrayList(u16) = .empty,
 
-    /// Listen on a fresh socket under /tmp and start serving.
+    /// Listen on a fresh local endpoint (`/tmp/...sock` on POSIX, `\\.\pipe\...` on Windows) and
+    /// start serving.
     pub fn start(gpa: Allocator, io: Io) !*Fake {
         var rnd: [6]u8 = undefined;
         io.random(&rnd);
-        const path = try gpa.print("/tmp/rweb-fake-{x}.sock", .{rnd});
+        const path = if (comptime builtin.os.tag == .windows)
+            try gpa.print("\\\\.\\pipe\\rweb-fake-{x}", .{rnd})
+        else
+            try gpa.print("/tmp/rweb-fake-{x}.sock", .{rnd});
         errdefer gpa.free(path);
         const f = try gpa.create(Fake);
         errdefer gpa.destroy(f);
@@ -205,7 +230,7 @@ pub const Fake = struct {
         return .{ .context = f, .dial = dialLoopback };
     }
 
-    fn dialLoopback(context: *anyopaque, io: Io) !Io.net.Stream {
+    fn dialLoopback(context: *anyopaque, io: Io) !ws.Stream {
         const f: *Fake = @ptrCast(@alignCast(context));
         const local = f.loopback orelse return error.NoFakeEndpoint;
         const stream = try local.address.connect(io, .{ .mode = .stream });
@@ -214,13 +239,28 @@ pub const Fake = struct {
         var w = stream.writer(io, &buf);
         try w.interface.writeAll(&local.token);
         try w.interface.flush();
-        return stream;
+        return ws.Stream.fromNet(stream);
     }
 
     fn makeFilesRoot(f: *Fake, rnd: [6]u8) !void {
-        var buf: [64]u8 = undefined;
-        const dir = try std.fmt.bufPrint(&buf, "/tmp/rweb-fake-files-{x}", .{rnd});
-        _ = try Io.Dir.cwd().createDirPathStatus(f.io, dir, @fromBackingInt(@intCast(0o700)));
+        var dir_buf: [512]u8 = undefined;
+        const dir: []const u8 = if (comptime builtin.os.tag == .windows) blk: {
+            const GetTempPathW = struct {
+                extern "kernel32" fn GetTempPathW(nBufferLength: u32, lpBuffer: [*]u16) callconv(.winapi) u32;
+            }.GetTempPathW;
+            var wtmp: [264]u16 = undefined;
+            const wn = GetTempPathW(@intCast(wtmp.len), &wtmp);
+            if (wn == 0 or wn >= wtmp.len) return error.NoTempDir;
+            var tmp_utf8: [400]u8 = undefined;
+            const un = try std.unicode.utf16LeToUtf8(&tmp_utf8, wtmp[0..wn]);
+            const base = std.mem.trimEnd(u8, tmp_utf8[0..un], "\\/");
+            break :blk try std.fmt.bufPrint(&dir_buf, "{s}\\rweb-fake-files-{x}", .{ base, rnd });
+        } else try std.fmt.bufPrint(&dir_buf, "/tmp/rweb-fake-files-{x}", .{rnd});
+        if (comptime builtin.os.tag == .windows) {
+            try Io.Dir.cwd().createDirPath(f.io, dir);
+        } else {
+            _ = try Io.Dir.cwd().createDirPathStatus(f.io, dir, @fromBackingInt(@intCast(0o700)));
+        }
         errdefer Io.Dir.cwd().deleteTree(f.io, dir) catch {};
         // The real path (on macOS /tmp is a link to /private/tmp), so requests compare with it.
         f.files_root = try Io.Dir.cwd().realPathFileAlloc(f.io, dir, f.gpa);
@@ -278,6 +318,18 @@ pub const Fake = struct {
 
     fn listen(f: *Fake) !void {
         if (f.loopback) |local| return f.startAccepting(try local.address.listen(f.io, .{}));
+        if (comptime builtin.os.tag == .windows) {
+            f.pipe_server = try ws.pipe_win.PipeServer.init(f.gpa, f.path);
+            errdefer {
+                f.pipe_server.?.deinit();
+                f.pipe_server = null;
+            }
+            f.mu.lockUncancelable(f.io);
+            f.stopping = false;
+            f.mu.unlock(f.io);
+            f.accept_task = try f.io.concurrent(acceptLoop, .{f});
+            return;
+        }
         Io.Dir.deleteFileAbsolute(f.io, f.path) catch {}; // a stale socket file from before a restart
         const addr = try Io.net.UnixAddress.init(f.path);
         try f.startAccepting(try addr.listen(f.io, .{}));
@@ -300,25 +352,34 @@ pub const Fake = struct {
         f.stopping = true;
         for (f.live_streams.items) |st| st.shutdown(f.io, .both) catch {};
         f.mu.unlock(f.io);
-        // Wake a blocked accept by connecting to ourselves.
+        if (comptime builtin.os.tag == .windows) {
+            if (f.pipe_server) |*ps| ps.stop();
+        }
+        // Wake a blocked socket accept by connecting to ourselves.
         if (f.server != null) {
             if (f.loopback) |local| {
                 if (local.address.connect(f.io, .{ .mode = .stream })) |c| c.close(f.io) else |_| {}
-            } else if (Io.net.UnixAddress.init(f.path)) |addr| {
-                if (addr.connect(f.io)) |c| c.close(f.io) else |_| {}
-            } else |_| {}
+            } else if (comptime builtin.os.tag != .windows) {
+                if (Io.net.UnixAddress.init(f.path)) |addr| {
+                    if (addr.connect(f.io)) |c| c.close(f.io) else |_| {}
+                } else |_| {}
+            }
         }
         if (f.accept_task) |*t| t.cancel(f.io);
         f.accept_task = null;
         f.group.cancel(f.io);
         f.group = .init;
+        if (comptime builtin.os.tag == .windows) {
+            if (f.pipe_server) |*ps| ps.deinit();
+            f.pipe_server = null;
+        }
         if (f.server) |*s| s.deinit(f.io);
         f.server = null;
     }
 
     pub fn deinit(f: *Fake) void {
         f.stopListening();
-        if (f.loopback == null) Io.Dir.deleteFileAbsolute(f.io, f.path) catch {};
+        if (f.loopback == null and builtin.os.tag != .windows) Io.Dir.deleteFileAbsolute(f.io, f.path) catch {};
         f.clearConnectionState();
         for (f.sessions.items) |s| f.freeSession(s);
         f.sessions.deinit(f.gpa);
@@ -503,13 +564,32 @@ pub const Fake = struct {
             const stop = f.stopping;
             f.mu.unlock(f.io);
             if (stop) return;
-            const stream = f.server.?.accept(f.io) catch |e| switch (e) {
+            const stream: ws.Stream = if (comptime builtin.os.tag == .windows) blk: {
+                if (f.pipe_server) |*ps| {
+                    const p = ps.accept() catch |e| switch (e) {
+                        error.Canceled => return,
+                        else => {
+                            log.err("accept: {t}", .{e});
+                            return;
+                        },
+                    };
+                    break :blk ws.Stream.fromPipe(p);
+                }
+                const s = f.server.?.accept(f.io) catch |e| switch (e) {
+                    error.Canceled => return,
+                    else => {
+                        log.err("accept: {t}", .{e});
+                        return;
+                    },
+                };
+                break :blk ws.Stream.fromNet(s);
+            } else ws.Stream.fromNet(f.server.?.accept(f.io) catch |e| switch (e) {
                 error.Canceled => return,
                 else => {
                     log.err("accept: {t}", .{e});
                     return;
                 },
-            };
+            });
             f.mu.lockUncancelable(f.io);
             f.live_streams.append(f.gpa, stream) catch {};
             const stop2 = f.stopping;
@@ -528,10 +608,10 @@ pub const Fake = struct {
 
     /// Take a stream off the list `stopListening` shuts. Always before it is closed: shutting a
     /// closed descriptor is a bug (and a panic in debug builds).
-    fn unregisterStream(f: *Fake, stream: Io.net.Stream) void {
+    fn unregisterStream(f: *Fake, stream: ws.Stream) void {
         f.mu.lockUncancelable(f.io);
         defer f.mu.unlock(f.io);
-        for (f.live_streams.items, 0..) |x, i| if (x.socket.handle == stream.socket.handle) {
+        for (f.live_streams.items, 0..) |x, i| if (x.eql(stream)) {
             _ = f.live_streams.swapRemove(i);
             break;
         };
@@ -539,17 +619,17 @@ pub const Fake = struct {
 
     /// The synthetic TCP fixture checks a private, per-instance token before Rex framing starts.
     /// The Unix fake and production Rex streams do not use this preamble.
-    fn authenticateLoopback(f: *Fake, stream: Io.net.Stream, token: [32]u8) !void {
+    fn authenticateLoopback(f: *Fake, stream: ws.Stream, token: [32]u8) !void {
         var dog = try ws.Watchdog.start(f.io, stream, ws.handshake_timeout_ms);
         defer dog.stop(f.io);
         var buf: [32]u8 = undefined;
         var r = stream.reader(f.io, &buf);
-        const got = try r.interface.takeArray(token.len);
+        const got = try r.interface().takeArray(token.len);
         if (!std.crypto.timing_safe.eql([32]u8, got.*, token)) return error.InvalidFakeToken;
         try dog.finish(f.io);
     }
 
-    fn handleConn(f: *Fake, stream: Io.net.Stream) void {
+    fn handleConn(f: *Fake, stream: ws.Stream) void {
         if (f.loopback) |local| f.authenticateLoopback(stream, local.token) catch {
             f.unregisterStream(stream);
             stream.close(f.io);
@@ -849,7 +929,7 @@ pub const Fake = struct {
             try f.tickets.append(f.gpa, .{ .bytes = raw, .block_id = try f.gpa.dupe(u8, bid), .file = bytes });
             var enc: [22]u8 = undefined;
             _ = std.base64.url_safe_no_pad.Encoder.encode(&enc, &raw);
-            const base = if (std.mem.lastIndexOfScalar(u8, path, '/')) |i| path[i + 1 ..] else path;
+            const base = std.fs.path.basename(path);
             return f.respond(c, id, .{ .ticket = enc[0..], .expires_in_ms = 60000, .path = path, .name = base, .size = bytes.len });
         } else if (std.mem.eql(u8, method, "com.superlogical.terminal.list_dir")) {
             const args = if (p.get("args")) |a| (if (a == .object) a.object else no_object) else no_object;
@@ -1081,7 +1161,7 @@ const no_object: std.json.ObjectMap = .empty;
 /// Whether the real path `real` is the real path `root` or inside it.
 fn insideRoot(root: []const u8, real: []const u8) bool {
     if (!std.mem.startsWith(u8, real, root)) return false;
-    return real.len == root.len or real[root.len] == '/';
+    return real.len == root.len or real[root.len] == '/' or real[root.len] == '\\';
 }
 
 fn strField(o: std.json.ObjectMap, name: []const u8) ?[]const u8 {

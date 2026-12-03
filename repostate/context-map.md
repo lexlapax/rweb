@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (native Windows plan + 0.4.0 roadmap saved in `docs/windows.md` and `docs/PLAN.md`; Windows Rex named-pipe transport and `SECURITY_IDENTIFICATION` verified; next: run smoke test on Windows, then Phase W1 named-pipe client).
+Last updated: 2026-12-02 (Windows Phases W0 and W1 complete: smoke test 2/2 and `src/rex/` 137/139 passed natively on Windows 11 against live Rex preview.27 over named pipes; next: Phase W2 bridge OS & security layer).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,23 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: Windows Phases W0 & W1 complete (named-pipe Rex client)
+
+Completed Phase W0 and Phase W1 on `wt/windows-native` ([docs/windows.md](../docs/windows.md)):
+- Added [src/rex/pipe_win.zig](../src/rex/pipe_win.zig): overlapped full-duplex Windows Named Pipe
+  transport (`SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`), server-process SID verification
+  (`GetNamedPipeServerProcessId` + `EqualSid`), `SRWLOCK`-guarded `shutdown()` + `CancelIoEx`
+  matching POSIX `shutdown(SHUT_RDWR)` EOF semantics, `defaultRexPipe`, and owner-only `PipeServer`.
+- Abstracted `ws.Stream` across `src/rex/{ws,control,data,transfer,fake}.zig` and replaced `sh -c`
+  in `build.zig` `commitFile` with pure-Zig `tools/gitcommit.zig`.
+- Verified natively on `windows-box` (Windows 11 x64, Rex `0.1.0-preview.27` API revision 31,
+  `ReleaseSafe`): `rweb-windows-smoke-test.exe` **2/2 passed**; `src/rex/` test suite with
+  `REX_SOCKET=\\.\pipe\rex-<SID>` **137 passed, 2 skipped, 0 failed** (negotiated API revision 24,
+  all live control/data/mirror/input/api/transfer tests passed on disposable `rweb-test-` sessions,
+  all closed). macOS `ReleaseSafe` full test suite verified clean as well.
+- **Next:** Phase W2 — Windows OS & security layer (`sys.zig`, `proc.zig`, `xfer.zig`, `server.zig`,
+  `cli.zig`, `layout.zig`, `main.zig`, `doctor.zig`).
 
 ## 2026-12-02: native Windows plan & 0.4.0 roadmap
 

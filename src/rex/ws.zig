@@ -8,6 +8,107 @@ const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
+pub const pipe_win = @import("pipe_win.zig");
+
+/// Underlying byte stream for a WebSocket connection: a socket (`Io.net.Stream`) everywhere, or a
+/// Windows Named Pipe (`pipe_win.Pipe`) when talking to Rex on Windows.
+pub const Stream = union(enum) {
+    net: Io.net.Stream,
+    pipe: if (builtin.os.tag == .windows) pipe_win.Pipe else void,
+
+    pub fn fromNet(s: Io.net.Stream) Stream {
+        return .{ .net = s };
+    }
+
+    pub fn fromPipe(p: pipe_win.Pipe) Stream {
+        return .{ .pipe = p };
+    }
+
+    pub fn eql(a: Stream, b: Stream) bool {
+        return switch (a) {
+            .net => |na| switch (b) {
+                .net => |nb| na.socket.handle == nb.socket.handle,
+                .pipe => false,
+            },
+            .pipe => |pa| switch (b) {
+                .pipe => |pb| if (comptime builtin.os.tag == .windows) pa.state == pb.state else true,
+                .net => false,
+            },
+        };
+    }
+
+    pub fn shutdown(s: Stream, io: Io, how: Io.net.ShutdownHow) Io.net.ShutdownError!void {
+        switch (s) {
+            .net => |n| return n.shutdown(io, how),
+            .pipe => |p| {
+                if (comptime builtin.os.tag == .windows) p.shutdown();
+            },
+        }
+    }
+
+    pub fn close(s: Stream, io: Io) void {
+        switch (s) {
+            .net => |n| n.close(io),
+            .pipe => |p| {
+                if (comptime builtin.os.tag == .windows) p.close();
+            },
+        }
+    }
+
+    pub const Reader = union(enum) {
+        net: Io.net.Stream.Reader,
+        pipe: if (builtin.os.tag == .windows) pipe_win.Pipe.Reader else void,
+
+        pub fn interface(r: *Reader) *Io.Reader {
+            return switch (r.*) {
+                .net => |*n| &n.interface,
+                .pipe => |*p| if (comptime builtin.os.tag == .windows) &p.interface else unreachable,
+            };
+        }
+
+        pub fn streamErr(r: *const Reader) ?SocketError {
+            return switch (r.*) {
+                .net => |n| if (n.err) |e| e else null,
+                .pipe => |p| if (comptime builtin.os.tag == .windows) (if (p.err) |e| e else null) else null,
+            };
+        }
+    };
+
+    pub const Writer = union(enum) {
+        net: Io.net.Stream.Writer,
+        pipe: if (builtin.os.tag == .windows) pipe_win.Pipe.Writer else void,
+
+        pub fn interface(w: *Writer) *Io.Writer {
+            return switch (w.*) {
+                .net => |*n| &n.interface,
+                .pipe => |*p| if (comptime builtin.os.tag == .windows) &p.interface else unreachable,
+            };
+        }
+
+        pub fn streamErr(w: *const Writer) ?SocketError {
+            return switch (w.*) {
+                .net => |n| if (n.err) |e| e else null,
+                .pipe => |p| if (comptime builtin.os.tag == .windows) (if (p.err) |e| e else null) else null,
+            };
+        }
+    };
+
+    pub fn reader(s: Stream, io: Io, buffer: []u8) Reader {
+        return switch (s) {
+            .net => |n| .{ .net = n.reader(io, buffer) },
+            .pipe => |p| if (comptime builtin.os.tag == .windows) .{ .pipe = p.reader(buffer) } else unreachable,
+        };
+    }
+
+    pub fn writer(s: Stream, io: Io, buffer: []u8) Writer {
+        return switch (s) {
+            .net => |n| .{ .net = n.writer(io, buffer) },
+            .pipe => |p| if (comptime builtin.os.tag == .windows) .{ .pipe = p.writer(buffer) } else unreachable,
+        };
+    }
+};
+
+pub const SocketError = Io.net.Stream.Reader.Error || Io.net.Stream.Writer.Error || pipe_win.IoError;
 
 pub const Opcode = enum(u4) {
     continuation = 0,
@@ -139,11 +240,11 @@ pub const Watchdog = struct {
     /// The result is whether it fired (shut the stream).
     future: Io.Future(bool),
 
-    pub fn start(io: Io, stream: Io.net.Stream, timeout_ms: u32) Io.ConcurrentError!Watchdog {
+    pub fn start(io: Io, stream: Stream, timeout_ms: u32) Io.ConcurrentError!Watchdog {
         return .{ .future = try io.concurrent(run, .{ io, stream, timeout_ms }) };
     }
 
-    fn run(io: Io, stream: Io.net.Stream, timeout_ms: u32) bool {
+    fn run(io: Io, stream: Stream, timeout_ms: u32) bool {
         io.sleep(.fromMilliseconds(timeout_ms), .awake) catch return false; // stopped in time
         stream.shutdown(io, .both) catch {};
         return true;
@@ -174,13 +275,15 @@ pub const PeerError = error{
 /// before returning the stream and keep its context alive through control and data reconnects.
 pub const Connector = struct {
     context: *anyopaque,
-    dial: *const fn (*anyopaque, Io) anyerror!Io.net.Stream,
+    dial: *const fn (*anyopaque, Io) anyerror!Stream,
 };
 
-pub fn connect(io: Io, socket_path: []const u8, connector: ?Connector) !Io.net.Stream {
+pub fn connect(gpa: Allocator, io: Io, socket_path: []const u8, connector: ?Connector) !Stream {
     if (connector) |c| return c.dial(c.context, io);
-    return connectUnix(io, socket_path);
+    if (comptime builtin.os.tag == .windows) return Stream.fromPipe(try pipe_win.connect(gpa, socket_path));
+    return Stream.fromNet(try connectUnix(io, socket_path));
 }
+const ws_connect = connect;
 
 /// Connect to the unix socket at `socket_path` and check that the server runs as this user.
 pub fn connectUnix(io: Io, socket_path: []const u8) !Io.net.Stream {
@@ -200,7 +303,11 @@ pub fn checkPeer(stream: Io.net.Stream) PeerError!void {
 
 /// This process's effective uid: what the kernel reports to a peer as us.
 pub fn myUid() u32 {
-    return if (builtin.os.tag == .linux) std.os.linux.geteuid() else @intCast(std.c.geteuid());
+    return switch (builtin.os.tag) {
+        .linux => std.os.linux.geteuid(),
+        .windows => 0,
+        else => @intCast(std.c.geteuid()),
+    };
 }
 
 /// Who may serve Rex's socket: only this user (not even root, which has no reason to).
@@ -232,7 +339,16 @@ pub fn peerUid(stream: Io.net.Stream) ?u32 {
     }
 }
 
-extern "c" fn getpeereid(fd: c_int, uid: *std.c.uid_t, gid: *std.c.gid_t) c_int;
+const getpeereid = if (builtin.os.tag == .macos or builtin.os.tag == .freebsd or builtin.os.tag == .netbsd or builtin.os.tag == .openbsd)
+    struct {
+        extern "c" fn getpeereid(fd: c_int, uid: *std.c.uid_t, gid: *std.c.gid_t) c_int;
+    }.getpeereid
+else
+    struct {
+        fn stub(_: anytype, _: anytype, _: anytype) c_int {
+            return -1;
+        }
+    }.stub;
 
 /// Linux's `struct ucred` (`SO_PEERCRED`), which std does not declare: the same on every Linux
 /// architecture (pid_t, uid_t and gid_t are 32 bits on all of them).
@@ -292,9 +408,9 @@ pub const ControlRate = struct {
 /// One end of a WebSocket. A client masks what it sends; a server does not.
 pub const Conn = struct {
     io: Io,
-    stream: Io.net.Stream,
-    reader: Io.net.Stream.Reader,
-    writer: Io.net.Stream.Writer,
+    stream: Stream,
+    reader: Stream.Reader,
+    writer: Stream.Writer,
     /// Set for a connection an HTTP server upgraded (`fromHttp`): frames are read and written through
     /// the server's reader and writer. Null: through the fields above, this connection's own (`in`,
     /// `out`).
@@ -339,13 +455,13 @@ pub const Conn = struct {
 
     /// Where frames are read from.
     fn in(c: *Conn) *Io.Reader {
-        return if (c.http) |h| h.r else &c.reader.interface;
+        return if (c.http) |h| h.r else c.reader.interface();
     }
 
     /// Where frames are written to. Public for the fake Rex server, which writes raw bytes to test
     /// what a client does with a broken frame; everything else writes frames.
     pub fn out(c: *Conn) *Io.Writer {
-        return if (c.http) |h| h.w else &c.writer.interface;
+        return if (c.http) |h| h.w else c.writer.interface();
     }
 
     /// Give a connection that owns its socket its own buffers (freed by `deinit`).
@@ -358,7 +474,7 @@ pub const Conn = struct {
 
     /// Server side: read the upgrade request from an accepted `stream`, check it and answer 101.
     /// `subprotocol` is echoed if the client asked for it; otherwise the upgrade is refused.
-    pub fn accept(gpa: Allocator, io: Io, stream: Io.net.Stream, subprotocols: []const []const u8) !*Conn {
+    pub fn accept(gpa: Allocator, io: Io, stream: Stream, subprotocols: []const []const u8) !*Conn {
         const c = try gpa.create(Conn);
         errdefer gpa.destroy(c);
         c.* = .{ .io = io, .stream = stream, .reader = undefined, .writer = undefined, .is_client = false };
@@ -416,8 +532,9 @@ pub const Conn = struct {
         path: []const u8,
         subprotocol: []const u8,
     ) !*Conn {
-        const stream = try connectUnix(io, socket_path);
-        return connectStream(gpa, io, stream, path, subprotocol, "");
+        const stream = try ws_connect(gpa, io, socket_path, null);
+        errdefer stream.close(io);
+        return upgrade(gpa, io, stream, path, subprotocol, "");
     }
 
     /// Upgrade `path` to a WebSocket on an already connected `stream`. `extra_headers` is
@@ -431,8 +548,9 @@ pub const Conn = struct {
         subprotocol: ?[]const u8,
         extra_headers: []const u8,
     ) !*Conn {
-        errdefer stream.close(io);
-        return upgrade(gpa, io, stream, path, subprotocol, extra_headers);
+        const s = Stream.fromNet(stream);
+        errdefer s.close(io);
+        return upgrade(gpa, io, s, path, subprotocol, extra_headers);
     }
 
     /// As `connectStream`, but a failure leaves `stream` open for the caller to close (one that
@@ -441,7 +559,7 @@ pub const Conn = struct {
     pub fn upgrade(
         gpa: Allocator,
         io: Io,
-        stream: Io.net.Stream,
+        stream: Stream,
         path: []const u8,
         subprotocol: ?[]const u8,
         extra_headers: []const u8,
@@ -492,7 +610,7 @@ pub const Conn = struct {
         const c = try gpa.create(Conn);
         c.* = .{
             .io = io,
-            .stream = stream,
+            .stream = Stream.fromNet(stream),
             .reader = undefined,
             .writer = undefined,
             .http = .{ .r = r, .w = w },
@@ -543,12 +661,10 @@ pub const Conn = struct {
     /// writer (whose owner logs their cause).
     pub fn socketError(c: *const Conn) ?SocketError {
         if (c.http != null) return null;
-        if (c.reader.err) |e| return e;
-        if (c.writer.err) |e| return e;
+        if (c.reader.streamErr()) |e| return e;
+        if (c.writer.streamErr()) |e| return e;
         return null;
     }
-
-    pub const SocketError = Io.net.Stream.Reader.Error || Io.net.Stream.Writer.Error;
 
     pub fn deinit(c: *Conn, gpa: Allocator) void {
         c.stopWatcher();
@@ -985,47 +1101,66 @@ test "peer check: only this user may serve Rex's socket" {
     try std.testing.expect(!peerAllowed(501, 0));
 }
 
-/// A listening unix socket of our own under /tmp, for tests that need a real stream pair.
+/// A listening local endpoint (unix socket under /tmp on POSIX, named pipe on Windows), for tests
+/// that need a real stream pair.
 const TestListener = struct {
     path_buf: [64]u8 = undefined,
     path: []const u8 = "",
-    server: Io.net.Server = undefined,
+    server: if (builtin.os.tag == .windows) pipe_win.PipeServer else Io.net.Server = undefined,
 
-    fn init(l: *TestListener, io: Io) !void {
+    fn init(l: *TestListener, gpa: Allocator, io: Io) !void {
         var rnd: [6]u8 = undefined;
         io.random(&rnd);
-        l.path = try std.fmt.bufPrint(&l.path_buf, "/tmp/rweb-ws-test-{x}.sock", .{rnd});
-        const addr = try Io.net.UnixAddress.init(l.path);
-        l.server = try addr.listen(io, .{});
+        if (comptime builtin.os.tag == .windows) {
+            l.path = try std.fmt.bufPrint(&l.path_buf, "\\\\.\\pipe\\rweb-ws-test-{x}", .{rnd});
+            l.server = try pipe_win.PipeServer.init(gpa, l.path);
+        } else {
+            l.path = try std.fmt.bufPrint(&l.path_buf, "/tmp/rweb-ws-test-{x}.sock", .{rnd});
+            const addr = try Io.net.UnixAddress.init(l.path);
+            l.server = try addr.listen(io, .{});
+        }
+    }
+
+    fn accept(l: *TestListener, io: Io) !Stream {
+        if (comptime builtin.os.tag == .windows) return Stream.fromPipe(try l.server.accept());
+        return Stream.fromNet(try l.server.accept(io));
     }
 
     fn deinit(l: *TestListener, io: Io) void {
-        l.server.deinit(io);
-        Io.Dir.deleteFileAbsolute(io, l.path) catch {};
+        if (comptime builtin.os.tag == .windows) {
+            l.server.deinit();
+        } else {
+            l.server.deinit(io);
+            Io.Dir.deleteFileAbsolute(io, l.path) catch {};
+        }
     }
 };
 
 test "peer check: a socket served by this user passes" {
+    const gpa = std.testing.allocator;
     const io = std.testing.io;
     var l: TestListener = .{};
-    try l.init(io);
+    try l.init(gpa, io);
     defer l.deinit(io);
-    const client = try connectUnix(io, l.path);
+    const client = try connect(gpa, io, l.path, null);
     defer client.close(io);
-    const server_side = try l.server.accept(io);
+    const server_side = try l.accept(io);
     defer server_side.close(io);
-    try std.testing.expectEqual(@as(?u32, myUid()), peerUid(client));
-    try checkPeer(server_side);
+    if (comptime builtin.os.tag != .windows) {
+        try std.testing.expectEqual(@as(?u32, myUid()), peerUid(client.net));
+        try checkPeer(server_side.net);
+    }
 }
 
 test "watchdog: one that fired fails the handshake, one stopped in time does not" {
+    const gpa = std.testing.allocator;
     const io = std.testing.io;
     var l: TestListener = .{};
-    try l.init(io);
+    try l.init(gpa, io);
     defer l.deinit(io);
-    const client = try connectUnix(io, l.path);
+    const client = try connect(gpa, io, l.path, null);
     defer client.close(io);
-    const server_side = try l.server.accept(io);
+    const server_side = try l.accept(io);
     defer server_side.close(io);
 
     var early = try Watchdog.start(io, client, 10_000);
@@ -1042,10 +1177,10 @@ test "writeFrame: a task cancelled inside a frame still writes it whole" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var l: TestListener = .{};
-    try l.init(io);
+    try l.init(gpa, io);
     defer l.deinit(io);
-    const client_stream = try connectUnix(io, l.path);
-    const server_stream = try l.server.accept(io);
+    const client_stream = try connect(gpa, io, l.path, null);
+    const server_stream = try l.accept(io);
 
     var cbuf: [2][Conn.buf_len]u8 = undefined;
     var sbuf: [2][Conn.buf_len]u8 = undefined;
@@ -1085,7 +1220,7 @@ test "writeFrame: a task cancelled inside a frame still writes it whole" {
     try std.testing.expectEqualSlices(u8, payload, m.data);
 }
 
-/// A connected client and server `Conn` over a fresh unix socket pair, for tests.
+/// A connected client and server `Conn` over a fresh local stream pair, for tests.
 const TestPair = struct {
     l: TestListener = .{},
     client: Conn = undefined,
@@ -1093,10 +1228,10 @@ const TestPair = struct {
     cbuf: [2][Conn.buf_len]u8 = undefined,
     sbuf: [2][Conn.buf_len]u8 = undefined,
 
-    fn init(p: *TestPair, io: Io) !void {
-        try p.l.init(io);
-        const cs = try connectUnix(io, p.l.path);
-        const ss = try p.l.server.accept(io);
+    fn init(p: *TestPair, gpa: Allocator, io: Io) !void {
+        try p.l.init(gpa, io);
+        const cs = try connect(gpa, io, p.l.path, null);
+        const ss = try p.l.accept(io);
         p.client = .{ .io = io, .stream = cs, .reader = undefined, .writer = undefined, .owns_stream = false };
         p.client.reader = cs.reader(io, &p.cbuf[0]);
         p.client.writer = cs.writer(io, &p.cbuf[1]);
@@ -1118,7 +1253,7 @@ test "writeFrame: a peer that stops reading cannot hold a write past its deadlin
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var p: TestPair = .{};
-    try p.init(io);
+    try p.init(gpa, io);
     defer p.deinit(io);
 
     // Within its deadline, a frame goes through as before.
@@ -1185,7 +1320,8 @@ test "control frames: the limit can be raised (for the fuzzer), and a lowered on
 
 test "live: control hello against a real Rex (needs REX_SOCKET)" {
     const gpa = std.testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(gpa, "REX_SOCKET") catch return error.SkipZigTest;
+    defer gpa.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const io = std.testing.io;
     const c = try Conn.connect(gpa, io, sock, "/api/control", "rex.control.v1");
@@ -1213,9 +1349,10 @@ test "a connection carries no socket buffers unless it owns its socket" {
 }
 
 test "socketError: a failed write names the socket's cause, not only WriteFailed" {
+    const gpa = std.testing.allocator;
     const io = std.testing.io;
     var p: TestPair = .{};
-    try p.init(io);
+    try p.init(gpa, io);
     defer p.deinit(io);
     try std.testing.expect(p.client.socketError() == null);
     // Writing on a socket shut for sending fails in the kernel, not in this code.
@@ -1228,7 +1365,7 @@ test "writeFrame: timed writes share one deadline watcher per connection" {
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var p: TestPair = .{};
-    try p.init(io);
+    try p.init(gpa, io);
     defer p.deinit(io);
     p.client.write_timeout_ms = 50;
     // Many frames, each well within its deadline, and pauses longer than the deadline between

@@ -11,7 +11,9 @@ fn commitFile(b: *std.Build, given: ?[]const u8) std.Build.LazyPath {
         return wf.add("git_commit.zig", b.fmt("pub const commit = \"{f}\";\n", .{std.zig.fmtString(c)}));
     }
     // A working tree that differs from the commit (edits, new files) says so: `<commit>-dirty`.
-    const stamp = b.addSystemCommand(&.{ "sh", "-c", "c=$(git rev-parse HEAD 2>/dev/null) && [ ${#c} -eq 40 ] || c=unknown; [ \"$c\" != unknown ] && [ -n \"$(git status --porcelain 2>/dev/null)\" ] && c=$c-dirty; printf 'pub const commit = \"%s\";\\n' \"$c\"" });
+    // Built as a small host executable so Windows builds need no POSIX shell.
+    const mod = b.createModule(.{ .root_source_file = b.path("tools/gitcommit.zig"), .target = b.graph.host, .optimize = .safe });
+    const stamp = b.addRunArtifact(b.addExecutable(.{ .name = "gitcommit", .root_module = mod }));
     stamp.setCwd(b.path("."));
     stamp.has_side_effects = true;
     return stamp.captureStdOut(.{ .basename = "git_commit.zig" });
@@ -88,6 +90,9 @@ pub fn build(b: *std.Build) void {
     const tests = b.addTest(.{ .root_module = host.rex, .filters = filters });
     const run_tests = b.addRunArtifact(tests);
     run_tests.has_side_effects = true; // live tests read REX_SOCKET, which the cache cannot see
+    b.step("rex-test", "Run Rex client library tests").dependOn(&run_tests.step);
+    const install_rex_tests = b.addInstallArtifact(tests, .{});
+    b.step("rex-test-bin", "Build Rex client library test binary").dependOn(&install_rex_tests.step);
     const exe = bridgeExe(b, host.bridge);
     b.installArtifact(exe);
     const run_exe = b.addRunArtifact(exe);
@@ -109,6 +114,8 @@ pub fn build(b: *std.Build) void {
     b.step("windows-smoke", "Build the native Windows smoke fixture with a synthetic Rex").dependOn(&install_smoke.step);
     const smoke_tests = b.addTest(.{ .root_module = smoke, .filters = &.{"native smoke terminal round trip"} });
     b.step("windows-smoke-test", "Run the native smoke bridge protocol test on this host").dependOn(&b.addRunArtifact(smoke_tests).step);
+    const install_smoke_tests = b.addInstallArtifact(smoke_tests, .{ .dest_sub_path = "rweb-windows-smoke-test.exe" });
+    b.step("windows-smoke-test-bin", "Build the native smoke bridge protocol test binary").dependOn(&install_smoke_tests.step);
 
     // Release archives (Phase 5): ReleaseSafe and stripped (debug info would carry the build
     // folder's path, so the same commit built elsewhere would differ), one per platform the owner

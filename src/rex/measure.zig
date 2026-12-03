@@ -35,7 +35,7 @@ fn report(name: []const u8, n: u64, before: [2]u64, after: [2]u64, ns: i96) void
 }
 
 test "measure: the Rex client's calls (only with RWEB_MEASURE)" {
-    if (testing.environ.getPosix("RWEB_MEASURE") == null) return error.SkipZigTest;
+    if (!(try testing.environ.containsUnempty(testing.allocator, "RWEB_MEASURE"))) return error.SkipZigTest;
     const io = testing.io;
     const f = try fake.Fake.start(testing.allocator, io);
     defer f.deinit();

@@ -1011,7 +1011,7 @@ pub const Server = struct {
 
     /// Cuts a transfer that has moved no bytes for `transfer_idle_ms`: shuts the browser's
     /// connection and, for a download, Rex's stream, so whichever side is blocked returns.
-    fn progressWatchdog(s: *Server, p: *Progress, browser_conn: Io.net.Stream, rex_stream: ?Io.net.Stream) void {
+    fn progressWatchdog(s: *Server, p: *Progress, browser_conn: Io.net.Stream, rex_stream: ?rex.ws.Stream) void {
         const limit: i64 = s.opts.transfer_idle_ms;
         const step: i64 = @max(10, @min(1000, s.opts.transfer_idle_ms / 4));
         while (true) {
@@ -1034,7 +1034,7 @@ pub const Server = struct {
         defer entry.deinit(s.gpa);
 
         const max = s.hub.cfg.transfer.max_bytes;
-        var st = rex.transfer.Stream.open(s.gpa, s.io, s.hub.ctl.opts.socket_path, entry.ticket) catch |e| {
+        var st = rex.transfer.Stream.openWith(s.gpa, s.io, s.hub.ctl.opts.socket_path, s.hub.ctl.opts.connector, entry.ticket, rex.ws.handshake_timeout_ms) catch |e| {
             log.info("download: Rex refused the stream: {t}", .{e});
             return refuseXfer(req, .bad_gateway, "Rex did not give the file\n");
         };
