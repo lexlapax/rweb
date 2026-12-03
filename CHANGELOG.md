@@ -26,6 +26,9 @@ Native Windows x64 support (`rweb.exe`):
   - Release packaging (`zig build dist`) adds deterministic `rweb-<version>-windows-x86_64.zip`
     archives alongside macOS and Linux `.tar.gz` archives.
   - Dedicated Windows security review recorded in `docs/security-review-2026-12-02-windows.md`.
+- Vendored wterm updated to `0.6.1` (`@wterm/core`, `@wterm/dom`, `@wterm/ghostty`, fixing
+  box-drawing arm alignment); upstream check recorded for Rex `preview.25`/`preview.27` across all
+  hosts, Ghostty `vt-1.0.2`, Zig `0.17.1`, and xterm.js `6.0.0`.
 
 ## 0.3.1 (2026-11-27)
 

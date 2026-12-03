@@ -77,3 +77,27 @@ tests, the two measurements, the benchmark, and the Rex restart, which needs the
 `rweb-test-` session left behind. (The `failed command:` lines Zig prints come from test steps that write to stderr,
 not from failures: the summary says 51/51 steps succeeded.) The deployed rweb 0.3.1 on both Linux machines restarted with
 the Rex server and serves.
+
+**2026-12-03, before 0.4.0** (Rex checked on both macOS hosts, both Linux hosts and `windows-box`;
+network pins checked against GitHub, ziglang.org and npm):
+
+| Item | Pinned | Found | To do |
+| --- | --- | --- | --- |
+| `rex-api-revision` | 24 | 24 (Rex 0.1.0-preview.25 on both Macs' running servers) and 31 (Rex 0.1.0-preview.27 on both Linux hosts and `windows-box`) | nothing: `api_max_supported` stays 24 |
+| `rex-llms.txt` | preview.25 and preview.27 | both match `tools/upstream.lock` (Windows preview.27 `llms.txt` is byte-identical to Linux preview.27) | nothing |
+| `ghostty-vt` | 1.0.2 | 1.0.2 | nothing |
+| `zig` | 0.17.1 | 0.17.1 | nothing |
+| `@xterm/xterm`, `@xterm/addon-fit` | 6.0.0, 0.11.0 | 6.0.0, 0.11.0 | nothing |
+| `@wterm/core`, `@wterm/dom`, `@wterm/ghostty` | 0.6.0 ×3 | 0.6.1 ×3 | **taken for 0.4.0** (below) |
+| `esbuild` | 0.25.12 | 0.28.2 | nothing: kept, as above |
+
+**`@wterm/*` 0.6.1, taken 2026-12-03 for 0.4.0.** One rendering fix since 0.6.0 (`fix(dom): stop
+box-drawing arms at the orthogonal stroke edge`, `#311`). Rebuilt with `tools/vendor/rebuild.sh`
+against the npm registry's sha512 integrities: only `wterm.js` changed (`wterm.css`,
+`ghostty-vt.wasm`, `LICENSE-wterm.txt`, and the 55,081-byte embedded WebAssembly module inside
+`wterm.js` are byte-identical); all five paste/input hooks rweb installs (`sendPaste`, `handleInput`,
+`handleCompositionEnd`, `_onInput`, `_onCompositionEnd`) are intact. `THIRD-PARTY-NOTICES.md`
+regenerated via `tools/notices.py`. Checked: `tools/vendor/rebuild.sh` exit 0 (every vendored file
+rebuilds byte-identical), `tools/upstream-check.test.sh` pass, `zig build web-test` pass, and
+`zig build test -Doptimize=ReleaseSafe --test-timeout 60s` pass against live Rex (preview.25,
+revision 24).

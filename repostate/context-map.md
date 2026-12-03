@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Native Windows support Phases W0–W4 complete including live Tailscale Serve verification on `windows-box`; ready to merge `wt/windows-native` into `main`, then upstream intake and 0.4.0 waiting-for-input notifications).
+Last updated: 2026-12-03 (Upstream intake for 0.4.0 complete: Rex checked across all 5 hosts, ghostty-vt/Zig/xterm.js current, @wterm/* updated 0.6.0 -> 0.6.1; next: waiting-for-input alerts and Rex-matching UI/color scheme).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,25 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-03: Upstream intake for 0.4.0 (@wterm/* 0.6.1)
+
+Completed full upstream check (`tools/upstream-check.sh rex` across both macOS hosts, both Linux hosts,
+and `windows-box`; `tools/upstream-check.sh network`) and recorded results in
+[docs/upstream-check.md](../docs/upstream-check.md):
+- **Rex (`api_max_supported = 24`):** both macOS servers (`preview.25`, rev 24) and both Linux hosts +
+  `windows-box` (`preview.27`, rev 31; Windows `llms.txt` byte-identical to Linux) all `same` against
+  `tools/upstream.lock`.
+- **Other pins:** `ghostty-vt` `1.0.2`, Zig `0.17.1`, `@xterm/xterm` `6.0.0`, `@xterm/addon-fit`
+  `0.11.0` all `same`; `esbuild` `0.28.2` kept at `0.25.12` for bundle determinism.
+- **Taken:** `@wterm/core`, `@wterm/dom`, `@wterm/ghostty` `0.6.0` -> `0.6.1` (box-drawing arm
+  alignment fix in `@wterm/dom`). Rebuilt `src/bridge/web/vendor/wterm.js`, updated `packages.lock`,
+  `SHA256SUMS`, `tools/notices.py`, `THIRD-PARTY-NOTICES.md`, and `CHANGELOG.md`.
+- **Verified:** `tools/vendor/rebuild.sh` (8/8 `same`), `tools/upstream-check.test.sh` (9/9 `ok`),
+  `zig build web-test` (48/48 pass), `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`
+  (exit 0 against live Rex), `zig fmt --check src build.zig tools`, and `repostate verify`.
+- **Next:** merge `wt/upstream-0.4.0` into `main`, then implement waiting-for-input notifications/sound
+  and Rex-matching UI & color scheme for `0.4.0`.
 
 ## 2026-12-03: Windows live Tailscale Serve verification passed (Phase W4 closed)
 
