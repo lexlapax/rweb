@@ -229,8 +229,11 @@ test "fuzz ws readMessage: reassembly over a fixed reader" {
             while (messages < 64) : (messages += 1) {
                 const m = c.readMessage(testing.allocator) catch break;
                 defer testing.allocator.free(m.data);
+                if (m.opcode == .close) {
+                    try testing.expect(m.data.len <= 125);
+                    break;
+                }
                 try testing.expect(m.data.len <= max_message);
-                if (m.opcode == .close) break;
                 try testing.expect(m.opcode == .text or m.opcode == .binary);
             }
         }

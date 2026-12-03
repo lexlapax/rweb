@@ -129,6 +129,7 @@ comptime {
     std.debug.assert(@offsetOf(FILE_LINK_INFORMATION_HEADER, "RootDirectory") == 8);
     std.debug.assert(@offsetOf(FILE_LINK_INFORMATION_HEADER, "FileNameLength") == 16);
     std.debug.assert(@offsetOf(FILE_LINK_INFORMATION_HEADER, "FileName") == 20);
+    std.debug.assert(@sizeOf(FILE_LINK_INFORMATION_HEADER) == 24);
 }
 
 /// Give `old_dir`'s `old_name` the further name `new_name` in `new_dir` via handle-relative
@@ -188,6 +189,9 @@ pub fn linkAt(
     if (new_n == 0 or new_n > 255) return error.LinkFailed;
     const header_len = @offsetOf(FILE_LINK_INFORMATION_HEADER, "FileName");
     const name_bytes = new_n * @sizeOf(u16);
+    // NtSetInformationFile requires at least @sizeOf(FILE_LINK_INFORMATION_HEADER) (24 bytes on
+    // 64-bit Windows); a 1-UTF-16-unit name is 22 bytes and would return INFO_LENGTH_MISMATCH.
+    const info_len = @max(@sizeOf(FILE_LINK_INFORMATION_HEADER), header_len + name_bytes);
     var buf: [header_len + 512 * @sizeOf(u16)]u8 align(@alignOf(FILE_LINK_INFORMATION_HEADER)) = @splat(0);
     const info: *FILE_LINK_INFORMATION_HEADER = @ptrCast(&buf);
     info.ReplaceIfExists = .FALSE;
@@ -199,7 +203,7 @@ pub fn linkAt(
         file_h,
         &iosb,
         &buf,
-        @intCast(header_len + name_bytes),
+        @intCast(info_len),
         .Link,
     );
     return switch (link_status) {

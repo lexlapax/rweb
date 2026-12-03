@@ -72,8 +72,10 @@ No Critical or High findings were found by any reviewer.
 
 - `zig fmt --check src build.zig tools`: pass
 - `zig build web-test`: 50/50 pass
-- `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`: pass
-- `zig build fuzz --fuzz=200K`: pass across all fuzz targets
-- `sh tools/upstream-check.test.sh` and `sh tools/release-base.test.sh`: pass
+- `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`: pass (all rex, bridge, and fuzz unit tests; 136 hub OOM rounds)
+- `zig build fuzz -Doptimize=ReleaseSafe --fuzz=100K`: pass across all fuzz targets (0 crashes; `parseHeader` 1,505,091 runs; caught and fixed `.close` frame payload assertion in `src/fuzz.zig` after control frames were exempted from data `max_len`)
+- `sh tools/upstream-check.test.sh` (9/9 ok) and `sh tools/release-base.test.sh` (pass, 1 root-only skip): pass
 - `python3 repostate/repostate.py verify` + `guard pre-commit` + `guard commit-msg`: pass
-- Native Windows 11 live test (`x86_64-windows-gnu` `ReleaseSafe` `rweb-bridge-test.exe` + `rex-test` run on `windows-box`): verified `S:(ML;;NWNRNX;;;ME)` mandatory labels, `pipe_win.verifyPeerSid` kernel owner SID, `proc_win` suspended Job Object, `sys_win.linkAt` (`NtSetInformationFile`), and `rweb doctor`.
+- Native Windows 11 live test (`x86_64-windows-gnu` `ReleaseSafe` run on `windows-box`):
+  - `test.exe` (Rex): 131 passed, 9 skipped (live/measure), 0 failed (verified `pipe_win.verifyPeerSid` kernel owner SID + server PID check and explicit user SID DACL)
+  - `rweb-bridge-test.exe` (bridge): 242 passed, 28 skipped (POSIX-only/bench), 0 failed (verified `S:(ML;;NWNRNX;;;ME)` mandatory labels, `proc_win` suspended Job Object, `sys_win.linkAt` `NtSetInformationFile` including 24-byte minimum `FILE_LINK_INFORMATION` length for 1-char names, `win_sec`, and `doctor`)
