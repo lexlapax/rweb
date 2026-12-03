@@ -55,7 +55,7 @@ back at a real keyboard you use Rex itself.
 - Runs only for you: your own Tailscale login (every device you signed in to Tailscale as you), or a
   token. One rweb per machine: each machine with Rex runs its own rweb, at its own address.
 - Easy to keep right: `rweb doctor` checks a setup and says what to fix, and rweb tells you (in its log
-  and on the page) when a newer release is out. Install from Homebrew, the AUR or a signed archive.
+  and on the page) when a newer release is out. Install from Homebrew, the AUR, winget, or a signed archive.
 
 ## How it works
 
@@ -86,7 +86,7 @@ It never listens on the network itself. You reach it in one of two ways:
 You need Rex running, [Tailscale](https://tailscale.com/download) on the Rex machine and on your phone
 (same account, with MagicDNS and HTTPS certificates turned on for the tailnet), and rweb: from Homebrew
 (`brew tap lexlapax/rweb && brew trust lexlapax/rweb && brew install rweb`), the AUR (`rweb-bin`, with any
-AUR helper), or a release archive:
+AUR helper), winget on Windows (`winget install lexlapax.rweb`), or a release archive:
 
 ```sh
 echo 'rweb-release namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB0wc9eAtN/xCGWv2pru3OpgCrJd6mUNNxhHU7ht0RdW' > rweb-release-signers
@@ -204,7 +204,7 @@ tools/upstream-check.sh [rex|network] # what changed upstream of the pins (Rex, 
 
 | | |
 | --- | --- |
-| [User guide](docs/user-guide.md) | Install (Homebrew, AUR, `.tar.gz`/Windows `.zip`), Tailscale or SSH setup, run at boot, several machines, using the page, upgrade, troubleshooting with `rweb doctor`, every option |
+| [User guide](docs/user-guide.md) | Install (Homebrew, AUR, winget, `.tar.gz`/Windows `.zip`), Tailscale or SSH setup, run at boot, several machines, using the page, upgrade, troubleshooting with `rweb doctor`, every option |
 | [Architecture](docs/architecture.md) | Components, diagrams, data and input paths, access checks, source layout |
 | [Changelog](CHANGELOG.md) | What changed in each version |
 | [Security policy](SECURITY.md) | Private vulnerability reporting, supported versions, threat model, release signing key |
@@ -256,5 +256,5 @@ which it is built. The software it contains or serves keeps its own licences:
 rweb is in daily use on Linux, macOS, and Windows. Rex is a preview: rweb pins the Rex API revisions it
 speaks (see `rweb --version`; 0.4.0 speaks 18 to 24, tested against Rex 0.1.0-preview.25–preview.27) and
 is tested against each Rex update. Release archives, signed: macOS on Apple silicon, Linux x86-64 (static,
-any distribution), and Windows x86-64 (`.zip`); macOS and Linux also ship through Homebrew and the AUR
-(Arch Linux).
+any distribution), and Windows x86-64 (`.zip`); packages ship through Homebrew (macOS/Linux), the AUR
+(Arch Linux), and winget (`lexlapax.rweb`, Windows).

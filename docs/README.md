@@ -2,7 +2,7 @@
 
 ## Using rweb
 
-- [User guide](user-guide.md): install (an archive with its signature checked, Homebrew or the AUR); reach
+- [User guide](user-guide.md): install (an archive with its signature checked, Homebrew, the AUR, or winget); reach
   it through Tailscale or an SSH tunnel; run it at boot or login on Linux, macOS and Windows; several machines;
   using the page; file transfer; knowing when to upgrade, upgrading, stopping or removing it;
   troubleshooting with `rweb doctor`; every option.
@@ -20,7 +20,7 @@
 - [File transfer](file-transfer.md): design, limits and threat model of the optional file transfer.
 - [Vendored browser code](vendored-browser-code.md): where each vendored file comes from and how
   `tools/vendor/rebuild.sh` rebuilds them byte for byte.
-- [Packaging](../packaging/README.md): the Homebrew tap and the AUR package, and how each release
+- [Packaging](../packaging/README.md): the Homebrew tap, AUR package, and Windows winget manifests, and how each release
   updates them.
 - [Native Windows](windows.md): native Windows architecture, named-pipe transport, NTFS security checks, `.zip` packaging, and live Tailscale Serve verification (shipped in 0.4.0).
 - [Upstream check](upstream-check.md): what changed upstream of rweb's pins (Rex, Ghostty, Zig, the

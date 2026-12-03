@@ -1,0 +1,7 @@
+#: winget version manifest template for rweb, filled by tools/packaging.sh from a signed release.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.version.1.9.0.schema.json
+PackageIdentifier: lexlapax.rweb
+PackageVersion: @VERSION@
+DefaultLocale: en-US
+ManifestType: version
+ManifestVersion: 1.9.0

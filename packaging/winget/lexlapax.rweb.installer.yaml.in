@@ -1,0 +1,17 @@
+#: winget installer manifest template for rweb, filled by tools/packaging.sh from a signed release.
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
+PackageIdentifier: lexlapax.rweb
+PackageVersion: @VERSION@
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+- RelativeFilePath: rweb-@VERSION@-windows-x86_64\rweb.exe
+  PortableCommandAlias: rweb
+UpgradeBehavior: uninstallPrevious
+ReleaseDate: @RELEASE_DATE@
+Installers:
+- Architecture: x64
+  InstallerUrl: https://github.com/lexlapax/rweb/releases/download/v@VERSION@/rweb-@VERSION@-windows-x86_64.zip
+  InstallerSha256: @SHA256_WINDOWS_X86_64_UPPER@
+ManifestType: installer
+ManifestVersion: 1.9.0

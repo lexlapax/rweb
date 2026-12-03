@@ -43,6 +43,15 @@ installs the release archive below, checked by its SHA-256.
 (`yay -S rweb-bin`). It installs `/usr/bin/rweb` and a systemd user unit, `rweb.service`, that runs
 `rweb tailscale`: `systemctl --user enable --now rweb`.
 
+**Windows**, from winget (once the `microsoft/winget-pkgs` package is live):
+
+```powershell
+winget install lexlapax.rweb
+```
+
+It installs the portable `rweb.exe` from the signed release `.zip` archive (verified by its SHA-256) and
+puts `rweb` on your `PATH`. Or install the `.zip` release archive directly below.
+
 **The release archive**, anywhere else. Download the archive for your platform, `SHA256SUMS` and `SHA256SUMS.sig` from the release, then:
 
 ```sh
@@ -468,6 +477,7 @@ To upgrade, read [CHANGELOG.md](../CHANGELOG.md), then:
 
 - **Homebrew:** `brew upgrade rweb && brew services restart rweb`.
 - **AUR:** upgrade `rweb-bin` with your helper (`yay -Syu rweb-bin`), then `systemctl --user restart rweb`.
+- **winget (Windows):** stop `rweb.exe`, run `winget upgrade lexlapax.rweb`, and start `rweb.exe` again.
 - **Archive:** install the new archive over `~/.local/bin/rweb` as in section 2, signature first (keep the
   old binary if you may want it back), then `systemctl --user restart rweb` on Linux or
   `launchctl kickstart -k "gui/$(id -u)/local.rweb"` on macOS. On Windows, stop `rweb.exe`, verify and
@@ -541,8 +551,9 @@ Installed with Homebrew: `brew services stop rweb && brew uninstall rweb` in pla
 binary lines (`brew untap lexlapax/rweb` too, when nothing else comes from it). From the AUR:
 `systemctl --user disable --now rweb` and `sudo pacman -R rweb-bin`. The Serve entry and the files in
 `~/.config/rweb` are removed as above either way. On Windows (PowerShell): stop `rweb.exe` (and remove
-any Task Scheduler entry), run `tailscale serve --https=12443 off`, and delete `%LOCALAPPDATA%\rweb`
-(which holds the secret/token and, if you unpacked it there, `rweb.exe`).
+any Task Scheduler entry), run `tailscale serve --https=12443 off`, uninstall `winget uninstall lexlapax.rweb`
+(if installed with winget), and delete `%LOCALAPPDATA%\rweb` (which holds the secret/token and, if you
+unpacked the archive there, `rweb.exe`).
 
 `tailscale serve --https=12443 off` removes only that entry; `tailscale serve reset` removes every Serve
 entry on the machine, rweb's or not. When you have only tried rweb in a terminal, stop it with Ctrl-C and

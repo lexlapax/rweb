@@ -1,9 +1,17 @@
 # Agent context map
 
-Last updated: 2026-12-03 (0.4.0 ready to push and sign: macOS & Windows live previews tested and approved by owner, holistic docs sweep done, and 4 fresh 0.4.0 screenshots captured and wired into README, user guide, and dist packaging).
+Last updated: 2026-12-03 (`v0.4.0` released on GitHub, Homebrew `1288852` published, winget PR `microsoft/winget-pkgs#496491` submitted, winget packaging templates + docs added; AUR commit `296e821` staged for push).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
+
+## 2026-12-03: v0.4.0 release & packaging (Homebrew, AUR, winget)
+
+- **GitHub Release `v0.4.0`:** tagged at `c4f752062a45b4a0dba5ff30265418d5b6b81885` and published with signed archives (`macos-arm64.tar.gz`, `linux-x86_64.tar.gz`, `windows-x86_64.zip`), `SHA256SUMS`, `SHA256SUMS.sig`, and `BUILDINFO`.
+- **Homebrew:** audited (`brew style`, `brew audit --strict`, `brew fetch --force` in temporary tap `lexlapax/rweb-check`) and pushed to `lexlapax/homebrew-rweb` (`1288852`).
+- **AUR (`rweb-bin`):** built and verified on Arch (`makepkg -f`, both checksums passed, binary reports `rweb 0.4.0` / `vt-1.0.2`), `.SRCINFO` generated, commit `296e821`.
+- **Windows winget (`lexlapax.rweb`):** validated on Windows 11 (`winget validate --manifest`, schema `1.9.0`), submitted to `microsoft/winget-pkgs` (PR `#496491`), and added `packaging/winget/` templates + `tools/packaging.sh` support + updated `packaging/README.md`, `README.md`, `docs/user-guide.md`, `docs/windows.md`, `docs/architecture.md`, and `docs/README.md`.
+- **Next:** complete AUR `rweb-bin` push (SSH agent approval), push winget packaging/docs commit to `main`, run post-release upstream check (`docs/upstream-check.md`), and deploy `0.4.0` via `setup-repo`.
 
 ## 2026-12-03: 0.4.0 pre-release build, docs sweep & fresh screenshots
 
