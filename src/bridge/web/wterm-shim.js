@@ -13,7 +13,8 @@ window.makeWtermTerminal = async function (host, {fontSize}) {
   const core = await GhosttyCore.load({wasmPath: 'vendor/ghostty-vt.wasm'});
   // No auto-sizing: the grid is Rex's, and changes only when Rex says so.
   const handlers = {data: () => {}};
-  const wt = new WTerm(host, {core, cols: 80, rows: 24, autoResize: false, cursorBlink: true, scrollbackLines: 10000, onData: d => handlers.data(d), onBinary: () => {}});
+  let writing = 0;
+  const wt = new WTerm(host, {core, cols: 80, rows: 24, autoResize: false, cursorBlink: true, scrollbackLines: 10000, onData: d => { if (writing === 0) handlers.data(d); }, onBinary: () => {}});
   await wt.init();
   // Drop wterm's replies to terminal queries (see above), draining them so they cannot pile up.
   // This is a security rule, not a nicety: a program's query ("report the title") answered by the
@@ -79,8 +80,8 @@ window.makeWtermTerminal = async function (host, {fontSize}) {
     element: host,
     get textarea() { return wt.input && wt.input.textarea; },
     get cols() { return wt.cols; }, get rows() { return wt.rows; },
-    write(data) { wt.write(data); },
-    reset() { wt.write('\x1bc'); },
+    write(data) { writing++; try { wt.write(data); } finally { writing--; } },
+    reset() { writing++; try { wt.write('\x1bc'); } finally { writing--; } },
     resize(c, r) { wt.resize(c, r); },
     focus() { wt.focus(); },
     blur() { const t = term.textarea; if (t) t.blur(); },
@@ -109,8 +110,8 @@ window.makeWtermTerminal = async function (host, {fontSize}) {
         if (num(t.foreground) !== null) c.foreground = num(t.foreground);
         if (num(t.background) !== null) c.background = num(t.background);
         if (num(t.cursor) !== null) c.cursor = num(t.cursor);
-        for (const entry of t.palette || []) {
-          const m = /^(\d+)=([0-9a-fA-F]{6})$/.exec(entry);
+        for (const entry of Array.isArray(t.palette) ? t.palette : []) {
+          const m = /^(\d+)=([0-9a-fA-F]{6})$/.exec(String(entry || ''));
           if (m && Number(m[1]) < 16) c.palette[Number(m[1])] = parseInt(m[2], 16);
         }
         try { wt.setThemeColors({foreground: c.foreground, background: c.background, cursor: c.cursor, palette: c.palette.slice()}); }

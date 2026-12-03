@@ -309,7 +309,7 @@ test "fuzz originMatches: a match is the page's scheme and the very host asked f
     }.run, .{});
 }
 
-test "fuzz cleanPaste: no ESC or C1 control survives, and the rest is kept as it was" {
+test "fuzz cleanPaste: no disallowed control or BiDi codepoint survives, and the rest is kept as it was" {
     try testing.fuzz({}, struct {
         fn run(_: void, smith: *testing.Smith) anyerror!void {
             var buf: [256]u8 = undefined;
@@ -320,22 +320,21 @@ test "fuzz cleanPaste: no ESC or C1 control survives, and the rest is kept as it
             };
             defer testing.allocator.free(out);
             try testing.expect(std.unicode.utf8ValidateSlice(out));
-            try testing.expect(std.mem.indexOfScalar(u8, out, 0x1b) == null);
             var it = std.unicode.Utf8View.initUnchecked(out).iterator();
-            while (it.nextCodepoint()) |c| try testing.expect(c < 0x80 or c > 0x9f);
-            // Only removed, never changed: the input with ESC and C1 taken out, by code point.
+            while (it.nextCodepoint()) |c| try testing.expect(!protocol.isStrippedPasteCodepoint(c));
+            // Only removed, never changed: the input with disallowed controls taken out, by code point.
             var want: std.ArrayList(u8) = .empty;
             defer want.deinit(testing.allocator);
             var in = std.unicode.Utf8View.initUnchecked(text).iterator();
             while (in.nextCodepointSlice()) |c| {
                 const cp = std.unicode.utf8Decode(c) catch unreachable; // validated above
-                if (cp != 0x1b and (cp < 0x80 or cp > 0x9f)) try want.appendSlice(testing.allocator, c);
+                if (!protocol.isStrippedPasteCodepoint(cp)) try want.appendSlice(testing.allocator, c);
             }
             try testing.expectEqualSlices(u8, want.items, out);
         }
     }.run, .{ .corpus = &.{
         seed("plain text\n"),
-        seed("a\x1b[31mred\x1b[0m \xc2\x9b2J \xc2\xa0 it\xe2\x80\x99s \xf0\x9f\x98\x80"),
+        seed("a\x1b[31mred\x1b[0m \x00\x04\x0b\x0c\x7f \xc2\x9b2J \u{202E}rtl\u{202C} \xc2\xa0 it\xe2\x80\x99s \xf0\x9f\x98\x80"),
         seed("x\x9by"),
         seed("\xc2"),
     } });

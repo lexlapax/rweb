@@ -238,28 +238,36 @@ fn wordField(o: std.json.ObjectMap, name: []const u8, max: usize) ParseError![]c
     return v.string;
 }
 
-/// What a browser's paste may send to a terminal: `text` without ESC and without the C1 controls
-/// (U+0080 to U+009F, which UTF-8 encodes as C2 80 to C2 9F). Every other character is kept whole: bytes
-/// 0x80 to 0x9F are also the continuation bytes of ordinary characters (’ € ß emoji), so only the
-/// two-byte C1 sequences are removed. The result is valid UTF-8 when `text` is (the browser's JSON always
-/// is); `error.InvalidUtf8` otherwise. Caller frees.
+/// Code points stripped from browser pastes before they reach a terminal:
+/// - C0 controls except TAB, LF and CR (NUL..BS, VT, FF, SO..US, including ESC)
+/// - DEL (0x7F)
+/// - C1 controls (U+0080..U+009F, including single-character CSI U+009B)
+/// - Unicode bidirectional override/isolate controls (U+061C, U+200E..U+200F, U+202A..U+202E,
+///   U+2066..U+2069) that can disguise pasted text in a confirmation dialog.
+pub fn isStrippedPasteCodepoint(cp: u21) bool {
+    if (cp < 0x20) return cp != '\t' and cp != '\n' and cp != '\r';
+    if (cp == 0x7f) return true;
+    if (cp >= 0x80 and cp <= 0x9f) return true;
+    return switch (cp) {
+        0x061C, 0x200E, 0x200F, 0x202A...0x202E, 0x2066...0x2069 => true,
+        else => false,
+    };
+}
+
+/// What a browser's paste may send to a terminal: `text` without control characters other than
+/// TAB, LF and CR, without DEL, C1 controls (U+0080..U+009F) and without Unicode bidirectional
+/// controls. Ordinary text and Unicode characters (including ones whose UTF-8 continuation bytes
+/// fall in 0x80..0x9F) are kept whole. The result is valid UTF-8 when `text` is; `error.InvalidUtf8`
+/// otherwise. Caller frees.
 pub fn cleanPaste(gpa: Allocator, text: []const u8) error{ InvalidUtf8, OutOfMemory }![]u8 {
     if (!std.unicode.utf8ValidateSlice(text)) return error.InvalidUtf8;
     var out = try std.ArrayList(u8).initCapacity(gpa, text.len);
     errdefer out.deinit(gpa);
-    var i: usize = 0;
-    while (i < text.len) {
-        const c = text[i];
-        if (c == 0x1b) {
-            i += 1;
-            continue;
-        }
-        if (c == 0xc2 and i + 1 < text.len and text[i + 1] >= 0x80 and text[i + 1] <= 0x9f) {
-            i += 2;
-            continue;
-        }
-        out.appendAssumeCapacity(c);
-        i += 1;
+    var it = std.unicode.Utf8View.initUnchecked(text).iterator();
+    while (it.nextCodepointSlice()) |slice| {
+        const cp = std.unicode.utf8Decode(slice) catch unreachable; // validated above
+        if (isStrippedPasteCodepoint(cp)) continue;
+        out.appendSliceAssumeCapacity(slice);
     }
     return out.toOwnedSlice(gpa);
 }
@@ -462,11 +470,40 @@ test "protocol: every message type parses, and a failed allocation at any point 
     try testing.checkAllAllocationFailures(testing.allocator, parseEach, .{@as([]const []const u8, &one_of_each)});
 }
 
-test "cleanPaste removes ESC and C1 and keeps every other character whole" {
+test "cleanPaste removes C0 (except TAB/LF/CR), DEL, C1 and BiDi controls and keeps ordinary Unicode" {
     const a = testing.allocator;
-    const out = try cleanPaste(a, "a\x1bb\xc2\x9bc\xc2\xa0e\u{00e9}\t\n");
+    const out = try cleanPaste(a, "a\x1bb\xc2\x9bc\xc2\xa0e\u{00e9}\t\n\r");
     defer a.free(out);
-    try testing.expectEqualStrings("abc\xc2\xa0e\u{00e9}\t\n", out);
+    try testing.expectEqualStrings("abc\xc2\xa0e\u{00e9}\t\n\r", out);
+
+    // Exhaustively check every ASCII control byte 0x00..0x1f and 0x7f.
+    var all_ctrl: [33]u8 = undefined;
+    for (0..32) |i| all_ctrl[i] = @intCast(i);
+    all_ctrl[32] = 0x7f;
+    const stripped_ctrl = try cleanPaste(a, &all_ctrl);
+    defer a.free(stripped_ctrl);
+    try testing.expectEqualStrings("\t\n\r", stripped_ctrl);
+
+    // Every C1 control U+0080..U+009F is stripped.
+    var c1: std.ArrayList(u8) = .empty;
+    defer c1.deinit(a);
+    try c1.append(a, 'x');
+    for (0x80..0xa0) |cp| {
+        var enc: [4]u8 = undefined;
+        const n = std.unicode.utf8Encode(@intCast(cp), &enc) catch unreachable;
+        try c1.appendSlice(a, enc[0..n]);
+    }
+    try c1.append(a, 'y');
+    const stripped_c1 = try cleanPaste(a, c1.items);
+    defer a.free(stripped_c1);
+    try testing.expectEqualStrings("xy", stripped_c1);
+
+    // Unicode BiDi controls are stripped.
+    const bidi = "a\u{061C}\u{200E}\u{200F}\u{202A}\u{202B}\u{202C}\u{202D}\u{202E}\u{2066}\u{2067}\u{2068}\u{2069}b";
+    const stripped_bidi = try cleanPaste(a, bidi);
+    defer a.free(stripped_bidi);
+    try testing.expectEqualStrings("ab", stripped_bidi);
+
     // Characters whose UTF-8 holds bytes 0x80 to 0x9f are ordinary text, not C1 controls.
     const text = "it\u{2019}s \u{201c}fine\u{201d} \u{2014} 5\u{20ac} Stra\u{00df}e \u{0410}\u{0411} \u{1f600} \u{65e5}\u{672c}";
     const kept = try cleanPaste(a, text);

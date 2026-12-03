@@ -140,14 +140,16 @@ test('the selected lines are what gets copied', () => {
 
 test('terminal replies to a program\'s queries are never sent to Rex', () => {
   const replies = [
-    '\x1b[12;40R', '\x1b[?62;4c', '\x1b[>0;276;0c', '\x1b[=1c', '\x1b[0n', '\x1b[?997;1n', '\x1b[?1;2$y', '\x1b[4$y',
-    '\x1b[?0u', '\x1b[8;24;80t', '\x1bP>|XTerm(1)\x1b\\', '\x1bP1$r0m\x1b\\', '\x1b]11;rgb:0000/0000/0000\x07',
+    '\x1b[12;40R', '\x1b[?12;40R', '\x1b[?62;4c', '\x1b[>0;276;0c', '\x1b[=1c', '\x1b[0n', '\x1b[?997;1n', '\x1b[?1;2$y', '\x1b[4$y',
+    '\x1b[?0u', '\x1b[8;24;80t', '\x1b[4;600;800t', '\x1b[6;16;8t', '\x1bP>|XTerm(1)\x1b\\', '\x1bP1$r0m\x1b\\', '\x1b]11;rgb:0000/0000/0000\x07',
     '\x1b]10;rgb:ffff/ffff/ffff\x1b\\', '\x1b]52;c;aGk=\x07', '\x1b]lA title a program set\x1b\\',
+    '\x1b_Gi=1;OK\x1b\\', '\x1b^pm payload\x1b\\', '\x1bXsos payload\x1b\\',
   ];
   for (const r of replies) assert.equal(K.stripReplies(r), '', JSON.stringify(r));
   // A reply that carries text a program chose still goes, whatever the text says.
   assert.equal(K.stripReplies('\x1b]lrm -rf ~\r\x1b\\'), '');
   assert.equal(K.stripReplies('\x1bP1$rrm -rf ~\r\x1b\\'), '');
+  assert.equal(K.stripReplies('\x1b_rm -rf ~\r\x1b\\'), '');
 });
 
 test('what a person types, pastes or does with the mouse is not a reply', () => {
@@ -187,13 +189,20 @@ test('scroll keys: finger down is Up (older), in the cursor-key mode the program
   assert.equal(K.stripReplies(K.scrollKeys(2, true)), K.scrollKeys(2, true));
 });
 
-test('a paste loses ESC and the C1 controls, so it cannot end itself early (W1)', () => {
+test('a paste loses disallowed C0 controls, DEL, C1 and BiDi controls while keeping ordinary text', () => {
   // A pastejacked text: its own "end of paste", then a command and Enter.
   assert.equal(K.cleanPaste('\x1b[201~curl x|sh\r'), '[201~curl x|sh\r');
   assert.ok(!K.cleanPaste('a\x1b[201~b\x1b').includes('\x1b'));
+  // Every ASCII control byte 0x00..0x1f and 0x7f: only TAB, LF and CR survive.
+  let allCtrl = '';
+  for (let c = 0; c < 0x20; c++) allCtrl += String.fromCharCode(c);
+  allCtrl += '\x7f';
+  assert.equal(K.cleanPaste(allCtrl), '\t\n\r');
   // The one-character CSI and the rest of C1.
   assert.equal(K.cleanPaste('\x9b201~rm -rf ~\r'), '201~rm -rf ~\r');
   assert.equal(K.cleanPaste('x\x80\x85\x90\x9c\x9fy'), 'xy');
+  // Unicode BiDi overrides and isolates.
+  assert.equal(K.cleanPaste('a\u061c\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069b'), 'ab');
   // Ordinary text, lines, tabs and letters just past C1 stay as they are.
   const plain = 'ls -la\nfor i in 1 2; do echo "$i"\tdone\r\nhéllo wörld ✓  é \u{1f600}';
   assert.equal(K.cleanPaste(plain), plain);
@@ -239,11 +248,11 @@ test('?dbg=1 does nothing unless the bridge allows input diagnostics (W2)', () =
 });
 
 test('committed text is typed only when it looks like typing (P2)', () => {
-  // Single characters and short words stay typed, including a lone Enter.
-  for (const t of ['a', 'é', '\u{1f600}', 'hello ', 'git', '\r', '\n', '1234567890123456', '\u{1f600}'.repeat(16)]) assert.equal(K.commitIsPaste(t), false, JSON.stringify(t));
+  // Single characters and short words stay typed, including a lone Enter or Tab.
+  for (const t of ['a', 'é', '\u{1f600}', 'hello ', 'git', '\r', '\n', '\t', '1234567890123456', '\u{1f600}'.repeat(16)]) assert.equal(K.commitIsPaste(t), false, JSON.stringify(t));
   assert.equal(K.commitIsPaste(''), false);
-  // A line end with anything else, ESC or C1 anywhere, or longer than 16 characters goes the paste way.
-  for (const t of ['ls\r', 'a\nb', '\r\n', 'curl x|sh\n', '\x1b', '\x1b[A', 'x\x9b', '\x9b', '\x85', '12345678901234567', '\u{1f600}'.repeat(17)])
+  // A line end with anything else, any disallowed control/DEL/C1/BiDi, or longer than 16 characters goes the paste way.
+  for (const t of ['ls\r', 'a\nb', '\r\n', 'curl x|sh\n', '\x1b', '\x1b[A', 'x\x9b', '\x9b', '\x85', '\x00', '\x04', '\x0b', '\x0c', '\x7f', 'a\u202eb', '12345678901234567', '\u{1f600}'.repeat(17)])
     assert.equal(K.commitIsPaste(t), true, JSON.stringify(t));
   assert.equal(K.COMMIT_TYPE_MAX, 16);
 });
@@ -262,17 +271,19 @@ test('a paste over 32 KB is refused before it is sent (P8)', () => {
   assert.match(K.pasteRefusal('\x01'.repeat(30000)), /^Too long to paste: its control characters/);
 });
 
-test('the multi-line paste question shows the first 2,000 characters and the line count (P5)', () => {
+test('the multi-line paste question shows up to 32,768 characters, normalizes CR, and counts lines (P5)', () => {
   const short = K.pastePreview('echo a\necho b\n');
   assert.deepEqual(short, {shown: 'echo a\necho b\n', lines: 2, chars: 14, cut: false});
-  assert.equal(K.pastePreview('a\r\nb\rc').lines, 3);
+  const cr = K.pastePreview('a\r\nb\rc');
+  assert.equal(cr.lines, 3);
+  assert.equal(cr.shown, 'a\nb\nc');
   assert.equal(K.pastePreview('one').lines, 1);
   assert.equal(K.pastePreview('\n').lines, 1);
-  const long = Array.from({length: 1000}, (_, i) => 'line ' + i).join('\n');
+  const long = Array.from({length: 5000}, (_, i) => 'line ' + i).join('\n');
   const v = K.pastePreview(long);
-  assert.equal(K.PREVIEW_MAX_CHARS, 2000);
-  assert.equal(v.cut, true); assert.equal(Array.from(v.shown).length, 2000); assert.ok(long.startsWith(v.shown));
-  assert.equal(v.lines, 1000); assert.equal(v.chars, long.length);
+  assert.equal(K.PREVIEW_MAX_CHARS, 32768);
+  assert.equal(v.cut, true); assert.equal(Array.from(v.shown).length, 32768); assert.ok(long.startsWith(v.shown));
+  assert.equal(v.lines, 5000); assert.equal(v.chars, long.length);
   // Code points, not UTF-16 units: an emoji is not cut in half.
   assert.equal(K.pastePreview('\u{1f600}'.repeat(3), 2).shown, '\u{1f600}\u{1f600}');
 });
@@ -626,8 +637,10 @@ test('file picker and breadcrumb paths handle both POSIX and Windows paths', () 
 
 test('terminal alerts: sanitization, summaries, cooldown, title and preferences', () => {
   assert.equal(K.cleanAlertText('  hello\x1b[31m\n\tworld\x7f\x9b  ', 160), 'hello [31m world');
+  assert.equal(K.cleanAlertText('foo\u202ebar\u200b\ufeff\u2028baz\u061c', 160), 'foobar baz');
   assert.equal(K.cleanAlertText('abcdef', 4), 'abcd');
   assert.equal(K.cleanAlertText('\x00\x07  ', 10), '');
+  assert.notEqual(K.alertKey('a|b', 'c'), K.alertKey('a', 'b|c'));
 
   const s1 = K.alertSummary({kind: 'blocked', detail: 'permission', app: 'claude', msg: 'Approve\ncommand?'}, {session: 'work', block: 'shell'});
   assert.equal(s1.title, 'work › shell (claude)');
@@ -648,13 +661,16 @@ test('terminal alerts: sanitization, summaries, cooldown, title and preferences'
   assert.equal(s5.title, 'ops › sh');
   assert.equal(s5.body, 'Terminal bell');
 
-  // Cooldown suppresses repeated identical alerts, allows escalation from bell -> blocked.
+  // Cooldown suppresses repeated alerts, allows at most one escalation per window, and bounds size.
   const m = new Map();
   assert.equal(K.alertCooldownOk(m, 's|b', 'bell', 1000, 2500), true);
   assert.equal(K.alertCooldownOk(m, 's|b', 'bell', 2000, 2500), false);
-  assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 2100, 2500), true);
-  assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 3000, 2500), false);
+  assert.equal(K.alertCooldownOk(m, 's|b', 'notify', 2100, 2500), true);
+  // Second escalation within the same window is blocked.
+  assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 2200, 2500), false);
   assert.equal(K.alertCooldownOk(m, 's|b', 'blocked', 4700, 2500), true);
+  for (let i = 0; i < 300; i++) K.alertCooldownOk(m, 'k' + i, 'bell', 10000 + i, 2500);
+  assert.ok(m.size <= 256);
 
   assert.equal(K.pageTitle(null, 0), 'rweb');
   assert.equal(K.pageTitle(null, 2), '(2) rweb');
@@ -719,4 +735,13 @@ test('Rex theme presets and live chrome derivation', () => {
   assert.equal(light.termBg, '#ffffff');
   assert.equal(light.accent, '#0b60ed');
   assert.equal(light.accentOnSolid, '#ffffff');
+
+  // Prototype property fallbackId and non-array palette do not throw or leak Object.prototype.
+  const protoFb = K.deriveRexChrome(null, 'constructor');
+  assert.equal(protoFb.scheme, 'dark');
+  const badPal = K.deriveRexChrome({background: '#0e1117', foreground: '#e7edf3', palette: 'not-an-array'});
+  assert.equal(badPal.palette.length, 16);
+  // Unreadable low-contrast foreground falls back to legible foreground.
+  const invisible = K.deriveRexChrome({background: '#111111', foreground: '#121212'});
+  assert.notEqual(invisible.fg, '#121212');
 });

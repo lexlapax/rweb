@@ -26,6 +26,7 @@ const state = {
   linkChecked: false,                     // this connection's first message passed keys.js `looksLikeRweb` (token mode)
   tree: [], current: null,               // {session, block}
   opened: false,                          // the bridge confirmed it shows `current` (see `ready`)
+  openedFromAlert: false,                 // true when switched via an alert toast (wait for `opened`, no auto-focus)
   cols: 80, rows: 24, historyRows: 0,
   soft: false,                            // a soft keyboard is in use
   latched: {ctrl: false, alt: false, shift: false},
@@ -96,10 +97,29 @@ if (kind === 'wterm') {
     termKind = 'wterm';
   } catch (e) { console.warn('wterm did not start; using xterm.js', e); startupNote = 'wterm did not start: using the standard terminal'; term = null; }
 }
+let suppressXtermFocus = 0;
+function openOsc8Link(raw) {
+  let u;
+  try { u = new URL(String(raw || '')); } catch { return; }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+  const shown = u.href;
+  confirmAction({title: 'Open link?', message: `A program in this terminal linked to:\n${shown}`, ok: 'Open'}).then(ok => {
+    if (ok) window.open(shown, '_blank', 'noopener,noreferrer');
+  });
+}
+$('term').addEventListener('click', e => {
+  const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+  if (!a) return;
+  e.preventDefault(); e.stopPropagation();
+  openOsc8Link(a.getAttribute('href'));
+}, true);
 if (!term) {
   term = new Terminal({
     cols: 80, rows: 24, scrollback: 10000, allowProposedApi: true,
     fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: state.fontSize, cursorBlink: true,
+    linkHandler: {
+      activate(_ev, uri) { openOsc8Link(uri); },
+    },
   });
   fitAddon = new FitAddon.FitAddon();
   term.loadAddon(fitAddon);
@@ -108,6 +128,19 @@ if (!term) {
   for (const id of [{final:'c'},{prefix:'>',final:'c'},{prefix:'=',final:'c'},{final:'n'},{prefix:'?',final:'n'},
     {intermediates:'$',final:'p'},{prefix:'?',intermediates:'$',final:'p'},{prefix:'>',final:'q'},{final:'t'},{prefix:'?',final:'u'}])
     term.parser.registerCsiHandler(id, () => true);
+  // Enabling focus reporting (CSI ? 1004 h) makes xterm.js emit an immediate \x1b[I or \x1b[O
+  // reply while output is being processed; drop that output-triggered reply while still allowing
+  // xterm.js to toggle the mode (return false).
+  term.parser.registerCsiHandler({prefix: '?', final: 'h'}, params => {
+    for (let i = 0; i < params.length; i++) {
+      if (params[i] === 1004) {
+        suppressXtermFocus++;
+        queueMicrotask(() => { suppressXtermFocus = Math.max(0, suppressXtermFocus - 1); });
+        break;
+      }
+    }
+    return false;
+  });
   term.parser.registerDcsHandler({intermediates:'$', final:'q'}, () => true);
   for (const n of [4, 10, 11, 12]) term.parser.registerOscHandler(n, data => data.includes('?'));
 }
@@ -135,10 +168,9 @@ function send(obj) { if (state.ws && state.ws.readyState === 1 && state.linkChec
 // `opened`: the bridge has said it shows state.current (an `opened` for it arrived). Until then the
 // bridge may still be on the terminal shown before, so nothing is typed and its output is not drawn.
 function ready() { return !!state.current && state.opened; }
-// Typing does not wait for `opened`: the bridge handles one page's messages in order, so input sent after
-// an `open` reaches that terminal, or nothing if the open was refused (a refused open also leaves the old
-// terminal). Waiting would drop what is typed in the moment after a switch.
-function canType() { return !!state.current && !state.observe && state.rexUp && link.healthy; }
+// Typing does not wait for `opened` on normal switches (the bridge preserves message order),
+// except when a switch was initiated from a terminal alert toast (wait until `opened` confirms).
+function canType() { return !!state.current && (!state.openedFromAlert || state.opened) && !state.observe && state.rexUp && link.healthy; }
 // Why typing was refused, for the notice.
 function whyNot() { return !link.healthy ? 'Not connected: not sent' : 'Typing is off'; }
 
@@ -149,14 +181,16 @@ function clearLatched() {
 
 // Pastes, mouse reports and keys xterm.js encodes come through onData. On a touch device typed
 // text does not (see the soft keyboard below).
+const PASSIVE_INPUT_RE = /^(?:\x1b\[[IO]|\x1b\[<35;[0-9;]+[Mm])+$/;
 term.onData(d => {
+  if (suppressXtermFocus > 0 && (d === '\x1b[I' || d === '\x1b[O')) return;
   d = K.stripReplies(d);                    // never type a terminal's answer to a program's question
   if (!d) return;
   if (!canType()) { if (state.current && !link.healthy) notice(whyNot()); return; }
   if (d === '\r') softReset();                       // a new line starts: forget what was typed
   const r = K.applyLatched(state.latched, d);
   if (r.used) clearLatched();
-  clearAlert(state.current.session, state.current.block);
+  if (!PASSIVE_INPUT_RE.test(r.text)) clearAlert(state.current.session, state.current.block);
   send({t: 'in', d: r.text});
 });
 term.onBinary(d => { d = K.stripReplies(d); if (d && canType()) send({t: 'in', d}); });
@@ -394,11 +428,43 @@ function setFontSize(n) {
 }
 
 // ---- status and alerts ----
-function notice(text, onClick) {
-  const n = $('notice'); n.textContent = text; n.hidden = false;
-  n.classList.toggle('clickable', typeof onClick === 'function');
-  n.onclick = typeof onClick === 'function' ? () => { n.hidden = true; n.onclick = null; n.classList.remove('clickable'); onClick(); } : null;
-  clearTimeout(notice.t); notice.t = setTimeout(() => { n.hidden = true; n.onclick = null; n.classList.remove('clickable'); }, 4500);
+const ALERT_CLICK_GUARD_MS = 600;
+function hideNotice() {
+  const n = $('notice');
+  n.hidden = true;
+  n.classList.remove('alert-toast');
+  n.replaceChildren();
+  clearTimeout(notice.t);
+}
+function notice(text) {
+  const n = $('notice');
+  n.classList.remove('alert-toast');
+  n.replaceChildren(document.createTextNode(text));
+  n.hidden = false;
+  clearTimeout(notice.t);
+  notice.t = setTimeout(hideNotice, 4500);
+}
+// Distinct, rweb-framed toast for terminal alerts: top-anchored, explicit Open button, and ignores
+// clicks for ALERT_CLICK_GUARD_MS after appearing or changing so background output cannot hijack a
+// click into an attacker's terminal.
+function alertNotice(summary, onOpen) {
+  const n = $('notice');
+  const shownAt = Date.now();
+  n.classList.add('alert-toast');
+  const body = el('div', 'alert-body');
+  body.append(el('span', 'alert-head', `Terminal alert \u00b7 ${summary.where}`));
+  body.append(el('span', 'alert-msg', summary.body));
+  const btn = el('button', 'alert-open', 'Open');
+  btn.type = 'button';
+  btn.onclick = () => {
+    if (Date.now() - shownAt < ALERT_CLICK_GUARD_MS) return;
+    hideNotice();
+    onOpen();
+  };
+  n.replaceChildren(body, btn);
+  n.hidden = false;
+  clearTimeout(notice.t);
+  notice.t = setTimeout(hideNotice, 4500);
 }
 
 // Synthesized chime via Web Audio API: zero audio files, works under the page's strict CSP.
@@ -463,18 +529,36 @@ function updateTitleAndAlertDots() {
   }
 }
 
+let alertRenderRaf = 0;
+function scheduleAlertRender() {
+  if (alertRenderRaf) return;
+  alertRenderRaf = requestAnimationFrame(() => {
+    alertRenderRaf = 0;
+    renderTree(); renderCrumb(); updateTitleAndAlertDots();
+  });
+}
+
 function clearAlert(session, block) {
   const key = K.alertKey(session, block);
   if (!state.alerts.delete(key)) return;
-  renderTree(); renderCrumb(); updateTitleAndAlertDots();
+  scheduleAlertRender();
+}
+
+function clearAllAlerts() {
+  if (!state.alerts.size) return;
+  state.alerts.clear();
+  scheduleAlertRender();
+}
+
+function knownInTree(session, block) {
+  return state.tree.some(s => s.id === session && s.blocks.some(b => b.id === block));
 }
 
 function pruneAlerts() {
   if (!state.alerts.size) return;
   let changed = false;
   for (const [key, a] of state.alerts) {
-    const exists = state.tree.some(s => s.id === a.session && s.blocks.some(b => b.id === a.block));
-    if (!exists) { state.alerts.delete(key); changed = true; }
+    if (!knownInTree(a.session, a.block)) { state.alerts.delete(key); changed = true; }
   }
   if (changed) updateTitleAndAlertDots();
 }
@@ -490,28 +574,34 @@ function fireDesktopNotification(a, summary) {
     });
     n.onclick = () => {
       try { window.focus(); } catch {}
-      openBlock(a.session, a.block);
+      openBlock(a.session, a.block, false, true);
       try { n.close(); } catch {}
     };
   } catch {}
 }
 
 function onAlert(m) {
-  if (!m || !m.session || !m.block) return;
+  if (!m) return;
+  if (m.kind === 'reset') { clearAllAlerts(); return; }
+  if (!m.session || !m.block) return;
   const key = K.alertKey(m.session, m.block);
   if (m.kind === 'clear') { clearAlert(m.session, m.block); return; }
+  if (state.tree.length > 0 && !knownInTree(m.session, m.block)) return;
   const fire = K.shouldFireAlert(m.kind, {sound: state.alertSound, notify: state.alertNotify});
   if (!fire.visual) return;
+  const now = Date.now();
+  const allowed = K.alertCooldownOk(state.alertLastFire, key, m.kind, now);
+  if (!allowed && state.alerts.has(key)) return;
   const summary = K.alertSummary(m, termLabels(m.session, m.block));
   state.alerts.set(key, {
     session: m.session, block: m.block, kind: m.kind, detail: m.detail || null,
-    title: summary.title, body: summary.body, at: Date.now(),
+    title: summary.title, body: summary.body, at: now,
   });
-  renderTree(); renderCrumb(); updateTitleAndAlertDots();
+  scheduleAlertRender();
+  if (!allowed) return;
   if (!sameTerm(m, state.current)) {
-    notice(`${summary.where}: ${summary.body}`, () => openBlock(m.session, m.block));
+    alertNotice(summary, () => openBlock(m.session, m.block, false, true));
   }
-  if (!K.alertCooldownOk(state.alertLastFire, key, m.kind, Date.now())) return;
   if (fire.sound) playAlertChime(m.kind);
   if (fire.notify) fireDesktopNotification(m, summary);
 }
@@ -598,8 +688,9 @@ function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws${location.search}`);
   state.ws = ws; ws.binaryType = 'arraybuffer';
   // A new connection invalidates anything that was waiting on the previous one (paste, dialogs,
-  // copy/clip replies, an upload waiting for its token).
-  state.opened = false; state.viewGen++; forgetPaste(); copyPendingView = null; clearActiveUpload();
+  // copy/clip replies, pending terminal creation, alerts, downloads and uploads).
+  state.opened = false; state.openedFromAlert = false; state.viewGen++; state.pendingNew = null;
+  forgetPaste(); copyPendingView = null; clearActiveUpload(); xf.dlPending = 0; clearAllAlerts();
   const mine = () => state.ws === ws;          // a socket we abandoned must not act
   // Token mode: nothing is sent (see `send`) and nothing received is used until the first message
   // passed keys.js `looksLikeRweb`.
@@ -647,28 +738,47 @@ setInterval(() => {
 function handleMessage(m) {
   switch (m.t) {
     case 'mode': state.tokenMode = K.tokenModeFrom(state.tokenMode, m); setDebug(K.debugOn(dbgAsked, m)); state.canDownload = !!m.download; state.canUpload = !!m.upload; state.observe = m.observe; state.locked = m.locked; state.rexUp = m.rex_up; state.update = K.updateVersion(m); state.version = K.pageVersion(m); renderUpdate(); updateControls(); renderStatus(); break;
-    case 'rex': state.rexUp = m.up; renderStatus(); if (m.up) retryOpenNow(); break;
+    case 'rex': state.rexUp = m.up; if (!m.up) clearAllAlerts(); renderStatus(); if (m.up) retryOpenNow(); break;
     case 'tree': {
       state.tree = m.sessions; pruneAlerts(); renderAll(); maybeRestore();
       const pn = state.pendingNew;                               // a terminal was just added with +: switch to it
-      if (pn) { const s = state.tree.find(x => x.id === pn.session); if (s && s.blocks.length > pn.count) { state.pendingNew = null; openBlock(s.id, s.blocks[s.blocks.length - 1].id); } }
+      if (pn) {
+        if (Date.now() - pn.at > 5000 || pn.viewGen !== state.viewGen) {
+          state.pendingNew = null;
+        } else {
+          const s = state.tree.find(x => x.id === pn.session);
+          if (s && s.blocks.length > pn.count) { state.pendingNew = null; openBlock(s.id, s.blocks[s.blocks.length - 1].id); }
+        }
+      }
       break;
     }
     case 'opened':
       // Another terminal's (the bridge had not switched yet, or has left this one): not drawn here, and
       // nothing is typed until this terminal's own `opened` arrives.
       if (!sameTerm(m, state.current)) { state.opened = false; break; }
-      state.opened = true; stopRestore();
+      const fromAlert = state.openedFromAlert;
+      state.opened = true; state.openedFromAlert = false; stopRestore();
       state.info = null; renderInfo(); pollInfo();
       state.cols = m.cols; state.rows = m.rows; state.historyRows = m.history_rows;
       state.exited = (m.exited !== undefined && m.exited !== null) ? m.exited : null;
       $('empty').hidden = true; $('pane').hidden = false; $('keys').hidden = false;
       term.resize(m.cols, m.rows); layout(); updateControls(); renderStatus();
-      if (!NARROW.matches) term.focus();
+      if (!NARROW.matches && !fromAlert) term.focus();
       pumpUploads();
       break;
     case 'theme': if (ready()) applyTheme(m); break;
-    case 'info': if (ready()) { state.info = m; renderInfo(); } break;
+    case 'info':
+      if (ready()) {
+        state.info = m;
+        // Reconcile any stale blocked/error alert badge for the active terminal against live info.
+        const curKey = K.alertKey(state.current.session, state.current.block);
+        const curAlert = state.alerts.get(curKey);
+        if (curAlert && (curAlert.kind === 'blocked' || curAlert.kind === 'error') && m.state !== 'blocked' && m.state !== 'error') {
+          clearAlert(state.current.session, state.current.block);
+        }
+        renderInfo();
+      }
+      break;
     case 'alert': onAlert(m); break;
     case 'exited': if (ready()) { state.exited = m.code; renderStatus(); } break;
     // A late `closed` for a terminal the page has left since is not about the one it shows (H3).
@@ -710,17 +820,18 @@ function onError(m) {
   if (f === 'message') { notice(`Not sent: the message was ${msg}`); return; }
   switch (f) {
     case 'rate':                                     // an older bridge: it could be any of these
-      ulRefused(msg, true); state.pendingNew = null; lastFit = ''; $('xf-list').setAttribute('aria-busy', 'false');
+      ulRefused(msg, true); state.pendingNew = null; xf.dlPending = 0; lastFit = ''; $('xf-list').setAttribute('aria-busy', 'false');
       notice(`Refused: ${msg}`); return;
     case 'ls':
       $('xf-list').setAttribute('aria-busy', 'false');
       if (m.code === 'stale' || m.code === 'reload') { if ($('xferdlg').open) $('xferdlg').close(); break; }
       xfNote(`Cannot list that folder: ${msg}`); return;
     case 'dl':
+      xf.dlPending = Math.max(0, xf.dlPending - 1);
       if (m.code === 'stale' || m.code === 'reload') { if ($('xferdlg').open) $('xferdlg').close(); break; }
       xfNote(`Cannot download: ${msg}`); notice(`Cannot download: ${msg}`); return;
     case 'ul': ulRefused(m.code === 'stale' ? 'the terminal on screen changed' : msg, m.rate === true); return;
-    case 'new_terminal': state.pendingNew = null; break;
+    case 'new_terminal': case 'manage': state.pendingNew = null; break;
     case 'fit': lastFit = ''; break;                 // the next layout may ask again
     case 'info': return;                             // a background poll: the next one tries again
     case 'paste': forgetPaste(); break;
@@ -771,7 +882,7 @@ function forgetLast(t) { if (t && sameTerm(LS.get('last', null), t)) LS.set('las
 function showEmpty(text) { forgetLast(state.current); clearView(text); }
 function clearView(text) {
   state.info = null; renderInfo(); forgetPaste(); stopRestore(); copyPendingView = null;
-  state.current = null; state.opened = false; state.exited = null; state.viewGen++;
+  state.pendingNew = null; state.current = null; state.opened = false; state.openedFromAlert = false; state.exited = null; state.viewGen++;
   dropForeignUploads();
   $('pane').hidden = true; $('keys').hidden = true; $('empty').hidden = false; $('empty').textContent = text;
   renderAll(); updateControls(); renderStatus();
@@ -796,12 +907,13 @@ function renderInfo() {
   sub.replaceChildren(); ports.replaceChildren();
   if (!i) return;
   const bits = [];
-  if (i.state && i.state !== 'idle') { const d = el('span', 'sdot ' + i.state); d.title = i.status_msg || (i.state === 'blocked' ? K.detailLabel(i.status_kind) : i.state); sub.append(d); }
-  if (i.status_msg) bits.push(i.status_msg + (Number.isInteger(i.progress) ? ` ${i.progress}%` : ''));
+  const statusMsg = K.cleanAlertText(i.status_msg, 160);
+  if (i.state && i.state !== 'idle') { const d = el('span', 'sdot ' + i.state); d.title = statusMsg || (i.state === 'blocked' ? K.detailLabel(i.status_kind) : i.state); sub.append(d); }
+  if (statusMsg) bits.push(statusMsg + (Number.isInteger(i.progress) ? ` ${i.progress}%` : ''));
   else if (i.state === 'blocked') bits.push(K.detailLabel(i.status_kind));
-  const what = !i.status_msg && (i.program || i.title);
+  const what = !statusMsg && K.cleanAlertText(i.program || i.title, 120);
   if (what) bits.push(what);
-  const where = shortPath(i.pwd); if (where) bits.push(where);
+  const where = K.cleanAlertText(shortPath(i.pwd), 160); if (where) bits.push(where);
   sub.append(bits.join(' · '));
   if (i.exit_code) { const x = el('span', 'bad', ` exit ${i.exit_code}`); sub.append(x); }
   for (const p of i.ports || []) { const c = el('span', 'chip', ':' + p); c.title = 'Listening on port ' + p; ports.append(c); }
@@ -842,7 +954,7 @@ function renderCrumb() {
       tabs.append(t);
     });
     $('tab-add').disabled = state.observe;
-    $('tab-add').onclick = () => { state.pendingNew = {session: info.s.id, count: info.s.blocks.length}; send({t: 'new_terminal', session: info.s.id}); };
+    $('tab-add').onclick = () => { state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now()}; send({t: 'new_terminal', session: info.s.id}); };
   }
   requestAnimationFrame(layout);
 }
@@ -902,10 +1014,12 @@ function updateControls() {
 }
 
 // `restoring`: reopening the terminal this device had open (see `openRetry`), not the person's choice.
-function openBlock(session, block, restoring) {
+// `fromAlert`: switched from an alert toast; do not auto-focus and wait for `opened` before typing.
+function openBlock(session, block, restoring, fromAlert) {
   lastFit = '';
   if (restoring) startRestore(); else stopRestore();
-  state.current = {session, block}; state.opened = false; state.exited = null; state.viewGen++; LS.set('last', state.current);
+  state.pendingNew = null;
+  state.current = {session, block}; state.opened = false; state.openedFromAlert = !!fromAlert; state.exited = null; state.viewGen++; LS.set('last', state.current);
   const existingAlert = state.alerts.get(K.alertKey(session, block));
   if (existingAlert && (existingAlert.kind === 'bell' || existingAlert.kind === 'notify')) state.alerts.delete(K.alertKey(session, block));
   forgetPaste(); copyPendingView = null;
@@ -914,7 +1028,7 @@ function openBlock(session, block, restoring) {
   send({t: 'open', session, block});
   // On a wide screen typing goes to the terminal at once (on a phone this would pop up the keyboard):
   // what is typed right after a switch reaches the terminal just opened, as the bridge keeps the order.
-  if (!NARROW.matches && !restoring) term.focus();
+  if (!NARROW.matches && !restoring && !fromAlert) term.focus();
   closeListIfNarrow(); closePop();
   renderAll(); renderStatus();
 }
@@ -1048,7 +1162,7 @@ $('more').onclick = () => openPop($('more'), pop => {
 $('tab-menu').onclick = () => openPop($('tab-menu'), pop => {
   const info = currentInfo(); if (!info) return; const {s, b} = info;
   item(pop, 'Rename terminal…', async () => { closePop(); const l = await ask({title: 'Rename terminal', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;
-  item(pop, 'New terminal', () => { closePop(); state.pendingNew = {session: s.id, count: s.blocks.length}; send({t: 'new_terminal', session: s.id}); }).disabled = state.observe;
+  item(pop, 'New terminal', () => { closePop(); state.pendingNew = {session: s.id, count: s.blocks.length, viewGen: state.viewGen, at: Date.now()}; send({t: 'new_terminal', session: s.id}); }).disabled = state.observe;
   item(pop, 'Close terminal…', async () => { closePop(); if (await confirmAction({title: 'Close terminal?', message: `The program running in "${b.label}" will end.`, ok: 'Close terminal'})) send({t: 'close_block', session: s.id, block: b.id}); }).disabled = state.observe;
 });
 $('tabsel').onclick = () => openPop($('tabsel'), pop => {
@@ -1276,7 +1390,7 @@ function setDebug(on) {
 }
 
 // ---- file transfer state (declared before connect() runs) ----
-const xf = {dir: '', home: '', entries: [], hidden: LS.get('showHidden', false), queue: [], current: null, xhr: null, pick: null, view: null};
+const xf = {dir: '', home: '', entries: [], hidden: LS.get('showHidden', false), queue: [], current: null, xhr: null, pick: null, view: null, dlPending: 0};
 function clearActiveUpload() {
   if (xf.xhr) { const x = xf.xhr; xf.xhr = null; try { x.abort(); } catch {} }
   xf.current = null;
@@ -1351,11 +1465,12 @@ function drawDir() {
   for (const e of rows) {
     const b = el('button', 'xf-row' + (e.d ? ' dir' : ''));
     b.setAttribute('role', 'listitem');
-    b.append(el('span', 'xf-ico', e.d ? '\u{1F4C1}' : '\u{1F4C4}'), el('span', 'xf-name', e.n));
+    const shownName = K.cleanAlertText(e.n, 200) || e.n;
+    b.append(el('span', 'xf-ico', e.d ? '\u{1F4C1}' : '\u{1F4C4}'), el('span', 'xf-name', shownName));
     b.onclick = () => {
       const full = joinPath(xf.dir, e.n);
       if (e.d) { $('xf-filter').value = ''; listDir(full); }
-      else if (xfAsk({t: 'dl', path: full})) xfNote(`Asking for ${e.n}…`);
+      else if (xfAsk({t: 'dl', path: full})) { xf.dlPending++; xfNote(`Asking for ${shownName}…`); }
     };
     list.append(b);
   }
@@ -1374,11 +1489,14 @@ $('xf-filter').onkeydown = e => {
 $('xf-hidden').onchange = e => { xf.hidden = e.target.checked; LS.set('showHidden', xf.hidden); drawDir(); };
 
 function onXfer(m) {
+  if (!m || typeof m.token !== 'string' || !/^[0-9a-f]{32}$/.test(m.token)) return;
   if (m.kind === 'download') {
+    if (xf.dlPending <= 0) return;
+    xf.dlPending--;
     const a = document.createElement('a');
-    a.href = 'xfer/' + m.token; a.download = m.name; a.hidden = true;
+    a.href = 'xfer/' + m.token; a.download = K.cleanAlertText(m.name, 200) || 'download'; a.hidden = true;
     document.body.append(a); a.click(); a.remove();
-    notice(`Downloading ${m.name} (${fmtSize(m.size)})`);
+    notice(`Downloading ${K.cleanAlertText(m.name, 200) || 'file'} (${fmtSize(m.size)})`);
     if ($('xferdlg').open) { $('xferdlg').close(); }
   } else if (m.kind === 'upload' && xf.current) {
     // The token is good only for the view of the terminal it was asked for; the page has switched since.

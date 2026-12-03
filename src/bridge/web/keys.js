@@ -122,12 +122,11 @@
   // type text. Keys, text, pastes, mouse and focus reports are not replies and pass.
   const REPLIES = [
     /\x1b\[[?>=]?[0-9;:]*[$ ]?[cn]/g,           // device attributes, device status (0n, ?..n, ...)
-    /\x1b\[[0-9]+;[0-9]+R/g,                   // cursor position report
+    /\x1b\[\??[0-9;]+R/g,                       // cursor position report (CPR / DECXCPR)
     /\x1b\[\??[0-9;:]*\$y/g,                    // mode report
-    /\x1b\[\?[0-9;]*u/g,                       // keyboard protocol flags report
-    /\x1b\[[0-9;]*[ ]?[xt]/g,                  // terminal parameters, window size reports
-    /\x1bP[^\x1b\x07]*(?:\x1b\\|\x07|\x9c)/g,   // DCS replies (XTVERSION, DECRQSS, XTGETTCAP)
-    /\x1b\][^\x1b\x07]*(?:\x1b\\|\x07|\x9c)/g,  // OSC replies (colours, title, clipboard)
+    /\x1b\[\?[0-9;]*u/g,                        // keyboard protocol flags report
+    /\x1b\[[0-9;]*[ ]?[xt]/g,                   // terminal parameters, window size reports
+    /\x1b[P\]_^X][^\x1b\x07]*(?:\x1b\\|\x07|\x9c)/g, // DCS, OSC, APC, PM, SOS replies
   ];
   function stripReplies(text) {
     let out = String(text);
@@ -159,12 +158,15 @@
     return one.repeat(Math.min(Math.abs(rows), 100));
   }
 
-  // Pasted text, made safe to hand to Rex as a paste. ESC and the C1 controls (U+0080 to U+009F,
-  // among them the one-character CSI, U+009B) are removed: with them a pasted text could carry its
-  // own "end of paste" (ESC [ 201 ~) and have the rest typed as commands ("pastejacking"), or send
-  // any other control sequence the shell would act on. Nothing a person means to paste needs them.
+  // Pasted text, made safe to hand to Rex as a paste. Disallowed C0 controls (everything except
+  // TAB, LF and CR), DEL (0x7F), C1 controls (U+0080 to U+009F, including single-character CSI
+  // U+009B) and Unicode bidirectional override/isolate controls are removed: with them a pasted
+  // text could carry its own "end of paste" (ESC [ 201 ~), submit/edit commands without
+  // confirmation in line editors (e.g. ^D, ^K, ^U, ^J/VT/FF, DEL), or disguise lines in the
+  // confirmation dialog. Mirrors bridge `protocol.cleanPaste`.
+  const PASTE_STRIP_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g;
   function cleanPaste(text) {
-    return String(text).replace(/[\x1b\x80-\x9f]/g, '');
+    return String(text).replace(PASTE_STRIP_RE, '');
   }
   // `beforeinput` and `input` types that put text in from outside: a paste, a drop, a yank (Ctrl+Y
   // in a macOS text field) or a replacement the browser or keyboard chose (spelling suggestions).
@@ -172,16 +174,17 @@
   function isPasteInput(inputType) { return PASTE_INPUTS.includes(inputType); }
 
   // Text a keyboard commits in one go (a composition, a word, a phone keyboard's clipboard chip) is
-  // typed only when it looks like typing: a short word with no line end, ESC or C1 control. Anything
-  // else goes the paste way (cleaned, bracketed when the program asked, confirmed when it has lines),
-  // so a clipboard chip cannot type commands. A lone ESC or C1 cannot come from a keyboard: it goes the
-  // paste way too, where it is dropped. A lone line end is Enter and stays typed.
+  // typed only when it looks like typing: a short word with no line end or disallowed control
+  // character. Anything else goes the paste way (cleaned, bracketed when the program asked,
+  // confirmed when it has lines), so a clipboard chip cannot type commands. A lone line end or tab
+  // stays typed.
   const COMMIT_TYPE_MAX = 16;
   function commitIsPaste(text) {
     const s = String(text), n = Array.from(s).length;
     if (n === 0) return false;
     if (n > COMMIT_TYPE_MAX) return true;
-    if (/[\x1b\x80-\x9f]/.test(s)) return true;
+    PASTE_STRIP_RE.lastIndex = 0;
+    if (PASTE_STRIP_RE.test(s)) return true;
     return n > 1 && /[\r\n]/.test(s);
   }
 
@@ -209,14 +212,16 @@
     return null;
   }
 
-  // What the "paste several lines?" question shows: the first `max` characters, how many lines the
-  // whole text has, and whether it was cut.
-  const PREVIEW_MAX_CHARS = 2000;
+  // What the "paste several lines?" question shows: up to `max` characters (matching the 32 KB
+  // paste cap by default so the entire paste is inspectable), how many lines the whole text has,
+  // and whether it was cut. Normalizes CR/CRLF to LF visually so carriage returns cannot hide lines.
+  const PREVIEW_MAX_CHARS = 32768;
   function pastePreview(text, max) {
-    const s = String(text), chars = Array.from(s), limit = max === undefined ? PREVIEW_MAX_CHARS : max;
+    const norm = String(text).replace(/\r\n|\r/g, '\n');
+    const chars = Array.from(norm), limit = max === undefined ? PREVIEW_MAX_CHARS : max;
     const cut = chars.length > limit;
-    const parts = s.split(/\r\n|\r|\n/);                  // a line end at the very end starts no new line
-    return {shown: cut ? chars.slice(0, limit).join('') : s, lines: parts.length - (parts.length > 1 && parts[parts.length - 1] === '' ? 1 : 0), chars: chars.length, cut};
+    const parts = norm.split('\n');                       // a line end at the very end starts no new line
+    return {shown: cut ? chars.slice(0, limit).join('') : norm, lines: parts.length - (parts.length > 1 && parts[parts.length - 1] === '' ? 1 : 0), chars: chars.length, cut};
   }
 
   // Text a program put on the terminal's clipboard, made safe to show and copy: no C0 controls but
@@ -454,16 +459,21 @@
 
   // ---- terminal attention alerts ----
   const ALERT_COOLDOWN_MS = 2500;
+  const ALERT_LAST_FIRE_MAX = 256;
   function cleanAlertText(s, max) {
     if (typeof s !== 'string') return '';
-    const cleaned = s.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ').replace(/\s+/g, ' ').trim();
+    const cleaned = s
+      .replace(/[\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+      .replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (!cleaned) return '';
     const limit = max === undefined ? 160 : max;
     const chars = Array.from(cleaned);
     return chars.length > limit ? chars.slice(0, limit).join('') : cleaned;
   }
   function alertKey(session, block) {
-    return String(session) + '|' + String(block);
+    return JSON.stringify([String(session), String(block)]);
   }
   function detailLabel(detail) {
     if (detail === 'permission') return 'Permission needed';
@@ -490,14 +500,27 @@
     const body = msgField || (kind === 'notify' ? titleField : '') || label;
     return {kind, where, label, title, body};
   }
-  // Client-side cooldown for sound and browser notifications so repeated alerts from one terminal do
-  // not chime nonstop. Escalating from a bell to blocked/error/notify fires immediately.
+  function alertPriority(kind) {
+    if (kind === 'bell') return 1;
+    if (kind === 'notify') return 2;
+    if (kind === 'blocked' || kind === 'error') return 3;
+    return 0;
+  }
+  // Client-side cooldown for toasts, sound and browser notifications so repeated alerts from one
+  // terminal cannot spam or pin an overlay on screen. Allows at most one escalation per window and
+  // bounds `lastMap` to `ALERT_LAST_FIRE_MAX` entries.
   function alertCooldownOk(lastMap, key, kind, now, cooldownMs) {
     const ms = cooldownMs === undefined ? ALERT_COOLDOWN_MS : cooldownMs;
     const prev = lastMap.get(key);
-    const escalated = !!prev && prev.kind === 'bell' && kind !== 'bell';
-    if (prev && !escalated && now - prev.at < ms) return false;
-    lastMap.set(key, {kind, at: now});
+    const inWindow = !!prev && (now - prev.at < ms);
+    const canEscalate = !!prev && !prev.escalated && alertPriority(kind) > alertPriority(prev.kind);
+    if (inWindow && !canEscalate) return false;
+    if (!prev && lastMap.size >= ALERT_LAST_FIRE_MAX) {
+      let oldestKey = null, oldestAt = Infinity;
+      for (const [k, v] of lastMap) if (v.at < oldestAt) { oldestAt = v.at; oldestKey = k; }
+      if (oldestKey !== null) lastMap.delete(oldestKey);
+    }
+    lastMap.set(key, {kind, at: now, escalated: inWindow});
     return true;
   }
   function pageTitle(names, alertCount) {
@@ -592,15 +615,22 @@
     return mx === 0 ? 0 : (mx - mn) / mx;
   }
   function deriveRexChrome(live, fallbackId) {
-    const fbKey = REX_THEMES[fallbackId] ? fallbackId : 'merino-dark';
+    const fbKey = Object.hasOwn(REX_THEMES, fallbackId) ? fallbackId : 'merino-dark';
     if (!live || typeof live !== 'object') return {...REX_THEMES[fbKey], palette: REX_THEMES[fbKey].palette.slice()};
     const bg = parseHexRgb(live.background);
-    const fg = parseHexRgb(live.foreground);
+    let fg = parseHexRgb(live.foreground);
     if (!bg || !fg) return {...REX_THEMES[fbKey], palette: REX_THEMES[fbKey].palette.slice()};
-    const isLight = live.scheme === 'light' ? true : live.scheme === 'dark' ? false : relLuminance(bg) > 0.45;
+    const bgLum = relLuminance(bg);
+    const isLight = live.scheme === 'light' ? true : live.scheme === 'dark' ? false : bgLum > 0.45;
     const base = REX_THEMES[isLight ? 'merino-light' : 'merino-dark'];
+    // Enforce minimum contrast between UI foreground and background so a malicious theme cannot
+    // hide rweb chrome or confirmation dialog text.
+    const fgLum = relLuminance(fg);
+    const contrast = (Math.max(bgLum, fgLum) + 0.05) / (Math.min(bgLum, fgLum) + 0.05);
+    if (contrast < 2.2) fg = parseHexRgb(base.fg);
     const pal = base.palette.slice();
-    for (const entry of live.palette || []) {
+    const rawPal = Array.isArray(live.palette) ? live.palette : [];
+    for (const entry of rawPal) {
       const m = /^(\d+)=#?([0-9a-fA-F]{6})$/.exec(String(entry || ''));
       if (m && Number(m[1]) < 16) pal[Number(m[1])] = '#' + m[2].toLowerCase();
     }

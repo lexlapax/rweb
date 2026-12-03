@@ -12,9 +12,11 @@ pub const max_app_bytes = 48;
 pub const max_text_bytes = 160;
 pub const max_tracked_terminals = 256;
 
-/// Minimum interval between repeated alerts of the same kind for one terminal.
+/// Minimum interval between alerts for one terminal, regardless of text changes.
 pub const bell_cooldown_ms: i64 = 1_000;
-pub const notice_cooldown_ms: i64 = 500;
+pub const notice_cooldown_ms: i64 = 1_500;
+/// Maximum non-clear alerts forwarded across all terminals in any one-second window.
+pub const max_global_alerts_per_sec: u32 = 16;
 
 pub const Kind = enum { blocked, @"error", notify, bell, clear };
 pub const Detail = enum { permission, question, auth };
@@ -41,24 +43,26 @@ pub const OwnedParsed = struct {
 /// Parse one Rex `event` JSON frame. Returns an owned `Parsed` alert when the event is a terminal
 /// `block_event` worth forwarding (`program_status_changed`, `program_status_removed`,
 /// `desktop_notification`, `bell`), or null for any other or malformed event.
+/// Parses into a temporary arena and copies only the bounded validated fields so the raw JSON DOM
+/// is freed before returning.
 pub fn parse(gpa: Allocator, json: []const u8) Allocator.Error!?OwnedParsed {
-    var arena = std.heap.ArenaAllocator.init(gpa);
-    errdefer arena.deinit();
-    const al = arena.allocator();
+    var parse_arena = std.heap.ArenaAllocator.init(gpa);
+    defer parse_arena.deinit();
 
-    const root = std.json.parseFromSliceLeaky(std.json.Value, al, json, .{}) catch |e| switch (e) {
+    const root = std.json.parseFromSliceLeaky(std.json.Value, parse_arena.allocator(), json, .{}) catch |e| switch (e) {
         error.OutOfMemory => return error.OutOfMemory,
-        else => {
-            arena.deinit();
-            return null;
-        },
+        else => return null,
     };
 
-    const parsed = try parseValue(al, root) orelse {
-        arena.deinit();
+    var out_arena = std.heap.ArenaAllocator.init(gpa);
+    errdefer out_arena.deinit();
+    const out_al = out_arena.allocator();
+
+    const parsed = try parseValue(out_al, root) orelse {
+        out_arena.deinit();
         return null;
     };
-    return .{ .arena = arena, .value = parsed };
+    return .{ .arena = out_arena, .value = parsed };
 }
 
 fn parseValue(al: Allocator, root: std.json.Value) Allocator.Error!?Parsed {
@@ -78,25 +82,26 @@ fn parseValue(al: Allocator, root: std.json.Value) Allocator.Error!?Parsed {
     const bid = strField(bp, "block_id") orelse return null;
     if (bid.len == 0 or bid.len > protocol.max_id_bytes) return null;
 
-    if (strField(bp, "creator_name")) |creator| {
-        if (!std.mem.eql(u8, creator, "com.superlogical.terminal")) return null;
+    // Require `creator_name` == `"com.superlogical.terminal"` whenever the field is present.
+    if (field(bp, "creator_name")) |creator| {
+        if (creator != .string or !std.mem.eql(u8, creator.string, "com.superlogical.terminal")) return null;
     }
 
     const name = strField(bp, "name") orelse return null;
     const ev_pl = field(bp, "payload");
 
     if (std.mem.eql(u8, name, "bell")) {
-        return .{ .session = sid, .block = bid, .kind = .bell };
+        return .{ .session = try al.dupe(u8, sid), .block = try al.dupe(u8, bid), .kind = .bell };
     }
     if (std.mem.eql(u8, name, "desktop_notification")) {
         const pl = ev_pl orelse return null;
         const title = if (strField(pl, "title")) |t| try cleanText(al, t, max_text_bytes) else null;
         const body = if (strField(pl, "body")) |b| try cleanText(al, b, max_text_bytes) else null;
         if (title == null and body == null) return null;
-        return .{ .session = sid, .block = bid, .kind = .notify, .title = title, .msg = body };
+        return .{ .session = try al.dupe(u8, sid), .block = try al.dupe(u8, bid), .kind = .notify, .title = title, .msg = body };
     }
     if (std.mem.eql(u8, name, "program_status_removed")) {
-        return .{ .session = sid, .block = bid, .kind = .clear };
+        return .{ .session = try al.dupe(u8, sid), .block = try al.dupe(u8, bid), .kind = .clear };
     }
     if (std.mem.eql(u8, name, "program_status_changed")) {
         const pl = ev_pl orelse return null;
@@ -109,10 +114,10 @@ fn parseValue(al: Allocator, root: std.json.Value) Allocator.Error!?Parsed {
             const app = if (raw_app) |x| try cleanText(al, x, max_app_bytes) else null;
             const title = if (strField(rec, "title")) |x| try cleanText(al, x, max_text_bytes) else null;
             const msg = if (strField(rec, "msg")) |x| try cleanText(al, x, max_text_bytes) else null;
-            return .{ .session = sid, .block = bid, .kind = kind, .detail = detail, .app = app, .title = title, .msg = msg };
+            return .{ .session = try al.dupe(u8, sid), .block = try al.dupe(u8, bid), .kind = kind, .detail = detail, .app = app, .title = title, .msg = msg };
         }
         // Any other known or unknown state clears an earlier waiting/error status.
-        return .{ .session = sid, .block = bid, .kind = .clear };
+        return .{ .session = try al.dupe(u8, sid), .block = try al.dupe(u8, bid), .kind = .clear };
     }
     return null;
 }
@@ -136,8 +141,9 @@ fn strField(v: std.json.Value, name: []const u8) ?[]const u8 {
     return if (f == .string) f.string else null;
 }
 
-/// Plain one-line text safe for titles, badges and notifications: strips C0 controls (turning tab,
-/// CR and LF into single spaces), DEL and UTF-8 C1 controls (U+0080..U+009F), collapses runs of
+/// Plain one-line text safe for titles, badges and notifications: strips C0 controls (turning
+/// whitespace controls and U+2028/U+2029 into single spaces), DEL, UTF-8 C1 controls
+/// (U+0080..U+009F), Unicode bidirectional controls and zero-width characters, collapses runs of
 /// spaces, trims ends, and caps at a valid UTF-8 boundary of at most `max_bytes`. Returns null if
 /// nothing remains or the input is not valid UTF-8.
 pub fn cleanText(al: Allocator, input: []const u8, max_bytes: usize) Allocator.Error!?[]u8 {
@@ -145,36 +151,33 @@ pub fn cleanText(al: Allocator, input: []const u8, max_bytes: usize) Allocator.E
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(al);
     var pending_space = false;
-    var i: usize = 0;
-    while (i < input.len) {
-        const b = input[i];
-        if (b < 0x20 or b == 0x7f) {
-            if (b == '\t' or b == '\n' or b == '\r') pending_space = out.items.len > 0;
-            i += 1;
-            continue;
+    var it = std.unicode.Utf8View.initUnchecked(input).iterator();
+    while (it.nextCodepointSlice()) |slice| {
+        const cp = std.unicode.utf8Decode(slice) catch unreachable; // validated above
+        switch (cp) {
+            ' ', '\t', '\n', '\r', 0x0b, 0x0c, 0x2028, 0x2029 => {
+                if (out.items.len > 0) pending_space = true;
+                continue;
+            },
+            0x00...0x08,
+            0x0e...0x1f,
+            0x7f,
+            0x80...0x9f,
+            0x061C,
+            0x200B...0x200F,
+            0x202A...0x202E,
+            0x2066...0x2069,
+            0xFEFF,
+            => continue,
+            else => {},
         }
-        if (b == ' ') {
-            if (out.items.len > 0) pending_space = true;
-            i += 1;
-            continue;
-        }
-        if (b == 0xc2 and i + 1 < input.len and input[i + 1] >= 0x80 and input[i + 1] <= 0x9f) {
-            i += 2;
-            continue;
-        }
-        const seq_len = std.unicode.utf8ByteSequenceLength(b) catch {
-            i += 1;
-            continue;
-        };
-        if (i + seq_len > input.len) break;
-        const need = seq_len + @as(usize, if (pending_space) 1 else 0);
+        const need = slice.len + @as(usize, if (pending_space) 1 else 0);
         if (out.items.len + need > max_bytes) break;
         if (pending_space) {
             try out.append(al, ' ');
             pending_space = false;
         }
-        try out.appendSlice(al, input[i .. i + seq_len]);
-        i += seq_len;
+        try out.appendSlice(al, slice);
     }
     if (out.items.len == 0) {
         out.deinit(al);
@@ -197,38 +200,68 @@ pub fn formatJson(gpa: Allocator, p: Parsed) Allocator.Error![]u8 {
     }, .{ .emit_null_optional_fields = false });
 }
 
-/// Bounded per-terminal rate limiter and deduplicator for outgoing browser alerts.
-/// Keeps at most `max_tracked_terminals` entries; evicts the oldest when full.
+/// Bounded per-terminal rate limiter and hub-wide alert budget for outgoing browser alerts.
+/// Keeps at most `max_tracked_terminals` entries; evicts cleared and transient entries before
+/// active blocked/error entries when full.
 pub const Tracker = struct {
     entries: std.StringHashMapUnmanaged(Entry) = .empty,
+    global_window_ms: i64 = std.math.minInt(i64),
+    global_count: u32 = 0,
 
     const Entry = struct {
         kind: Kind,
         last_ms: i64,
-        sig: u64,
+        escalated: bool = false,
     };
 
     pub fn deinit(t: *Tracker, gpa: Allocator) void {
-        var it = t.entries.keyIterator();
-        while (it.next()) |k| gpa.free(k.*);
+        t.clearAll(gpa);
         t.entries.deinit(gpa);
     }
 
+    pub fn clearAll(t: *Tracker, gpa: Allocator) void {
+        var it = t.entries.keyIterator();
+        while (it.next()) |k| gpa.free(k.*);
+        t.entries.clearRetainingCapacity();
+    }
+
+    fn priority(k: Kind) u8 {
+        return switch (k) {
+            .clear => 0,
+            .bell => 1,
+            .notify => 2,
+            .blocked, .@"error" => 3,
+        };
+    }
+
+    fn allowGlobal(t: *Tracker, now_ms: i64) bool {
+        if (t.global_window_ms == std.math.minInt(i64) or now_ms - t.global_window_ms >= 1_000) {
+            t.global_window_ms = now_ms;
+            t.global_count = 0;
+        }
+        if (t.global_count >= max_global_alerts_per_sec) return false;
+        t.global_count += 1;
+        return true;
+    }
+
     /// Decide whether `p` at time `now_ms` should be forwarded to viewers, updating tracked state.
+    /// Per-terminal cooldown applies regardless of alert text so varying one character or
+    /// oscillating clear/blocked cannot bypass rate limits.
     pub fn allow(t: *Tracker, gpa: Allocator, p: Parsed, now_ms: i64) Allocator.Error!bool {
         var kb: [512]u8 = undefined;
         const key = std.fmt.bufPrint(&kb, "{s}|{s}", .{ p.session, p.block }) catch return false;
 
         if (p.kind == .clear) {
-            // Only forward a clear if we previously saw an alert for this terminal.
-            if (t.entries.fetchRemove(key)) |kv| {
-                gpa.free(kv.key);
+            // Only forward a clear if this terminal had an active alert; keep the entry with
+            // `last_ms` intact so clear -> blocked oscillation cannot bypass cooldown.
+            if (t.entries.getPtr(key)) |e| {
+                if (e.kind == .clear) return false;
+                e.kind = .clear;
                 return true;
             }
             return false;
         }
 
-        const sig = signature(p);
         const cooldown: i64 = switch (p.kind) {
             .bell => bell_cooldown_ms,
             .blocked, .@"error", .notify => notice_cooldown_ms,
@@ -236,16 +269,26 @@ pub const Tracker = struct {
         };
 
         if (t.entries.getPtr(key)) |e| {
-            const same = e.kind == p.kind and e.sig == sig;
-            if (same and now_ms - e.last_ms < cooldown) return false;
-            e.* = .{ .kind = p.kind, .last_ms = now_ms, .sig = sig };
+            const elapsed = now_ms - e.last_ms;
+            const in_window = elapsed < cooldown;
+            // Allow at most one immediate escalation per cooldown window (e.g. bell -> blocked),
+            // never from `.clear` (prevents blocked -> clear -> blocked flood).
+            const can_escalate = e.kind != .clear and !e.escalated and priority(p.kind) > priority(e.kind);
+            if (in_window and !can_escalate) return false;
+            if (!t.allowGlobal(now_ms)) return false;
+            e.* = .{
+                .kind = p.kind,
+                .last_ms = now_ms,
+                .escalated = if (in_window) true else false,
+            };
             return true;
         }
 
-        if (t.entries.count() >= max_tracked_terminals) t.evictOldest(gpa);
+        if (!t.allowGlobal(now_ms)) return false;
+        if (t.entries.count() >= max_tracked_terminals) t.evictOne(gpa);
         const owned = try gpa.dupe(u8, key);
         errdefer gpa.free(owned);
-        try t.entries.put(gpa, owned, .{ .kind = p.kind, .last_ms = now_ms, .sig = sig });
+        try t.entries.put(gpa, owned, .{ .kind = p.kind, .last_ms = now_ms, .escalated = false });
         return true;
     }
 
@@ -274,31 +317,26 @@ pub const Tracker = struct {
         }
     }
 
-    fn evictOldest(t: *Tracker, gpa: Allocator) void {
-        var oldest_key: ?[]const u8 = null;
-        var oldest_ms: i64 = std.math.maxInt(i64);
+    /// Evict the lowest-priority oldest entry: `.clear` first, then `.bell`/`.notify`, then
+    /// `.blocked`/`.@"error"`.
+    fn evictOne(t: *Tracker, gpa: Allocator) void {
+        var pick_key: ?[]const u8 = null;
+        var pick_tier: u8 = std.math.maxInt(u8);
+        var pick_ms: i64 = std.math.maxInt(i64);
         var it = t.entries.iterator();
         while (it.next()) |e| {
-            if (e.value_ptr.last_ms < oldest_ms) {
-                oldest_ms = e.value_ptr.last_ms;
-                oldest_key = e.key_ptr.*;
+            const tier: u8 = switch (e.value_ptr.kind) {
+                .clear => 0,
+                .bell, .notify => 1,
+                .blocked, .@"error" => 2,
+            };
+            if (tier < pick_tier or (tier == pick_tier and e.value_ptr.last_ms < pick_ms)) {
+                pick_tier = tier;
+                pick_ms = e.value_ptr.last_ms;
+                pick_key = e.key_ptr.*;
             }
         }
-        if (oldest_key) |k| if (t.entries.fetchRemove(k)) |kv| gpa.free(kv.key);
-    }
-
-    fn signature(p: Parsed) u64 {
-        var h = std.hash.Wyhash.init(0);
-        h.update(@tagName(p.kind));
-        h.update("\x00");
-        if (p.detail) |d| h.update(@tagName(d));
-        h.update("\x00");
-        if (p.app) |a| h.update(a);
-        h.update("\x00");
-        if (p.title) |x| h.update(x);
-        h.update("\x00");
-        if (p.msg) |m| h.update(m);
-        return h.final();
+        if (pick_key) |k| if (t.entries.fetchRemove(k)) |kv| gpa.free(kv.key);
     }
 };
 
@@ -373,16 +411,22 @@ test "parse: bell, desktop_notification, clear and non-terminal events" {
     try testing.expect((try parse(testing.allocator, other_creator)) == null);
 }
 
-test "cleanText: UTF-8 boundary truncation and C1 stripping" {
+test "cleanText: UTF-8 boundary truncation, C1, BiDi and zero-width stripping" {
     // 3-byte UTF-8 check mark repeated 4 times = 12 bytes; cap at 10 -> 3 check marks (9 bytes).
     const s = (try cleanText(testing.allocator, "  ✓✓✓✓  ", 10)).?;
     defer testing.allocator.free(s);
     try testing.expectEqualStrings("✓✓✓", s);
     try testing.expect(std.unicode.utf8ValidateSlice(s));
     try testing.expect((try cleanText(testing.allocator, "\x00\x07\x1b\xc2\x9b   ", 32)) == null);
+
+    // BiDi overrides, zero-width characters, and U+2028/U+2029 line separators.
+    const dirty = "foo\u{202E}bar\u{200B}\u{FEFF}\u{2028}baz\u{061C}\x0bqux";
+    const cleaned = (try cleanText(testing.allocator, dirty, 64)).?;
+    defer testing.allocator.free(cleaned);
+    try testing.expectEqualStrings("foobar baz qux", cleaned);
 }
 
-test "Tracker: cooldowns, clear dedup, eviction and OOM safety" {
+test "Tracker: per-terminal cooldown ignores text changes, global budget, priority eviction" {
     const a = testing.allocator;
     var tr: Tracker = .{};
     defer tr.deinit(a);
@@ -393,27 +437,44 @@ test "Tracker: cooldowns, clear dedup, eviction and OOM safety" {
     try testing.expect(try tr.allow(a, bell, 2000));
 
     const blocked: Parsed = .{ .session = "s1", .block = "b1", .kind = .blocked, .detail = .question, .msg = "Proceed?" };
-    // Kind changed from bell to blocked: allowed immediately.
+    // First escalation from bell -> blocked is allowed immediately.
     try testing.expect(try tr.allow(a, blocked, 2050));
-    // Identical blocked within 500ms: suppressed.
+    // Identical or changed text within cooldown is suppressed (text variation cannot bypass cooldown).
     try testing.expect(!try tr.allow(a, blocked, 2200));
-    // Updated message: allowed immediately.
     const blocked2: Parsed = .{ .session = "s1", .block = "b1", .kind = .blocked, .detail = .question, .msg = "Deploy?" };
-    try testing.expect(try tr.allow(a, blocked2, 2250));
+    try testing.expect(!try tr.allow(a, blocked2, 2250));
+    // Lower-priority notify within cooldown is also suppressed.
+    const notif: Parsed = .{ .session = "s1", .block = "b1", .kind = .notify, .msg = "Hi" };
+    try testing.expect(!try tr.allow(a, notif, 2300));
 
-    // Clear fires once, then suppresses duplicates.
+    // Clear fires once, then suppresses duplicates; blocked right after clear still respects cooldown.
     const clr: Parsed = .{ .session = "s1", .block = "b1", .kind = .clear };
-    try testing.expect(try tr.allow(a, clr, 2300));
-    try testing.expect(!try tr.allow(a, clr, 2400));
+    try testing.expect(try tr.allow(a, clr, 2400));
+    try testing.expect(!try tr.allow(a, clr, 2450));
+    try testing.expect(!try tr.allow(a, blocked2, 2500));
+    // Once cooldown elapses from last_ms (2050 + 1500 = 3550), allowed again.
+    try testing.expect(try tr.allow(a, blocked2, 3600));
 
-    // Bounded capacity: inserting past max_tracked_terminals evicts oldest.
+    // Hub-wide global budget: at most max_global_alerts_per_sec non-clear alerts in 1 second.
+    var g: usize = 0;
+    while (g < max_global_alerts_per_sec + 4) : (g += 1) {
+        var bbuf: [32]u8 = undefined;
+        const bid = std.fmt.bufPrint(&bbuf, "g{d}", .{g}) catch unreachable;
+        const ok = try tr.allow(a, .{ .session = "sg", .block = bid, .kind = .bell }, 5_000);
+        try testing.expectEqual(g < max_global_alerts_per_sec, ok);
+    }
+
+    // Bounded capacity & priority eviction: active blocked entry survives a flood of bells.
+    try testing.expect(try tr.allow(a, .{ .session = "vip", .block = "b0", .kind = .blocked, .msg = "Auth" }, 7_000));
     var i: usize = 0;
     while (i < max_tracked_terminals + 10) : (i += 1) {
         var bbuf: [32]u8 = undefined;
         const bid = std.fmt.bufPrint(&bbuf, "b{d}", .{i}) catch unreachable;
-        try testing.expect(try tr.allow(a, .{ .session = "s", .block = bid, .kind = .bell }, @intCast(10_000 + i)));
+        // Advance time by 100ms per alert so global budget (16/s) stays open.
+        try testing.expect(try tr.allow(a, .{ .session = "s", .block = bid, .kind = .bell }, @intCast(10_000 + i * 100)));
     }
     try testing.expectEqual(@as(usize, max_tracked_terminals), tr.entries.count());
+    try testing.expect(tr.entries.contains("vip|b0"));
 }
 
 test "Tracker and parse: checkAllAllocationFailures" {
