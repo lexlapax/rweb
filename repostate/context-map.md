@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (Windows native support code, native Windows build/test, security review, `.zip` dist packaging and docs complete on `wt/windows-native`; pending owner go-ahead for live Serve verification / merge, then 0.4.0 notifications + upstream intake).
+Last updated: 2026-12-03 (Native Windows support Phases W0–W4 complete including live Tailscale Serve verification on `windows-box`; ready to merge `wt/windows-native` into `main`, then upstream intake and 0.4.0 waiting-for-input notifications).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,19 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-03: Windows live Tailscale Serve verification passed (Phase W4 closed)
+
+Ran `rweb.exe tailscale --enable-file-transfer` behind a temporary Tailscale Serve HTTPS endpoint on
+`windows-box` and verified cross-node from `desktop-mac` ([docs/windows.md](../docs/windows.md)):
+- `rweb.exe doctor tailscale`: **7 passed, 0 notes, 0 failed**.
+- HTTPS `GET /` -> `200`; WebSocket Origin `http://` -> `403`, wrong port -> `403`, matching
+  `https://` -> `101`.
+- Authenticated WebSocket round trip over Serve: `mode`, `tree`, `open`, `ls ~` (`C:\Users\...`),
+  and PowerShell Unicode echo on a disposable `rweb-test-live` session; temporary Serve entry,
+  bridge, temp dirs, and Rex session removed cleanly.
+- **Next:** merge `wt/windows-native` into `main`, run upstream intake (`tools/upstream-check.sh`),
+  and implement waiting-for-input browser/sound notifications for `0.4.0`.
 
 ## 2026-12-02: Windows Phase W4 complete (native Windows build/test, security review, `.zip` packaging, docs)
 

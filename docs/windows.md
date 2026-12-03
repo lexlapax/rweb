@@ -148,9 +148,16 @@ API revision 31):
   deterministic `.zip` archive packing in `tools/dist.sh` (verified `rweb-0.3.1-windows-x86_64.zip`
   and `SHA256SUMS` alongside macOS and Linux `.tar.gz`), updated `tools/release.sh`, `README.md`,
   `docs/user-guide.md`, and `CHANGELOG.md`.
-- [ ] **Live browser & Serve deployment check:** run `rweb tailscale` behind Tailscale Serve on
-  `windows-box` and verify from desktop Chrome and mobile simulators from another node (pending
-  owner approval to add the Serve entry / deploy via `setup-repo`).
+- [x] **Live browser & Serve run (`windows-box`, 2026-12-03):** ran `rweb.exe tailscale` behind a
+  temporary Tailscale Serve HTTPS endpoint on `windows-box` with file transfer enabled and verified
+  from a separate tailnet node (`desktop-mac`):
+  - `rweb.exe doctor tailscale`: **7 passed, 0 notes, 0 failed**.
+  - `GET https://<windows-box>.<tailnet>.ts.net:<port>/`: HTTP `200`.
+  - WebSocket Origin checks: `http://` -> `403`, wrong port -> `403`, matching `https://` -> `101`.
+  - Authenticated session over Serve: `mode` (`rex_up: true, download: true, upload: true`), `tree`,
+    `open`, `ls ~` (Windows `C:\Users\...`), and live PowerShell Unicode echo round trip on a
+    disposable `rweb-test-live` session (temporary Serve entry, process, temp files, and session all
+    cleaned up immediately afterwards).
 
 ---
 
