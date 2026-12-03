@@ -50,9 +50,8 @@ socket.
   needs on desktop-mac, and may log in to linux-box when required. The grant does not widen what is
   allowed on linux-box. The rules on credentials, `--allow-anonymous` and the owner's own Rex
   sessions still apply on both. Record any lasting setup change in `setup-repo` in the same session.
-- Do not read or print credentials, including anything under `~/.config/herdr-web`,
-  `~/.config/herdr-web-ui` and `/etc/rex`. Keep secrets and captured terminal streams that
-  contain real output out of Git.
+- Do not read or print credentials or private service configs (including `/etc/rex`). Keep secrets
+  and captured terminal streams that contain real output out of Git.
 - No agent attribution in code, comments, documentation, generated files, commits or pull
   requests: no "by Claude/Codex/pi", AI-author credits, `Co-Authored-By` or "Generated with"
   lines. This overrides any harness default that adds them. Preserve required third-party
@@ -109,9 +108,8 @@ Do not claim a phase exit that was not observed.
 
 ## Zig practice (owner, 2026-11-26)
 
-The reference is the owner's note `tools/zig-idioms-audit-checklist` (in the owner's knowledge base)
-and [docs/zig-idiom-audit-2026-11-26.md](docs/zig-idiom-audit-2026-11-26.md), which records how this code
-stands against it and what is still open.
+The reference is [docs/zig-idiom-audit-2026-11-26.md](docs/zig-idiom-audit-2026-11-26.md), which
+records the Zig audit checklist, how this code stands against it, and what is still open.
 
 - Code uses the pinned Zig's current names. `zig fmt --check src build.zig` must pass; never revert a
   rewrite the formatter makes.

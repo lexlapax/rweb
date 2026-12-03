@@ -51,6 +51,32 @@ Native Windows x64 support (`rweb.exe`):
     color tokens.
   - Touch key bar puts `^C` next to `Enter` (`Enter`, `^C`, `Esc`, `Tab`, …) with subtle tonal
     emphasis on `Enter`, `^C`, and `Esc` at the same button size.
+- Round 8 security review and hardening (`docs/security-review-2026-12-03-round8.md`):
+  - **Paste & terminal reply defense:** bridge and browser strip all C0 controls except `\t`/`\n`/`\r`,
+    `0x7f` (DEL), C1 controls (`U+0080..U+009F`), and BiDi overrides from pasted text (including upload
+    path pastes); `#mldlg` previews up to 32 KB with CR->LF normalization; `wterm-shim.js` write guard,
+    `xterm.js` focus-reply suppression, and `DECXCPR`/`APC`/`PM`/`SOS` reply stripping prevent
+    output-driven input injection; OSC 8 terminal links require explicit confirmation.
+  - **Alert & UI hardening:** text-independent per-terminal alert cooldown, hub-wide alert budget,
+    priority eviction, per-terminal queue coalescing, unknown-block filtering, reconnect/drop reset,
+    top-anchored distinct `.alert-toast` with fixed rweb framing, explicit `Open` button, 600ms click
+    guard, and no auto-focus on toast switch; `deriveRexChrome` prototype/contrast hardening.
+  - **Windows & POSIX OS security:** Windows named-pipe kernel owner SID check (`GetSecurityInfo`)
+    alongside server PID check, explicit user SID pipe DACL, mandatory Medium integrity label
+    (`S:(ML;;NWNRNX;;;ME)`), handle-relative `NtSetInformationFile` `linkAt`, fail-closed suspended Job
+    Object spawn, `subst` drive / `CONIN$`/`CONOUT$`/`COM¹..³` / PowerShell Unicode quote hardening,
+    Windows `rweb ssh` default host allowlist (`7696` + `7700`) and TCP warning, `rweb doctor` HTTP
+    header probe; Linux OverlayFS removed from local filesystem allowlist, Linux default ACL stripping
+    and verification, macOS extended-attribute ACL masks, `randomSecure` transfer tokens, leading-dash
+    upload filename prefixing, and UNC path rejection.
+  - **HTTP, Auth, WebSocket, Hub & Tooling:** pre-comparison direct token rate-limiting, separate
+    cookie rate limiter with 4-cookie comparison cap across all `Cookie` headers, config-derived
+    `; Secure` cookies, `/s/<id>/?token=` 303 redirect, distinct `-gz` ETags, `Expect: 100-continue`
+    suppression until upload auth/size pass, strict RFC 9110 header/CL+TE and RFC 6455 upgrade checks,
+    plain HTTP write deadline, control-frame exclusion from `max_frames_per_message`, UTF-8 text frame
+    validation, `build.zig` `zig-pkg/` writable-mode refusal, pinned release-signing pubkey in
+    `tools/release.sh` and `tools/packaging.sh`, hardened `tools/vendor/rebuild.sh` and
+    `tools/upstream-check.sh`, `launchd` `Umask 63`, and `SECURITY.md`.
 
 ## 0.3.1 (2026-11-27)
 

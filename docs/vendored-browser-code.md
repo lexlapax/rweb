@@ -23,10 +23,10 @@ one line per file, `same` or `DIFFERENT`, and exits 0 only when all are the same
 | `xterm.css` | `@xterm/xterm` 6.0.0, `css/xterm.css` |
 | `addon-fit.js` | `@xterm/addon-fit` 0.11.0, `lib/addon-fit.js` |
 | `LICENSE-xterm.txt` | `@xterm/xterm` 6.0.0, `LICENSE` |
-| `wterm.js` | bundled from `tools/vendor/entry.mjs` (`@wterm/dom`, `@wterm/core`, `@wterm/ghostty` 0.6.0) by esbuild 0.25.12: `--bundle --format=iife --minify --legal-comments=none --define:import.meta.url='"https://rweb.invalid/vendor/"'` |
-| `wterm.css` | `@wterm/dom` 0.6.0, `src/terminal.css` |
-| `ghostty-vt.wasm` | `@wterm/ghostty` 0.6.0, `wasm/ghostty-vt.wasm` (prebuilt by the wterm project) |
-| `LICENSE-wterm.txt` | `@wterm/core` 0.6.0, `LICENSE` |
+| `wterm.js` | bundled from `tools/vendor/entry.mjs` (`@wterm/dom`, `@wterm/core`, `@wterm/ghostty` 0.6.1) by esbuild 0.25.12: `--bundle --format=iife --minify --legal-comments=none --define:import.meta.url='"https://rweb.invalid/vendor/"'` |
+| `wterm.css` | `@wterm/dom` 0.6.1, `src/terminal.css` |
+| `ghostty-vt.wasm` | `@wterm/ghostty` 0.6.1, `wasm/ghostty-vt.wasm` (prebuilt by the wterm project) |
+| `LICENSE-wterm.txt` | `@wterm/core` 0.6.1, `LICENSE` |
 
 esbuild runs as its own binary from npm (`@esbuild/darwin-arm64`, `@esbuild/linux-x64` or
 `@esbuild/linux-arm64`, all pinned); another platform needs its `@esbuild/...` package added to the lock.

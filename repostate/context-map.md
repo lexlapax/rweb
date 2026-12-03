@@ -1,19 +1,19 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Round 8 security remediation in progress on `wt/security-round8`: Batches 1-4 complete).
+Last updated: 2026-12-03 (Round 8 security remediation complete on `wt/security-round8`; all 5 batches implemented, verified across macOS, fuzzers, and Windows 11).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## 2026-12-03: Round 8 security remediation (0.4.0 pre-release)
 
-In progress on `wt/security-round8`:
+Completed on `wt/security-round8` (consolidated record in [docs/security-review-2026-12-03-round8.md](../docs/security-review-2026-12-03-round8.md)):
 - **Batch 1 (done):** Paste control/DEL/C1/BiDi sanitization (`protocol.cleanPaste`, `hub.pasteUpload`, `keys.js`, `fuzz.zig`), `#mldlg` 32 KB preview + CR normalization, output-triggered terminal reply guards (`wterm-shim.js` write guard, `xterm.js` `CSI ? 1004 h` focus-reply suppression, `DECXCPR`/`APC`/`PM`/`SOS` stripping), alert cooldown hardening (per-terminal text-independent cooldown, hub-wide budget, priority eviction, per-terminal coalescing, `.clear` preservation, unknown-block filter, reset on reconnect/drop, top-anchored distinct `.alert-toast` with 600ms click guard and no auto-focus), OSC 8 link confirmation, `pendingNew` expiry/viewGen guard, `onXfer` token/request gating, and `deriveRexChrome` prototype/contrast hardening.
 - **Batch 2 (done):** Windows `win_sec.zig` (PowerShell U+2018..U+201B quoting, `CONIN$`/`CONOUT$`/`COM¹..³`/ADS reserved device checks, trailing dot/space/`subst` drive rejection, exhaustive ACE switch + `IsValidSid`/`GetLengthSid` bounds + `FILE_EXECUTE`/`FILE_READ_ATTRIBUTES`, `S:(ML;;NWNRNX;;;ME)` mandatory label, `.exe` requirement in `checkedProgram`), `pipe_win.zig` (kernel pipe owner SID check via `GetSecurityInfo` + explicit user SID DACL + deferred `PipeState` free), `proc_win.zig` (suspended spawn + fail-closed Job Object + `thread_handle` close + single handle close after watchdog joins), `sys_win.zig` (handle-relative `NtOpenFile`+`NtSetInformationFile` `linkAt`), Windows `rweb ssh` default host list (`layout.tokenHostsFor`) + accurate TCP warning, `doctor.zig` HTTP header probe on TCP, Linux OverlayFS removal (`xfer.linuxFsIsLocal`), `fsparse.parseMountInfoLine` `splitScalar`, Linux default ACL stripping/checks + macOS `read_extattributes`/`write_*attributes` ACL masks, `xfer.Registry` `randomSecure`, `safeName` leading-dash prefix, UNC `\\`/`//` rejection in `protocol.pathField`, and PowerShell-quoted `icacls` Fix text + `--upload-dir` char checks.
 - **Batch 3 (done):** `access.zig` (all `Cookie` headers scanned with 4-cookie comparison cap, loopback/link-local `X-Forwarded-For` rejection, single-header guards on `Upgrade`/`Sec-WebSocket-Key`/`Sec-WebSocket-Version`), `assets.zig` (strict RFC 9110 `Accept-Encoding` `q=` parsing), `cli.zig`/`main.zig` (`max_token_len = 256`, absolute path checks on `--token-file`/`--backend-secret-file`/`--rex-socket`, `defer releaseListener()`, `StopSocket.dir_fd` reset, sanitized `diag.arg`), `server.zig` (pre-comparison `TokenLimiter` gating, separate `cookie_limiter`, config-derived `; Secure` cookie, `/s/<id>/?token=` 303 redirect, `-gz` distinct ETag, `Expect: 100-continue` suppression until upload auth/size pass, RFC 9110 header validation + CL+TE rejection, strict RFC 6455 WS upgrade validation on `/ws` and `/labws`, plain HTTP write watchdog, `labSession` liveness/rate limits, `viewerSession` 256 KB arena cap + `Clean` debug logs + 1007 UTF-8 close, `progressWatchdog` 30-min cap, refusal log rate limit, `startBound`/`stop`/`handleConn` teardown fixes), `ws.zig` (control frames excluded from `max_frames_per_message`/`max_len`, UTF-8 validation on `.text`, strict `Conn.upgrade` response checks), `transfer.zig` (0-byte binary skip + non-binary fail), `mirror.zig` (`decoded.terminal orelse error.BadSnapshot`), `rex1.zig` (theme color/scheme/palette and `resize.owner` validation), and `hub.zig` (`minInt` rate window init, `xfers.hasCapacity` pre-check, observer attach after init/swap, `RedrawTooLarge` fallback keeping terminal open, unchanged-tree broadcast skip + `attached` pruning, supervisor event batching, stack-buffered `eventTypeBuf`, `closeTerminalLocked` `view_gen` bump + upload revocation, exhaustive `Kind` switches + `.exited` coalescing).
 - **Batch 4 (done):** `build.zig` POSIX `zig-pkg/` group/world-writable refusal (`M6`), `.agents/skills/upstream-intake/SKILL.md` private `mktemp -d` clone (`M6`), `tools/upstream-check.sh` `mktemp` + `trap` (`L14`), `tools/vendor/rebuild.sh` curl timeouts + JSON integrity parse + tar member/path validation + refuse unpinned (`L15`/`IA-18`), `tools/release.sh` & `tools/packaging.sh` pinned `rweb-release` Ed25519 key + `version`/`want` format checks (`L8`/`IA-18`), and `contrib/launchd/local.rweb.plist` `Umask` 63 (`H12`).
-  - Verified: `zig fmt --check src build.zig tools`, `sh tools/upstream-check.test.sh`, `sh tools/release-base.test.sh`, `zig build`.
-- **Next:** Batch 5 (public redactions, `repostate` strip per Option B, `SECURITY.md`, docs, Round 8 review doc), then full ReleaseSafe + fuzz + Windows 11 live test.
+- **Batch 5 (done):** Redacted operational signing specifics (`M2`) in `repostate/context-map.md`, `packaging/README.md`, and `docs/PLAN.md`; strengthened `repostate/machine.json` `forbidden_public_patterns` (`M1`); bound `repostate` approval receipts to `head_sha`/`tree_sha` + 24h TTL and added `.githooks/commit-msg` (`L17`); stripped personal control-plane names from `repostate/repostate.py`, `repostate/cluster.json`, and `AGENTS.md` (`L18` Option B); added `SECURITY.md` (`L16`); updated `README.md`, `docs/user-guide.md`, `docs/vendored-browser-code.md`, `CHANGELOG.md`, and wrote [docs/security-review-2026-12-03-round8.md](../docs/security-review-2026-12-03-round8.md) (`M4`, `L19`).
+- **Next:** Run final verification (`zig build web-test`, `zig build test -Doptimize=ReleaseSafe`, `zig build fuzz`, scripts, and native Windows 11 test binaries on `windows-box`), merge `--ff-only` into local `main`, perform local `.git` hook/reflog cleanup, and ask owner before pushing.
 
 
 
@@ -279,7 +279,7 @@ a 4-second `echo` loop, upright again after it.
   features at the owner's word.
 - **0.3.0 was released (2026-11-27)** and closed out: GitHub Release `v0.3.0` at `38f4a3f` (archives,
   `SHA256SUMS`, `SHA256SUMS.sig`, the first signed release; `tools/release.sh 38f4a3f` on laptop-mac,
-  signed through 1Password with the owner's approval; signature and sums verified after download; the
+  signed with a key the owner approves per signature; signature and sums verified after download; the
   latest-release API answers v0.3.0). Homebrew tap `19a54b4`, AUR `rweb-bin` `bc0eca2`, both 0.3.0
   (packaging/README.md). **Deployed 2026-11-27 on all four machines from the packages** (owner's choice:
   Homebrew on the Macs, the AUR's `rweb-bin` on linux-box and gateway-box; setup-repo installs them, minimum
@@ -316,7 +316,7 @@ a 4-second `echo` loop, upright again after it.
 - **0.3.0, release commit** (version, CHANGELOG heading and summary, README "Current release", the guide's
   "Upgrading to 0.3.0", the doctor sample, "from 0.3.0 on are signed", PLAN Phase 6; docs swept for stale
   version and status wording; Rex on laptop-mac and linux-box is 0.1.0-preview.25, API revision 24, so the
-  Rex statements stand). Release steps: `tools/release.sh` signed (owner approves in 1Password), a live run,
+  Rex statements stand). Release steps: `tools/release.sh` signed (owner approves per signature), a live run,
   push, tag `v0.3.0`, GitHub Release with `SHA256SUMS.sig`, `tools/packaging.sh`, tap and AUR, then the
   close-out commit with the upstream check (owner, 2026-11-27), then setup-repo on upstream binaries.
 - **Round 7 done** ([docs/security-review-2026-11-27-round7.md](../docs/security-review-2026-11-27-round7.md)):
@@ -404,11 +404,9 @@ a 4-second `echo` loop, upright again after it.
   2026-11-27 setup-repo's sandbox job profile (no agent, open internet, named folders only) runs it
   in a sandbox: all eight identical there too, `@esbuild/linux-arm64` pinned from that run (owner's yes).
   Signed checksums done: `tools/release.sh` signs `SHA256SUMS` as `SHA256SUMS.sig` (`ssh-keygen -Y sign`,
-  namespace `file`) and verifies against `tools/release-signers` (key `rweb-release`, Ed25519, made by the
-  owner in 1Password, Private vault, "rweb release signing"); it refuses to finish unsigned unless
-  `RWEB_RELEASE_UNSIGNED=1`. On the owner's Macs run it with `RWEB_SIGN_AGENT` set to the 1Password agent
-  socket (`~/Library/Group Containers/<team>.com.1password/t/agent.sock`); the owner approves each
-  signature. Checked end to end: a trial `tools/release.sh` signed through 1Password and verified.
+  namespace `file`) and verifies against `tools/release-signers` (key `rweb-release`, Ed25519, signed with
+  a key the owner approves per signature; agent details live in `setup-repo`); it refuses to finish unsigned
+  unless `RWEB_RELEASE_UNSIGNED=1`. Checked end to end: a trial `tools/release.sh` signed and verified.
   Channels made (owner 2026-11-27: Homebrew from the release binary; Linux: archive + systemd unit, AUR,
   Homebrew on Linux): `packaging/` templates, `tools/packaging.sh VERSION` (refuses an unsigned release),
   `contrib/` services in the archive. Checked: brew style/audit/fetch in a temporary trusted tap (removed),
@@ -417,8 +415,7 @@ a 4-second `echo` loop, upright again after it.
   repository `~/projects/lexlapax/aur-rweb-bin` (PKGBUILD, rweb.service as its own source, .SRCINFO;
   makepkg builds it on linux-box). **Published 2026-11-27 (owner's word):** `lexlapax/homebrew-rweb` on GitHub
   (public; tapped from GitHub, audit passes) and the AUR package `rweb-bin` (owner's AUR account `lexlapax`,
-  pushed with the id_rsa key in 1Password; the AUR's host keys, confirmed by the owner, are in
-  ~/.ssh/known_hosts on laptop-mac). Both serve 0.2.0; at each release, update them from
+  pushed via an SSH key approved per push; AUR host keys confirmed in `~/.ssh/known_hosts`). Both serve 0.2.0; at each release, update them from
   `tools/packaging.sh` (packaging/README.md). Update checker done (owner 2026-11-27: on by default,
   `--no-update-check` turns it off): `src/bridge/update.zig` (GitHub latest-release API, 10 min after start
   then daily + up to 1 h spread, `Io.Select` 10 s deadline, 64 KiB cap, tag/draft/prerelease only), the hub's

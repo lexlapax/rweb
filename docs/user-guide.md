@@ -245,6 +245,7 @@ with your user name. It is this file:
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
   <key>ThrottleInterval</key><integer>10</integer>
+  <key>Umask</key><integer>63</integer>
   <key>ProcessType</key><string>Background</string>
 </dict>
 </plist>
@@ -261,14 +262,19 @@ the disk after a restart.
 
 ## 7. SSH tunnel
 
-Without Tailscale, `rweb ssh` listens on a unix socket on the Rex machine that only your own user can
-connect to, and SSH forwards a port on your device to it. A token is what stands between a program that
-can reach that port and your Rex sessions. rweb makes the token (random, in `<config>/token`, readable
-only by you) the first time it starts; do not make one up, and never pass it on a command line.
+Without Tailscale, `rweb ssh` listens on a unix socket on Linux and macOS that only your own user can
+connect to, and SSH forwards a port on your device to it. On Windows (where unix sockets are not used for
+the listener), `rweb ssh` listens on an exclusively bound loopback TCP port (`127.0.0.1:7696` and
+`[::1]:7696`, tunneled from laptop port `7700`) and prints the matching `ssh -L 127.0.0.1:7700:127.0.0.1:7696`
+command. A token is what stands between a program that can reach that port and your Rex sessions. rweb
+makes the token (random, in `<config>/token`, readable only by you) the first time it starts; do not make
+one up, and never pass it on a command line.
 
-Why a unix socket and not a port on the Rex machine: a port is free while rweb is not running, and on a
+Why a unix socket and not a port on Linux and macOS: a port is free while rweb is not running, and on a
 machine with other accounts another user could take it then and receive your token. A socket in a folder
-only you can open cannot be taken.
+only you can open cannot be taken. On Windows, `rweb ssh` uses a loopback TCP port and is therefore for
+single-user machines only (while rweb is stopped, another local account could bind port `7696` and
+collect the token).
 
 On the Rex machine (on macOS, turn on Remote Login in System Settings → General → Sharing first):
 

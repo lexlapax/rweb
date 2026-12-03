@@ -727,7 +727,7 @@ def guard_public_privacy_ok(ctx: EvalContext) -> tuple[bool, str]:
     patterns = ctx.machine.get("guards", {}).get("forbidden_public_patterns") or []
     if not patterns:
         return True, "no forbidden public patterns configured"
-    diff = run_git(ctx.repo, "diff", "--cached", "--unified=0")
+    diff = run_git(ctx.repo, "diff", "--cached", "--unified=0", "--", ".", ":!repostate/machine.json")
     added = "\n".join(
         line[1:] for line in diff.stdout.splitlines() if line.startswith("+") and not line.startswith("+++")
     )
@@ -876,17 +876,70 @@ def guard_staged_matches_check_receipt(ctx: EvalContext) -> tuple[bool, str]:
     )
 
 
+APPROVAL_TTL_HOURS = 24
+
+
+def _approval_expired(recorded_at: str | None) -> bool:
+    if not recorded_at:
+        return True
+    try:
+        ts = dt.datetime.fromisoformat(recorded_at.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    age = (dt.datetime.now(dt.timezone.utc) - ts).total_seconds()
+    return age < 0 or age > APPROVAL_TTL_HOURS * 3600
+
+
 def guard_has_approval_receipt(ctx: EvalContext) -> tuple[bool, str]:
     scope = ctx.args.get("scope") or ctx.machine.get("guards", {}).get("default_approval_scope", "push")
     receipts = load_receipts(ctx.repo)
     entry = (receipts.get("approvals") or {}).get(scope)
-    if entry:
-        return True, f"approval receipt for '{scope}' by {entry.get('by')} at {entry.get('recorded_at')}"
-    return (
-        False,
-        f"missing human approval receipt for scope '{scope}'; obtain approval and run "
-        f"'repostate approve --scope {scope} --by <name>'",
-    )
+    if not entry:
+        return (
+            False,
+            f"missing human approval receipt for scope '{scope}'; obtain approval and run "
+            f"'repostate approve --scope {scope} --by <name>'",
+        )
+    if _approval_expired(entry.get("recorded_at")):
+        return (
+            False,
+            f"approval receipt for '{scope}' expired (>{APPROVAL_TTL_HOURS}h old); re-approve for current state",
+        )
+    want_head = entry.get("head_sha")
+    if want_head and want_head != current_head_sha(ctx.repo):
+        return (
+            False,
+            f"approval receipt for '{scope}' is bound to commit {want_head[:12]}, not current HEAD; re-approve",
+        )
+    want_tree = entry.get("tree_sha")
+    if want_tree and want_tree != staged_tree_sha(ctx.repo):
+        return (
+            False,
+            f"approval receipt for '{scope}' is bound to tree {want_tree[:12]}, not current tree; re-approve",
+        )
+    return True, f"approval receipt for '{scope}' by {entry.get('by')} at {entry.get('recorded_at')}"
+
+
+COMMIT_SUBJECT_RE = re.compile(r"^(?:[a-z0-9][a-z0-9._/-]*: .+|Merge .+|Revert .+)$")
+
+
+def guard_commit_msg(msg_file: Path, attribution_scan: bool = True) -> tuple[bool, str]:
+    try:
+        raw = msg_file.read_text(encoding="utf-8")
+    except OSError as exc:
+        return False, f"could not read commit message file: {exc}"
+    lines = [line for line in raw.splitlines() if not line.startswith("#")]
+    body = "\n".join(lines).strip()
+    if not body:
+        return False, "empty commit message"
+    if attribution_scan:
+        match = ATTRIBUTION_RE.search(body)
+        if match:
+            return False, f"forbidden agent attribution marker in commit message: '{match.group(0).strip()}'"
+    subject = next((line.strip() for line in lines if line.strip()), "")
+    if not COMMIT_SUBJECT_RE.match(subject):
+        return False, "commit subject must use '<area>: <change>' format"
+    return True, "commit message ok"
 
 
 def _all_paths_match_exempt(paths: list[str], exempt_prefixes: list[str]) -> bool:
@@ -994,7 +1047,6 @@ def _record_private_read(
     forbid_web = (
         bool(policy.get("forbid_web_in_session"))
         or explicit_path_privacy
-        or repo_name == "proposals"
     )
     allow_cluster_web = bool(policy.get("allow_cluster_web_research")) and not explicit_path_privacy
     sources = trust.setdefault("private_read_sources", [])
@@ -1110,8 +1162,7 @@ def guard_pre_web(
             return (
                 False,
                 "Blocked by session profile: this is a private-profile session, which never reads the web "
-                "directly. Run the lookup in an isolated worker (assistant-sandbox ask web ...) or start a "
-                "web-profile session (profile run web).",
+                "directly. Run the lookup in an isolated web worker or start a web-profile session.",
             )
 
         raw_sources = trust.get("private_read_sources") or []
@@ -1121,8 +1172,8 @@ def guard_pre_web(
             return (
                 False,
                 f"Blocked by IFC trust policy: this session already read private store(s) ({', '.join(forbidden)}), "
-                "so it cannot also read the open web directly. Run the web lookup in an isolated worker "
-                "(e.g. assistant-sandbox ask web ...) or a fresh session, or run 'repostate trust reset' only if explicitly authorized.",
+                "so it cannot also read the open web directly. Run the web lookup in an isolated web worker "
+                "or a fresh session, or run 'repostate trust reset' only if explicitly authorized.",
             )
 
         # Group non-forbidden private reads by effective unit (cluster when allow_cluster_web is set, else repo).
@@ -1611,7 +1662,8 @@ def route_prompt(
         if not sname or not triggers:
             continue
         if any(re.search(pat, text_lower) for pat in triggers if isinstance(pat, str)):
-            if sname == "allbert-research" and (matched_non_concierge_repos or cwd_non_concierge):
+            is_research_skill = bool(skill.get("project_scoped_research"))
+            if is_research_skill and (matched_non_concierge_repos or cwd_non_concierge):
                 target_list = ", ".join(matched_non_concierge_repos or [cwd_non_concierge or ""])
                 lines.append(
                     f"- Skill match: {sname} (project-scoped for {target_list}) — "
@@ -1619,7 +1671,7 @@ def route_prompt(
                 )
             else:
                 lines.append(f"- Skill match: {sname} — {hint}")
-            if sname == "allbert-research":
+            if is_research_skill:
                 forbidden_priv = sorted({
                     str(s.get("scope") or s.get("repo"))
                     for s in (trust.get("private_read_sources") or [])
@@ -2973,6 +3025,8 @@ def main(argv: list[str] | None = None) -> int:
     p_guard_sub = p_guard.add_subparsers(dest="guard_cmd", required=True)
     p_gp = p_guard_sub.add_parser("pre-commit", help="Verify staged batch against attribution, privacy, trust, and checks/receipt")
     p_gp.add_argument("--strict-receipt", action="store_true", help="Require a pre-existing check receipt instead of running checks on demand")
+    p_gcm = p_guard_sub.add_parser("commit-msg", help="Verify commit message format and absence of agent attribution")
+    p_gcm.add_argument("--file", required=True, dest="msg_file", help="Path to commit message file")
     p_ge = p_guard_sub.add_parser("pre-edit", help="Verify IFC trust, worktree policy, and workflow entry before editing a file")
     p_ge.add_argument("--path", required=True, dest="target_path", help="File path about to be edited or written")
     p_gr = p_guard_sub.add_parser("pre-read", help="Verify IFC trust and record private-store reads before reading a file")
@@ -3129,6 +3183,7 @@ def main(argv: list[str] | None = None) -> int:
             receipts.setdefault("approvals", {})[ns.scope] = {
                 "by": ns.by,
                 "note": ns.note,
+                "head_sha": current_head_sha(repo),
                 "tree_sha": staged_tree_sha(repo),
                 "recorded_at": utc_now(),
             }
@@ -3188,6 +3243,15 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"repostate guard pre-commit BLOCKED: {msg}", file=sys.stderr)
                 return 2
             print(f"repostate guard pre-commit ok: {msg}")
+            return 0
+
+        if ns.cmd == "guard" and ns.guard_cmd == "commit-msg":
+            machine = load_machine(repo, clusters_dir=clusters_dir)
+            scan = bool((machine.get("policy") or {}).get("attribution_scan", True))
+            ok, msg = guard_commit_msg(Path(ns.msg_file), attribution_scan=scan)
+            if not ok:
+                print(f"repostate guard commit-msg BLOCKED: {msg}", file=sys.stderr)
+                return 2
             return 0
 
         if ns.cmd == "land":

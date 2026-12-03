@@ -16,9 +16,11 @@ prompt that is waiting, run the quick command, and go. Not affiliated with Super
   <img src="assets/screenshots/phone.png" alt="rweb on a phone: a terminal showing rweb --version and git log, and the key bar above the browser's address bar" width="200">
 </p>
 
-**Current release: 0.3.1** (2026-11-27). It installs from Homebrew and the AUR, checks a setup with
-`rweb doctor`, tells you when a newer release is out, ships signed checksums, and shows its version in
-the page's ⋯ menu; round seven's security review is in it. It works with Rex 0.1.0-preview.25 (Rex API revisions 18 to 24). What changed in each version: [CHANGELOG.md](CHANGELOG.md).
+**Current release: 0.4.0** (2026-12-03). Native Windows x64 support (`rweb.exe`), waiting-for-input
+alerts and sound notifications across all Rex sessions, Rex-matching UI layout and live color scheme
+sync, and round eight's security hardening (plus `rweb doctor`, Homebrew/AUR packaging, update checks,
+and signed checksums). It works with Rex 0.1.0-preview.25–preview.27 (Rex API revisions 18 to 24). What
+changed in each version: [CHANGELOG.md](CHANGELOG.md).
 `rweb --version` names the version you have.
 
 ## Why
@@ -37,11 +39,12 @@ back at a real keyboard you use Rex itself.
 - Lists your Rex sessions and terminals; opens one full screen; creates, renames and closes them.
 - Shows the terminal as Rex has it (colours, wide characters, full-screen programs), with recent history,
   live while you type; reconnects by itself after sleep or a network change.
-- Shows what each terminal is doing at a glance: the running program, its folder, listening ports and,
-  where a program reports it, its status.
-- Phone and tablet friendly: key bar (Enter, Esc, Tab, ^C, Ctrl, Alt, Shift, arrows and more), touch
-  scrolling (also inside full-screen programs), a Copy view, a view-only switch. The ⋯ menu holds the rest
-  ([picture](assets/screenshots/menu.png)).
+- Shows what each terminal is doing at a glance: the running program, its folder, listening ports,
+  live Rex theme sync, and waiting-for-input alerts (badges, toasts, optional chime and browser
+  notifications) across all sessions.
+- Phone and tablet friendly: key bar (`Enter`, `^C`, `Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, arrows and
+  more), touch scrolling (also inside full-screen programs), a Copy view, a view-only switch. The ⋯ menu
+  holds the rest ([picture](assets/screenshots/menu.png)).
 - Optional file transfer: download a file from the machine, upload into one folder (off by default).
 - Runs only for you: your own Tailscale login (every device you signed in to Tailscale as you), or a
   token. One rweb per machine: each machine with Rex runs its own rweb, at its own address.
@@ -67,9 +70,10 @@ It never listens on the network itself. You reach it in one of two ways:
 
 - **Tailscale (recommended):** Tailscale Serve publishes rweb on your tailnet with HTTPS and tells it who
   is asking; rweb accepts only your own Tailscale login. Works from a phone with the Tailscale app.
-- **SSH tunnel:** rweb listens on a unix socket that only your own user can connect to; you forward a
-  port to it with `ssh -L`, open it locally and sign in with a token. No Tailscale needed; your phone or
-  laptop needs an SSH client that forwards a port to a unix socket.
+- **SSH tunnel:** on Linux and macOS, rweb listens on a unix socket that only your own user can connect
+  to; on Windows, it listens on an exclusively bound loopback TCP port (`127.0.0.1:7696`, single-user
+  machines only). You forward a local port to it with `ssh -L`, open it locally and sign in with a token.
+  No Tailscale needed; on Linux/macOS your client needs an SSH app that forwards a port to a unix socket.
 
 ## Quick start (Tailscale)
 
@@ -125,10 +129,12 @@ rweb can do anything you can do in Rex, so it trusts no one but you. It listens 
 or on loopback, never on the network. Behind Tailscale it accepts only your Tailscale login and refuses
 requests from the public internet (Funnel), from the machine itself, for another host name, or a
 WebSocket or upload from any page but its own (another site, a plain-HTTP page, another port); "your login" covers every device you sign in to Tailscale as you, so keep
-it on devices only you use. Behind an SSH tunnel it requires a long token and listens on a unix socket in
-a private folder, so no other account can take its place while it is down; the tunnel's local end is plain
-HTTP on loopback, which cannot prove who is answering, so use it only on devices nobody else uses. It never
-starts or asks
+it on devices only you use. Behind an SSH tunnel it requires a long token and on Linux/macOS listens on a
+unix socket in a private folder so no other account can take its place while it is down (on Windows it
+uses an exclusively bound loopback TCP port, for single-user machines only); the tunnel's local end is
+plain HTTP on loopback, which cannot prove who is answering, so use it only on devices nobody else uses.
+See [SECURITY.md](SECURITY.md) for the security policy and vulnerability reporting route. It never starts
+or asks
 for an open Rex listener, and file transfer is off unless you turn it on. Its one connection out is a
 daily check of GitHub's latest-release API, which tells you of a new version and downloads nothing
 (`--no-update-check` turns it off). It reads its secrets only from
@@ -158,7 +164,8 @@ their verdicts, fixes and tests: [round 1](docs/release-review-2026-11-25.md),
 [round 4 and its live test](docs/security-review-2026-11-25-round4.md),
 [round 5](docs/security-review-2026-11-26-round5.md),
 [round 6](docs/security-review-2026-11-26-round6.md),
-[round 7](docs/security-review-2026-11-27-round7.md) (in the source repository).
+[round 7](docs/security-review-2026-11-27-round7.md),
+[round 8](docs/security-review-2026-12-03-round8.md) (in the source repository).
 
 For 0.2.0 the code was also audited against a checklist of Zig practice for production code
 ([docs/zig-idiom-audit-2026-11-26.md](docs/zig-idiom-audit-2026-11-26.md), in the source repository) and
@@ -189,6 +196,7 @@ tools/upstream-check.sh [rex|network] # what changed upstream of the pins (Rex, 
 | [User guide](docs/user-guide.md) | Install (Homebrew, AUR, archive), Tailscale or SSH setup, run at boot, several machines, using the page, upgrade, troubleshooting with `rweb doctor`, every option |
 | [Architecture](docs/architecture.md) | Components, diagrams, data and input paths, access checks, source layout |
 | [Changelog](CHANGELOG.md) | What changed in each version |
+| [Security policy](SECURITY.md) | Private vulnerability reporting, supported versions, threat model, release signing key |
 | [Licence](LICENSE) | MIT |
 | [Third-party notices](THIRD-PARTY-NOTICES.md) | Software rweb contains or serves, with licences |
 | [All documents](docs/README.md) | Plan, design research, security review and test records (in the source repository) |
@@ -234,8 +242,8 @@ which it is built. The software it contains or serves keeps its own licences:
 
 ## Status
 
-rweb is in daily use on Linux and macOS. Rex is a preview: rweb pins the Rex API revisions it speaks
-(see `rweb --version`; 0.3.1 speaks 18 to 24, Rex 0.1.0-preview.21 to preview.25) and is tested against
-each Rex update. Release archives, signed: macOS on Apple silicon,
-and Linux x86-64 (static, any distribution); the same through Homebrew (both) and the AUR (Arch Linux).
-Windows support will come later.
+rweb is in daily use on Linux, macOS, and Windows. Rex is a preview: rweb pins the Rex API revisions it
+speaks (see `rweb --version`; 0.4.0 speaks 18 to 24, tested against Rex 0.1.0-preview.25–preview.27) and
+is tested against each Rex update. Release archives, signed: macOS on Apple silicon, Linux x86-64 (static,
+any distribution), and Windows x86-64 (`.zip`); macOS and Linux also ship through Homebrew and the AUR
+(Arch Linux).

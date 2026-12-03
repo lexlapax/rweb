@@ -17,7 +17,12 @@
     ],
     "forbidden_public_patterns": [
       "(?!example\\.ts\\.net)[a-z0-9-]+\\.[a-z0-9-]+\\.ts\\.net",
-      "-----BEGIN (OPENSSH|RSA|EC|PRIVATE) KEY-----"
+      "-----BEGIN (OPENSSH|RSA|EC|PRIVATE) KEY-----",
+      "com\\.1password",
+      "agent\\.sock",
+      "op://",
+      "~?/\\.config/herdr-web",
+      "\\b(dotsetup|allbert-)\\b"
     ],
     "default_approval_scope": "release"
   }
