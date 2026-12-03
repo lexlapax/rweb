@@ -16,7 +16,7 @@
       "python3 repostate/repostate.py verify"
     ],
     "forbidden_public_patterns": [
-      "(?!example\\.ts\\.net)[a-z0-9-]+\\.[a-z0-9-]+\\.ts\\.net",
+      "(?<![a-z0-9-])[a-z0-9-]+\\.(?!example\\.ts\\.net|tailnet\\.ts\\.net)[a-z0-9-]+\\.ts\\.net",
       "-----BEGIN (OPENSSH|RSA|EC|PRIVATE) KEY-----",
       "com\\.1password",
       "agent\\.sock",

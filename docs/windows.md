@@ -1,8 +1,7 @@
 # Native Windows support
 
-Plan and progress ledger for running `rweb` natively on Windows x64 alongside Rex Server for
-Windows. Keep the phase checklist below current at every commit so work can pause and resume
-cleanly.
+Status: **shipped in 0.4.0 (2026-12-03)**. Plan, progress ledger, and verification record for running
+`rweb` natively on Windows x64 alongside Rex Server for Windows.
 
 ## Decisions (2026-12-02)
 
@@ -49,14 +48,15 @@ API revision 31):
   `FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION`, overlapped read/write
   with `SRWLOCK`-guarded handle lifetime + `CancelIoEx` on `shutdown()` so peers see immediate EOF
   without discarding unread buffered data).
-- [x] **Windows peer-SID verification:** verifies `GetFileType == FILE_TYPE_PIPE` and matches
-  server process SID (`GetNamedPipeServerProcessId` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`
+- [x] **Windows peer-SID verification:** verifies `GetFileType == FILE_TYPE_PIPE` and checks both
+  the kernel pipe object's owner SID (`GetSecurityInfo(SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION)`)
+  and the server process SID (`GetNamedPipeServerProcessId` + `OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION)`
   + `OpenProcessToken` + `GetTokenInformation(TokenUser)` + `EqualSid`) against the current user's
-  SID, failing closed with `error.WrongPeer`.
+  SID (owner may also be `BUILTIN\Administrators`), failing closed with `error.WrongPeer`.
 - [x] **Default pipe discovery helper:** `pipe_win.defaultRexPipe` derives `\\.\pipe\rex-<SID>`
   from the current process token SID; `normalizePipePath` converts `npipe:////./pipe/...`.
 - [x] **Windows fake server (`src/rex/fake.zig`):** `Fake.start` and `Silent.start` listen on
-  Windows Named Pipes (`PipeServer` with owner-only SDDL DACL `D:(A;;GA;;;OW)` and
+  Windows Named Pipes (`PipeServer` with explicit protected user-SID SDDL DACL `D:P(A;;GA;;;{sid})` and
   `PIPE_REJECT_REMOTE_CLIENTS`) so the entire `src/rex/` unit suite exercises real named pipes.
 - [x] **Live Rex gate on Windows:** `test.exe` (`ReleaseSafe`, `REX_SOCKET=\\.\pipe\rex-<SID>`)
   passed **137/139 tests (2 skipped, 0 failed)** on Windows 11 x64 against live Rex `0.1.0-preview.27`
@@ -112,9 +112,10 @@ API revision 31):
 - [x] **Windows filenames & upload quoting (`src/bridge/xfer.zig`, `src/bridge/sys_win.zig`):**
   - Sanitizes Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
     `LPT1`–`LPT9`) and unsafe characters in `safeName`.
-  - Atomic upload part-file finalization via `CreateHardLinkW` (`sys_win.linkAt`, never replacing an
-    existing file) with Windows close-before-delete cleanup in `UploadPart.remove` and
-    `sweepPartEntry`.
+  - Atomic upload part-file finalization via handle-relative `NtOpenFile` +
+    `NtSetInformationFile(.Link)` (`sys_win.linkAt`, never replacing an existing file and honoring
+    the 24-byte `FILE_LINK_INFORMATION` ABI minimum) with Windows close-before-delete cleanup in
+    `UploadPart.remove` and `sweepPartEntry`.
   - Quotes pasted upload paths safely with PowerShell single-quote escaping (`win_sec.powershellQuote`).
 - [x] **Frontend file picker (`src/bridge/web/app.js`, `src/bridge/web/keys.js`, `tests/web/keys.test.mjs`):**
   - Added pure path helpers in `keys.js` (`isWinPath`, `isRootPath`, `joinPath`, `parentOf`,
@@ -138,12 +139,14 @@ API revision 31):
   - `zig build test -Doptimize=ReleaseSafe --test-timeout 120s` with `REX_SOCKET=\\.\pipe\rex-<SID>`
     — **exit 0** (all three suites: Rex client, full bridge including live PowerShell browser round
     trip and NTFS `icacls` security-review tests, and parser fuzz suite).
-- [x] **Windows security review:** completed and recorded in
+- [x] **Windows security review & Round 8 hardening:** completed and recorded in
   [docs/security-review-2026-12-02-windows.md](security-review-2026-12-02-windows.md) (7 findings
-  W-1 through W-7 found and fixed with regression tests: `AFD_SHARE_EXCLUSIVE`,
-  `AFD_ABORTIVE_DISCONNECT`, `TrustedSids` `CopySid`, `INHERIT_ONLY_ACE` enforcement on private
-  folders, `FILE_PERSISTENT_ACLS` check, reserved DOS device name rejections, and `proc_win`
-  concurrent drain + Job Object kill).
+  W-1 through W-7) and [docs/security-review-2026-12-03-round8.md](security-review-2026-12-03-round8.md)
+  (kernel pipe owner SID check, `NtSetInformationFile(.Link)`, Medium mandatory integrity labels
+  `S:(ML;;NWNRNX;;;ME)`, fail-closed suspended Job Object spawn, `subst`/`CONIN$`/`COM¹..³`/Unicode
+  PowerShell quote hardening, `rweb ssh` `7696+7700` host allowlist, and `rweb doctor` HTTP header
+  probe; verified natively on `windows-box` with `test.exe` 131/131 and `rweb-bridge-test.exe`
+  242/242).
 - [x] **Packaging & documentation:** added `windows-x86_64` to `build.zig` `dist_targets`,
   deterministic `.zip` archive packing in `tools/dist.sh` (verified `rweb-0.3.1-windows-x86_64.zip`
   and `SHA256SUMS` alongside macOS and Linux `.tar.gz`), updated `tools/release.sh`, `README.md`,

@@ -1,4 +1,4 @@
-# The vendored browser code, rebuilt (2026-11-27)
+# The vendored browser code, rebuilt (2026-11-27; updated 2026-12-03)
 
 rweb's page uses two browser terminals, embedded in the binary from `src/bridge/web/vendor/`: xterm.js
 with its fit addon, and wterm (a DOM terminal over Ghostty's terminal compiled to WebAssembly). Until now
@@ -42,6 +42,10 @@ published integrity, and **all eight vendored files were rebuilt byte-identical*
 included. The integrities are now in the lock, so a later run also fails if the registry ever served
 different bytes for these versions.
 
+Updated 2026-12-03 for `@wterm/core`, `@wterm/dom`, and `@wterm/ghostty` `0.6.1`: `tools/vendor/rebuild.sh`
+verified every tarball against npm and the updated lock and rebuilt **all eight files byte-identical**
+(`wterm.js` updated; the other seven files unchanged).
+
 ## What is not rebuilt: `ghostty-vt.wasm` from source
 
 `ghostty-vt.wasm` is the wterm project's own WebAssembly module: wterm's wrapper around Ghostty's
@@ -51,7 +55,7 @@ API (217 `ghostty_*` functions and the table), while the vendored one exports 69
 design (`init`, `write`, `resize`, `get_viewport`, `get_scrollback_line`, `graphics_*` and so on) and
 imports only `env.log`; they share one export. ReleaseSmall gives 914 KB, the vendored file is 600 KB.
 So the pinned Ghostty cannot stand in for it, and wterm's JavaScript would not run on Ghostty's own
-module. Rebuilding it from source needs the wterm repository at the commit of `@wterm/ghostty` 0.6.0 and
+module. Rebuilding it from source needs the wterm repository at the commit of `@wterm/ghostty` 0.6.1 and
 the Ghostty commit it was built against; that was not attempted. What is checked is that the file is
 byte-identical to the one in the published package, which the registry's integrity covers.
 

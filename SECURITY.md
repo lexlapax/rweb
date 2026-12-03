@@ -27,8 +27,8 @@ local user running Rex. Its security boundaries are:
 - **Authentication:** requires either Tailscale Serve identity headers (`Tailscale-User-Login`,
   with `X-Forwarded-For` own-address/loopback/link-local rejection, `Host`/`X-Forwarded-Host`
   allowlisting, Funnel refusal, and a backend secret on loopback TCP) or a high-entropy token with
-  path-scoped `HttpOnly; SameSite=Strict` cookies and separate rate limits for direct and cookie
-  attempts.
+  path-scoped `HttpOnly; SameSite=Strict` cookies (plus `; Secure` when configured behind HTTPS)
+  and separate rate limits for direct and cookie attempts.
 - **Browser boundary:** strict Content-Security-Policy (`default-src 'none'`), `Origin` matching on
   scheme, host, and port for WebSockets and `PUT` uploads, control/BiDi sanitization on pasted text,
   and explicit confirmation before opening terminal OSC 8 links or multiline unbracketed pastes.
@@ -49,9 +49,21 @@ is in [`tools/release-signers`](tools/release-signers):
 rweb-release namespaces="file" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIB0wc9eAtN/xCGWv2pru3OpgCrJd6mUNNxhHU7ht0RdW
 ```
 
-Verify a release download:
+Verify a release download (Linux / macOS — save the line above as `rweb-release-signers`, or pass
+`tools/release-signers` from a checkout):
 
 ```sh
-ssh-keygen -Y verify -f tools/release-signers -I rweb-release -n file -s SHA256SUMS.sig < SHA256SUMS
+ssh-keygen -Y verify -f rweb-release-signers -I rweb-release -n file -s SHA256SUMS.sig < SHA256SUMS
 sha256sum -c SHA256SUMS --ignore-missing   # macOS: shasum -a 256 -c SHA256SUMS --ignore-missing
 ```
+
+On Windows (PowerShell):
+
+```powershell
+Get-Content -Raw SHA256SUMS | ssh-keygen -Y verify -f rweb-release-signers -I rweb-release -n file -s SHA256SUMS.sig
+(Get-FileHash -Algorithm SHA256 rweb-0.4.0-windows-x86_64.zip).Hash.ToLower()
+Select-String windows-x86_64.zip SHA256SUMS
+```
+
+Security review records for every release are indexed in `docs/README.md` (in the source
+repository), including the latest pre-release audit in `docs/security-review-2026-12-03-round8.md`.

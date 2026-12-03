@@ -1,9 +1,16 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Round 8 security remediation complete and verified across macOS, fuzzers, and live Windows 11; ready for local merge to `main`).
+Last updated: 2026-12-03 (0.4.0 pre-release: unsigned archives built from `3e3936c`, live macOS & Windows previews refreshed, and holistic 0.4.0 documentation sweep complete; awaiting owner live testing before fresh screenshots and final signed `v0.4.0` release).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
+
+## 2026-12-03: 0.4.0 pre-release build & holistic documentation sweep
+
+Completed on `wt/release-prep-0.4.0`:
+- **Build fix (`3e3936c`):** Updated `build.zig` `checkZigPkgPermissions` to lock `zig-pkg/` to `0700` and strip `go-w` on fresh Zig 0.17 fetches (instead of panicking on Zig's `0666`/`0777` tarball extraction), while still refusing the build if any entry cannot be repaired. Built unsigned `0.4.0` release archives (`macOS ARM64`, `Linux x86-64`, `Windows x86-64`) via `RWEB_RELEASE_UNSIGNED=1 tools/release.sh 3e3936c` with official `zig-0.17.1` and refreshed live macOS and Windows previews.
+- **Holistic documentation & packaging sweep:** Updated `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/README.md`, `docs/user-guide.md`, `docs/architecture.md`, `docs/file-transfer.md`, `docs/windows.md`, `docs/vendored-browser-code.md`, `docs/upstream-check.md`, `packaging/README.md`, `src/bridge/cli.zig` (`--help` text), and `repostate/machine.json` (`*.example.ts.net`/`*.tailnet.ts.net` placeholder regex fix); added `SECURITY.md` to `tools/dist.sh`, `packaging/homebrew/rweb.rb.in`, and `packaging/aur/PKGBUILD.in` so README links resolve inside archives and packages.
+- **Next:** Owner live tests the refreshed `0.4.0` previews -> capture fresh `0.4.0` screenshots (`desktop.png`, `phone.png`, `menu.png`, `desktop-light.png`) and wire them into `README.md`, `docs/user-guide.md`, `assets/screenshots/README.md`, and `tools/dist.sh` -> rebuild and sign final `v0.4.0` release archives (`tools/release.sh`), tag/publish GitHub Release, and publish Homebrew/AUR packages.
 
 ## 2026-12-03: Round 8 security remediation (0.4.0 pre-release)
 

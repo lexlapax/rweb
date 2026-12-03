@@ -57,7 +57,7 @@ back at a real keyboard you use Rex itself.
 flowchart LR
   B["Phone, tablet<br/>or laptop browser"] -- "HTTPS + WebSocket" --> T["Tailscale Serve<br/>(or an SSH tunnel)"]
   T --> R["rweb<br/>checks who is asking"]
-  R -- "Rex's API on its<br/>unix socket" --> X["Rex server<br/>your sessions"]
+  R -- "Rex's local API<br/>(unix socket / named pipe)" --> X["Rex server<br/>your sessions"]
 ```
 
 rweb is one program that runs as you, next to Rex, and talks to Rex only over Rex's own local
@@ -92,7 +92,9 @@ mkdir -p ~/.local/bin && install -m 0755 rweb-<version>-<platform>/rweb ~/.local
 
 `SHA256SUMS` is signed with rweb's release key, above (`ssh-keygen` is part of OpenSSH): the first two
 lines check the signature (`Good "file" signature for rweb-release`), the third the archive. Releases from
-0.3.0 on are signed.
+0.3.0 on are signed. On Windows, download `rweb-<version>-windows-x86_64.zip`, verify the signature and
+checksum in PowerShell (`Get-FileHash -Algorithm SHA256`), and unpack `rweb.exe` — see
+[Install](docs/user-guide.md#2-install) in the user guide for the exact PowerShell commands.
 
 Then, on the Rex machine:
 
@@ -134,8 +136,7 @@ unix socket in a private folder so no other account can take its place while it 
 uses an exclusively bound loopback TCP port, for single-user machines only); the tunnel's local end is
 plain HTTP on loopback, which cannot prove who is answering, so use it only on devices nobody else uses.
 See [SECURITY.md](SECURITY.md) for the security policy and vulnerability reporting route. It never starts
-or asks
-for an open Rex listener, and file transfer is off unless you turn it on. Its one connection out is a
+or asks for an open Rex listener, and file transfer is off unless you turn it on. Its one connection out is a
 daily check of GitHub's latest-release API, which tells you of a new version and downloads nothing
 (`--no-update-check` turns it off). It reads its secrets only from
 files that are yours and closed to others, on a local disk, in folders no other user or group can
@@ -143,7 +144,8 @@ change, and it bounds what every browser and Rex can make it hold in memory. Des
 [docs/security-hardening-2026-11-23.md](docs/security-hardening-2026-11-23.md) (in the source repository).
 
 **How it was reviewed.** Before its first release, rweb went through a security review of its design
-and then six rounds of review on its release candidate, and a seventh before 0.3.0. Each round had three independent parts: an
+and then six rounds of review on its release candidate, a seventh before 0.3.0, and a dedicated Windows
+security review plus round eight before 0.4.0. Each round had three independent parts: an
 external static security scan of the whole repository; a release-readiness review (builds, the test
 suite, the release archives, the docs against the code); and an internal adversarial review in several
 parts, each reviewer reading the code without the others' conclusions. In the first four rounds the
@@ -152,12 +154,14 @@ page and tooling); the fifth followed each earlier finding across every endpoint
 procedure, and led to the two setup commands, `rweb tailscale` and `rweb ssh`; the sixth looked at what
 can change while something waits (a paste, an upload, a child process, a list that ages); the seventh
 covered the update check, `rweb doctor`, signing and packaging, and tightened the page's origin check to
-its scheme and port. Every finding was checked
+its scheme and port; the Windows review and round eight covered the native Windows bridge and named-pipe
+transport, waiting-for-input alerts and toasts, paste control/BiDi stripping, OSC 8 link confirmation,
+Linux OverlayFS refusal, and split token/cookie rate limiting. Every finding was checked
 against the code before anything was changed, and each fix has a test. Over the first four rounds that
 came to more than 120 findings, among them a deadlock, use-after-free races, a paste that could escape
 bracketed paste, memory a program in a terminal could grow without bound, and trust in file paths that
 another local user could subvert. All are fixed, or documented as limits with the reason. Before each
-release the candidate is run live on macOS and Linux and tested from the Android and iOS simulators and
+release the candidate is run live on macOS, Linux, and Windows and tested from the Android and iOS simulators and
 a phone; those runs are recorded in the round's document. Each round's record lists its findings and
 their verdicts, fixes and tests: [round 1](docs/release-review-2026-11-25.md),
 [round 2](docs/security-review-2026-11-25-round2.md), [round 3](docs/security-review-2026-11-25-round3.md),
@@ -165,6 +169,7 @@ their verdicts, fixes and tests: [round 1](docs/release-review-2026-11-25.md),
 [round 5](docs/security-review-2026-11-26-round5.md),
 [round 6](docs/security-review-2026-11-26-round6.md),
 [round 7](docs/security-review-2026-11-27-round7.md),
+[Windows review](docs/security-review-2026-12-02-windows.md), and
 [round 8](docs/security-review-2026-12-03-round8.md) (in the source repository).
 
 For 0.2.0 the code was also audited against a checklist of Zig practice for production code
@@ -193,7 +198,7 @@ tools/upstream-check.sh [rex|network] # what changed upstream of the pins (Rex, 
 
 | | |
 | --- | --- |
-| [User guide](docs/user-guide.md) | Install (Homebrew, AUR, archive), Tailscale or SSH setup, run at boot, several machines, using the page, upgrade, troubleshooting with `rweb doctor`, every option |
+| [User guide](docs/user-guide.md) | Install (Homebrew, AUR, `.tar.gz`/Windows `.zip`), Tailscale or SSH setup, run at boot, several machines, using the page, upgrade, troubleshooting with `rweb doctor`, every option |
 | [Architecture](docs/architecture.md) | Components, diagrams, data and input paths, access checks, source layout |
 | [Changelog](CHANGELOG.md) | What changed in each version |
 | [Security policy](SECURITY.md) | Private vulnerability reporting, supported versions, threat model, release signing key |

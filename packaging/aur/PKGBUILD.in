@@ -24,7 +24,7 @@ package() {
   install -Dm755 rweb "$pkgdir/usr/bin/rweb"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
   install -Dm644 THIRD-PARTY-NOTICES.md "$pkgdir/usr/share/licenses/$pkgname/THIRD-PARTY-NOTICES.md"
-  install -Dm644 README.md CHANGELOG.md -t "$pkgdir/usr/share/doc/$pkgname/"
+  install -Dm644 README.md CHANGELOG.md SECURITY.md -t "$pkgdir/usr/share/doc/$pkgname/"
   install -Dm644 docs/user-guide.md docs/architecture.md -t "$pkgdir/usr/share/doc/$pkgname/docs/"
   install -Dm644 "$srcdir/rweb.service" "$pkgdir/usr/lib/systemd/user/rweb.service"
 }

@@ -8,6 +8,8 @@ SHA-256 in the release's signed `SHA256SUMS`.
 | Homebrew (macOS ARM64, Linux x86-64) | `homebrew/rweb.rb.in` | the tap repository `lexlapax/homebrew-rweb`, `Formula/rweb.rb` |
 | AUR (Arch Linux) | `aur/PKGBUILD.in`, `aur/rweb.service` | the AUR package `rweb-bin` (`ssh://aur@aur.archlinux.org/rweb-bin.git`) |
 
+Windows x86-64 ships directly as a signed `.zip` archive (`rweb-<version>-windows-x86_64.zip`) on GitHub Releases rather than through Homebrew or the AUR.
+
 At a release, after `tools/release.sh` and the GitHub Release:
 
 1. `tools/packaging.sh VERSION` checks the signature on `zig-out/release/VERSION/SHA256SUMS` and writes

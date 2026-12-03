@@ -25,12 +25,13 @@ pub const usage =
     \\  rweb tailscale [options]
     \\      Behind Tailscale Serve; only your own Tailscale login gets in.
     \\      Linux: a unix socket, $XDG_RUNTIME_DIR/rweb/bridge.sock.
-    \\      macOS: 127.0.0.1:7695 behind a secret in <config>/backend-secret.
+    \\      macOS & Windows: 127.0.0.1:7695 behind a secret in <config>/backend-secret.
     \\      Prints the `tailscale serve` line to run once and the address to open.
     \\  rweb ssh [options]
     \\      For an SSH tunnel: a unix socket only your own user can connect to
-    \\      (Linux $XDG_RUNTIME_DIR/rweb/ssh.sock, macOS <config>/run/ssh.sock) and a
-    \\      token in <config>/token. Prints the `ssh` line for your laptop.
+    \\      (Linux $XDG_RUNTIME_DIR/rweb/ssh.sock, macOS <config>/run/ssh.sock) or
+    \\      loopback TCP 127.0.0.1:7696 on Windows, plus a token in <config>/token.
+    \\      Prints the `ssh` line for your laptop.
     \\  rweb doctor [tailscale|ssh] [options]
     \\      Checks Rex, Tailscale and Serve, the files and the bridge as that command
     \\      (default tailscale) with those options would use them, and says what to fix;
@@ -38,56 +39,61 @@ pub const usage =
     \\      Changes nothing. Exits 1 when a check fails.
     \\  rweb --version
     \\
-    \\  <config> is $XDG_CONFIG_HOME/rweb, else ~/.config/rweb. A missing token or secret
-    \\  is made there (32 random bytes, mode 0600), and missing folders 0700.
+    \\  <config> is $XDG_CONFIG_HOME/rweb, else ~/.config/rweb (Windows: %LOCALAPPDATA%\rweb).
+    \\  A missing token or secret is made there (32 random bytes, private to your user).
     \\
     \\Layout options:
     \\  --config-dir PATH         <config> somewhere else (absolute; for example when your home
     \\                            folder is on a network disk, which rweb does not trust)
-    \\  --port N                  rweb tailscale on macOS: the loopback port Serve forwards to
-    \\                            (default 7695; Linux uses a unix socket). rweb ssh: the laptop's
-    \\                            port in the printed line (7700)
+    \\  --port N                  rweb tailscale on macOS/Windows: loopback port Serve forwards
+    \\                            to (default 7695; Linux uses a unix socket). rweb ssh: laptop
+    \\                            port in the printed line on Linux/macOS (7700), or loopback
+    \\                            listen port on Windows (default 7696, laptop port stays 7700)
     \\
     \\Advanced (unusual setups; each overrides what a layout sets):
-    \\  --listen-unix PATH        unix socket (absolute path), created 0600 in a 0700 directory of
-    \\                            yours that is not a link, under folders only you or root can
-    \\                            change (links of yours or root's above it are followed)
+    \\  --listen-unix PATH        unix socket (Linux/macOS, absolute path), created 0600 in a
+    \\                            0700 directory of yours that is not a link, under folders only
+    \\                            you or root can change (links of yours or root's above it are
+    \\                            followed)
     \\  --listen-tcp PORT         loopback TCP only (127.0.0.1 and ::1); 0 picks a port. Another
     \\                            account can take a TCP port while rweb is down: prefer a socket
     \\  --owner LOGIN             required Tailscale-User-Login (Tailscale Serve sets it); needs
     \\                            --allow-host
     \\  --owner-from-tailscale    take the owner from this node's own Tailscale login
-    \\  --token-file PATH         a shared secret, read from a file only you can read (mode 0600,
-    \\                            32+ letters, digits, - or _), entered on the page's token form
+    \\  --token-file PATH         a shared secret, read from an absolute file only you can read
+    \\                            (private, 32 to 256 letters, digits, - or _), entered on the
+    \\                            page's token form
     \\  --own-address IP          this node's Tailscale address (repeatable); requests from it are
     \\                            refused. With an owner rule and none given, `tailscale ip` is
     \\                            asked (and asked again every minute while rweb runs)
-    \\  --allow-peer-uid N|self   unix socket peers allowed (default: 0, tailscaled; rweb ssh: self)
+    \\  --allow-peer-uid N|self   unix socket peers allowed (Linux/macOS; default: 0, tailscaled;
+    \\                            rweb ssh: self)
     \\  --allow-host NAME         the only Host names requests may be for (repeatable); with
     \\                            --owner-from-tailscale this node's own DNS name is added
     \\  --backend-secret-file PATH
-    \\                            loopback TCP behind Tailscale Serve: the file (mode 0600, 32+
-    \\                            letters, digits, - or _) holds a secret first path segment; point
-    \\                            Serve at http://127.0.0.1:PORT/<secret>. Without it any local
-    \\                            process can forge the owner's identity headers
-    \\  --rex-socket PATH         Rex's unix socket (default: the Mac app's, else XDG_RUNTIME_DIR's)
+    \\                            loopback TCP behind Tailscale Serve: the absolute file (private,
+    \\                            32 to 256 letters, digits, - or _) holds a secret first path
+    \\                            segment; point Serve at http://127.0.0.1:PORT/<secret>. Without
+    \\                            it any local process can forge the owner's identity headers
+    \\  --rex-socket PATH         Rex's local endpoint (absolute path, or \\.\pipe\... on Windows;
+    \\                            default: Mac app's socket, XDG_RUNTIME_DIR's, or \\.\pipe\rex-<SID>)
     \\  --tailscale PATH          the tailscale program to ask for this node's login, name and
     \\                            addresses (absolute; default: the first of a fixed list of
     \\                            install locations that exists, never PATH). It and its folders
-    \\                            must be root's or yours, and no ACL may let another user change them
+    \\                            must be root's/system's or yours, with no permissive ACLs
     \\  --observe-only            never write, resize or change anything in Rex
     \\  --no-update-check         do not ask GitHub, once a day, whether a newer rweb is released
     \\  --history-lines N         scrollback rows sent when a terminal opens (default 1000)
     \\  --enable-file-transfer    let the page download any file the terminal's user can read (through
     \\                            Rex) and, with --upload-dir, upload into one folder. Off by default
-    \\  --upload-dir PATH         the only folder uploads may go to (absolute; made 0700 if missing)
+    \\  --upload-dir PATH         the only folder uploads may go to (absolute; made private if missing)
     \\  --max-transfer-mb N       the most one transfer may carry, either way (default 256)
     \\  --enable-lab              serve the transport and selection lab pages (diagnostics; off by default)
     \\  --debug-input             log what browsers send (typed text included): for testing a keyboard
     \\
     \\For tests (never in a service):
     \\  --token TOKEN             a shared secret on the command line, where every user on the
-    \\                            machine can read it; 32+ letters, digits, - or _
+    \\                            machine can read it; 32 to 256 letters, digits, - or _
     \\  --random-token            make a token and print the URL when standard error is a terminal
     \\  --allow-own-address       accept requests from this node's own Tailscale address: any local
     \\                            account can then act as you through Serve

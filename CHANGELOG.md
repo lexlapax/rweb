@@ -20,9 +20,9 @@ Native Windows x64 support (`rweb.exe`):
     with protected owner/SYSTEM/Administrators-only SDDL DACLs under `%LOCALAPPDATA%\rweb`.
   - `tailscale.exe` lookup in `C:\Program Files\Tailscale\tailscale.exe` (never `PATH`), run
     inside a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with deadline and output caps.
-  - Windows upload filename sanitization (reserved device names), atomic `CreateHardLinkW`
-    finalization, PowerShell single-quote path pasting, and Windows drive-path handling in the
-    browser file picker and breadcrumb.
+  - Windows upload filename sanitization (reserved device names), atomic handle-relative
+    `NtSetInformationFile(.Link)` finalization, PowerShell single-quote path pasting, and Windows
+    drive-path handling in the browser file picker and breadcrumb.
   - Release packaging (`zig build dist`) adds deterministic `rweb-<version>-windows-x86_64.zip`
     archives alongside macOS and Linux `.tar.gz` archives.
   - Dedicated Windows security review recorded in `docs/security-review-2026-12-02-windows.md`.
@@ -35,9 +35,9 @@ Native Windows x64 support (`rweb.exe`):
     `program_status_removed`, `desktop_notification` from OSC 9/777, and `bell`) into bounded,
     sanitized, rate-limited browser `alert` frames (with `src/bridge/alert.zig` OOM and fuzz tests).
   - Browser shows attention indicators in the sidebar, tab bar, drawer button, page title, and
-    clickable background toasts, plays a synthesized Web Audio chime (toggleable in the ⋯ menu, zero
-    audio files, strict CSP intact), and supports opt-in Browser Notifications whose click focuses
-    and switches directly to the waiting terminal.
+    top-anchored background toasts with an explicit `Open` button, plays a synthesized Web Audio
+    chime (toggleable in the ⋯ menu, zero audio files, strict CSP intact), and supports opt-in
+    Browser Notifications whose click focuses and switches directly to the waiting terminal.
 - Rex-matching UI layout and color scheme:
   - Full-height split workspace matching Rex desktop (left sessions sidebar with hover-revealed
     actions, elevated active tab pills in a unified top chrome strip, framed terminal viewport, and
