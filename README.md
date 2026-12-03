@@ -11,9 +11,14 @@ away from your Rex machines.** Open your Rex sessions in a phone, tablet or lapt
 prompt that is waiting, run the quick command, and go. Not affiliated with Superlogical.
 
 <p align="center">
-  <img src="assets/screenshots/desktop.png" alt="rweb in a desktop browser: the session list on the left and a terminal running vim" width="600">
+  <img src="assets/screenshots/desktop.png" alt="rweb 0.4.0 in a desktop browser: the Rex-matching Sessions sidebar with a waiting-for-input badge, elevated active tab pill, framed terminal running vim, and a top-anchored Terminal alert toast with an Open button" width="600">
   &nbsp;
-  <img src="assets/screenshots/phone.png" alt="rweb on a phone: a terminal showing rweb --version and git log, and the key bar above the browser's address bar" width="200">
+  <img src="assets/screenshots/phone.png" alt="rweb 0.4.0 on a phone: a terminal showing rweb --version and git log, the waiting-for-input dot on the sessions button, and the key bar with Enter, ^C, and Esc emphasized" width="200">
+</p>
+<p align="center">
+  <img src="assets/screenshots/desktop-light.png" alt="rweb 0.4.0 in Merino Light theme: light sidebar, elevated tab pill, and framed terminal synced to light colours" width="400">
+  &nbsp;
+  <img src="assets/screenshots/menu.png" alt="rweb 0.4.0 ⋯ menu showing file transfer, text size, Alert sound, Browser notifications, Theme: Follow Rex, and Version 0.4.0" width="400">
 </p>
 
 **Current release: 0.4.0** (2026-12-03). Native Windows x64 support (`rweb.exe`), waiting-for-input
@@ -40,8 +45,9 @@ back at a real keyboard you use Rex itself.
 - Shows the terminal as Rex has it (colours, wide characters, full-screen programs), with recent history,
   live while you type; reconnects by itself after sleep or a network change.
 - Shows what each terminal is doing at a glance: the running program, its folder, listening ports,
-  live Rex theme sync, and waiting-for-input alerts (badges, toasts, optional chime and browser
-  notifications) across all sessions.
+  live Rex theme sync ([light theme](assets/screenshots/desktop-light.png)), and waiting-for-input alerts
+  (badges, top-anchored toasts with an `Open` button, optional chime and browser notifications) across
+  all sessions.
 - Phone and tablet friendly: key bar (`Enter`, `^C`, `Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, arrows and
   more), touch scrolling (also inside full-screen programs), a Copy view, a view-only switch. The ⋯ menu
   holds the rest ([picture](assets/screenshots/menu.png)).

@@ -1,16 +1,17 @@
 # Agent context map
 
-Last updated: 2026-12-03 (0.4.0 pre-release: unsigned archives built from `3e3936c`, live macOS & Windows previews refreshed, and holistic 0.4.0 documentation sweep complete; awaiting owner live testing before fresh screenshots and final signed `v0.4.0` release).
+Last updated: 2026-12-03 (0.4.0 ready to push and sign: macOS & Windows live previews tested and approved by owner, holistic docs sweep done, and 4 fresh 0.4.0 screenshots captured and wired into README, user guide, and dist packaging).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
-## 2026-12-03: 0.4.0 pre-release build & holistic documentation sweep
+## 2026-12-03: 0.4.0 pre-release build, docs sweep & fresh screenshots
 
-Completed on `wt/release-prep-0.4.0`:
-- **Build fix (`3e3936c`):** Updated `build.zig` `checkZigPkgPermissions` to lock `zig-pkg/` to `0700` and strip `go-w` on fresh Zig 0.17 fetches (instead of panicking on Zig's `0666`/`0777` tarball extraction), while still refusing the build if any entry cannot be repaired. Built unsigned `0.4.0` release archives (`macOS ARM64`, `Linux x86-64`, `Windows x86-64`) via `RWEB_RELEASE_UNSIGNED=1 tools/release.sh 3e3936c` with official `zig-0.17.1` and refreshed live macOS and Windows previews.
-- **Holistic documentation & packaging sweep:** Updated `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/README.md`, `docs/user-guide.md`, `docs/architecture.md`, `docs/file-transfer.md`, `docs/windows.md`, `docs/vendored-browser-code.md`, `docs/upstream-check.md`, `packaging/README.md`, `src/bridge/cli.zig` (`--help` text), and `repostate/machine.json` (`*.example.ts.net`/`*.tailnet.ts.net` placeholder regex fix); added `SECURITY.md` to `tools/dist.sh`, `packaging/homebrew/rweb.rb.in`, and `packaging/aur/PKGBUILD.in` so README links resolve inside archives and packages.
-- **Next:** Owner live tests the refreshed `0.4.0` previews -> capture fresh `0.4.0` screenshots (`desktop.png`, `phone.png`, `menu.png`, `desktop-light.png`) and wire them into `README.md`, `docs/user-guide.md`, `assets/screenshots/README.md`, and `tools/dist.sh` -> rebuild and sign final `v0.4.0` release archives (`tools/release.sh`), tag/publish GitHub Release, and publish Homebrew/AUR packages.
+Completed across `wt/release-prep-0.4.0` and `wt/screenshots-0.4.0`:
+- **Build fix (`3e3936c`):** Updated `build.zig` `checkZigPkgPermissions` to lock `zig-pkg/` to `0700` and strip `go-w` on fresh Zig 0.17 fetches (instead of panicking on Zig's `0666`/`0777` tarball extraction), while still refusing the build if any entry cannot be repaired. Built unsigned `0.4.0` release archives (`macOS ARM64`, `Linux x86-64`, `Windows x86-64`) via `RWEB_RELEASE_UNSIGNED=1 tools/release.sh 3e3936c` with official `zig-0.17.1`, refreshed live macOS and Windows previews, and owner verified both live.
+- **Holistic documentation & packaging sweep (`f615c8c`):** Updated `README.md`, `CHANGELOG.md`, `SECURITY.md`, `docs/README.md`, `docs/user-guide.md`, `docs/architecture.md`, `docs/file-transfer.md`, `docs/windows.md`, `docs/vendored-browser-code.md`, `docs/upstream-check.md`, `packaging/README.md`, `src/bridge/cli.zig` (`--help` text), and `repostate/machine.json` (`*.example.ts.net`/`*.tailnet.ts.net` placeholder regex fix); added `SECURITY.md` to `tools/dist.sh`, `packaging/homebrew/rweb.rb.in`, and `packaging/aur/PKGBUILD.in`.
+- **Fresh 0.4.0 screenshots:** Replaced `assets/screenshots/{desktop,phone,menu}.png` and added `assets/screenshots/desktop-light.png` (2× Retina captures from throwaway `rweb-test-` sessions showing the Rex-matching Merino Dark/Light layout, live OSC 9 alert toast with `Open` button, 0.4.0 `⋯` menu, and emphasized `Enter`/`^C`/`Esc` phone key bar), updated `README.md`, `docs/user-guide.md`, `assets/screenshots/README.md`, and `tools/dist.sh`.
+- **Next:** Ask owner to push `main`, remove the unsigned trial `zig-out/release/0.4.0`, run signed `tools/release.sh` (with owner's signing touch), tag/publish `v0.4.0` on GitHub Releases, publish Homebrew + AUR packages via `tools/packaging.sh 0.4.0`, and tear down temporary previews.
 
 ## 2026-12-03: Round 8 security remediation (0.4.0 pre-release)
 

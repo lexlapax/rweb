@@ -410,7 +410,7 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
   and Browser notifications; Fit Rex to this
   screen (when using wterm); Theme (tap to cycle — defaults to **Follow Rex**, skinning the entire page and
   terminal from Rex's live theme with Merino Dark/Light fallback, or switch directly between Merino Dark,
-  Merino Light and Charcoal Atelier); Fit terminal to this window;
+  [Merino Light](../assets/screenshots/desktop-light.png) and Charcoal Atelier); Fit terminal to this window;
   Load all scrollback; Touch diagnostics; the terminal engine (wterm, or the older xterm.js); Reconnect;
   "rweb X.Y.Z is available" when a newer release is out (the ⋯ button then has a dot; the item opens the
   release notes, section 11); About rweb, with this rweb's version under it (it opens rweb's page on
