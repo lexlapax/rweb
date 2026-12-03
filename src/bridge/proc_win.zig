@@ -62,21 +62,22 @@ extern "kernel32" fn SetInformationJobObject(hJob: HANDLE, JobObjectInformationC
 extern "kernel32" fn AssignProcessToJobObject(hJob: HANDLE, hProcess: HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn TerminateJobObject(hJob: HANDLE, uExitCode: u32) callconv(.winapi) BOOL;
 extern "kernel32" fn TerminateProcess(hProcess: HANDLE, uExitCode: u32) callconv(.winapi) BOOL;
+extern "kernel32" fn ResumeThread(hThread: HANDLE) callconv(.winapi) DWORD;
 extern "kernel32" fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: DWORD) callconv(.winapi) DWORD;
 extern "kernel32" fn GetExitCodeProcess(hProcess: HANDLE, lpExitCode: *DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn ReadFile(hFile: HANDLE, lpBuffer: [*]u8, nNumberOfBytesToRead: DWORD, lpNumberOfBytesRead: *DWORD, lpOverlapped: ?*anyopaque) callconv(.winapi) BOOL;
 extern "kernel32" fn CloseHandle(hObject: HANDLE) callconv(.winapi) BOOL;
 
 const StopState = struct {
-    job: ?HANDLE,
-    proc: ?HANDLE,
+    job: HANDLE,
+    proc: HANDLE,
     done: std.atomic.Value(bool) = .init(false),
     timed_out: std.atomic.Value(bool) = .init(false),
     too_long: std.atomic.Value(bool) = .init(false),
 
     fn killAll(st: *StopState) void {
-        if (st.job) |j| _ = TerminateJobObject(j, 1);
-        if (st.proc) |h| _ = TerminateProcess(h, 1);
+        _ = TerminateJobObject(st.job, 1);
+        _ = TerminateProcess(st.proc, 1);
     }
 };
 
@@ -119,37 +120,39 @@ fn watchdog(io: Io, end_ms: i64, st: *StopState) void {
 pub fn run(gpa: Allocator, io: Io, options: anytype, comptime Result: type, comptime Error: type) Error!Result {
     const end_ms = nowMs(io) + options.timeout_ms;
 
-    // A Job Object ensures any grandchildren are killed together at the deadline, on output cap
-    // overflow, or on cleanup.
-    const job: ?HANDLE = blk: {
-        const j = CreateJobObjectW(null, null) orelse break :blk null;
-        var info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = .{};
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
-        if (SetInformationJobObject(j, JobObjectExtendedLimitInformation, &info, @sizeOf(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)) == .FALSE) {
-            _ = CloseHandle(j);
-            break :blk null;
-        }
-        break :blk j;
-    };
-    defer if (job) |j| {
-        _ = TerminateJobObject(j, 1);
-        _ = CloseHandle(j);
-    };
+    // Require a Job Object so the child and every descendant are killed together on timeout,
+    // output cap overflow, or cleanup; fail closed if the job cannot be created or configured.
+    const job = CreateJobObjectW(null, null) orelse return error.SystemResources;
+    defer {
+        _ = TerminateJobObject(job, 1);
+        _ = CloseHandle(job);
+    }
+    var info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = .{};
+    info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+    if (SetInformationJobObject(job, JobObjectExtendedLimitInformation, &info, @sizeOf(JOBOBJECT_EXTENDED_LIMIT_INFORMATION)) == .FALSE) {
+        return error.SystemResources;
+    }
 
+    // Spawn suspended so the process joins the job before executing a single instruction (no
+    // escaped grandchildren).
     var child = try std.process.spawn(io, .{
         .argv = options.argv,
         .stdin = .ignore,
         .stdout = .pipe,
         .stderr = .pipe,
+        .start_suspended = true,
         .create_no_window = true,
     });
-    defer end(&child, io, job);
+    var thread_handle: ?HANDLE = child.thread_handle;
+    defer end(&child, &thread_handle, io, job);
 
-    if (job) |j| {
-        if (child.id) |h| _ = AssignProcessToJobObject(j, h); // best effort if already in a nested job
-    }
+    const proc_handle = child.id orelse return error.SystemResources;
+    if (AssignProcessToJobObject(job, proc_handle) == .FALSE) return error.SystemResources;
+    if (ResumeThread(thread_handle.?) == 0xffff_ffff) return error.SystemResources;
+    _ = CloseHandle(thread_handle.?);
+    thread_handle = null;
 
-    var st: StopState = .{ .job = job, .proc = child.id };
+    var st: StopState = .{ .job = job, .proc = proc_handle };
     var out_buf: PipeOut = .{};
     defer out_buf.data.deinit(gpa);
     var err_buf: PipeOut = .{};
@@ -173,7 +176,9 @@ pub fn run(gpa: Allocator, io: Io, options: anytype, comptime Result: type, comp
     t_out.await(io);
     t_err.await(io);
 
-    const term = waitUntil(&child, io, end_ms, &st);
+    // Wait while keeping `child.id` open until `dog` has joined; `end()` closes `child.id` once,
+    // eliminating any handle-reuse race with `watchdog`'s `TerminateProcess`.
+    const term = waitUntil(proc_handle, io, end_ms, &st);
     st.done.store(true, .release);
     dog.cancel(io);
 
@@ -193,24 +198,16 @@ fn nowMs(io: Io) i64 {
     return Io.Clock.awake.now(io).toMilliseconds();
 }
 
-fn waitUntil(child: *std.process.Child, io: Io, end_ms: i64, st: *StopState) error{ Timeout, WaitFailed, Canceled }!std.process.Child.Term {
-    const h = child.id orelse return error.WaitFailed;
+fn waitUntil(h: HANDLE, io: Io, end_ms: i64, st: *StopState) error{ Timeout, WaitFailed, Canceled }!std.process.Child.Term {
     var pause_ms: i64 = 1;
     while (true) {
         const w = WaitForSingleObject(h, 0);
         if (w == WAIT_OBJECT_0) {
             var code: DWORD = 0;
-            const ok = GetExitCodeProcess(h, &code) != .FALSE;
-            _ = CloseHandle(h);
-            child.id = null;
-            if (!ok) return error.WaitFailed;
+            if (GetExitCodeProcess(h, &code) == .FALSE) return error.WaitFailed;
             return .{ .exited = @truncate(code) };
         }
-        if (w != WAIT_TIMEOUT) {
-            _ = CloseHandle(h);
-            child.id = null;
-            return error.WaitFailed;
-        }
+        if (w != WAIT_TIMEOUT) return error.WaitFailed;
         if (st.timed_out.load(.acquire) or st.too_long.load(.acquire)) return error.Timeout;
         const left = end_ms - nowMs(io);
         if (left <= 0) {
@@ -223,11 +220,17 @@ fn waitUntil(child: *std.process.Child, io: Io, end_ms: i64, st: *StopState) err
     }
 }
 
-fn end(child: *std.process.Child, io: Io, job: ?HANDLE) void {
-    if (job) |j| _ = TerminateJobObject(j, 1);
+fn end(child: *std.process.Child, thread_handle: *?HANDLE, io: Io, job: HANDLE) void {
+    _ = TerminateJobObject(job, 1);
+    if (thread_handle.*) |th| {
+        _ = CloseHandle(th);
+        thread_handle.* = null;
+    }
     if (child.id) |h| {
-        _ = TerminateProcess(h, 1);
-        _ = WaitForSingleObject(h, 2000);
+        if (WaitForSingleObject(h, 0) == WAIT_TIMEOUT) {
+            _ = TerminateProcess(h, 1);
+            _ = WaitForSingleObject(h, 2000);
+        }
         _ = CloseHandle(h);
         child.id = null;
     }

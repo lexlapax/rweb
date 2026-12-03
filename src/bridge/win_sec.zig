@@ -24,31 +24,51 @@ pub fn isWindowsAbsPath(path: []const u8) bool {
     return path.len >= 3 and std.ascii.isAlphabetic(path[0]) and path[1] == ':' and (path[2] == '\\' or path[2] == '/');
 }
 
-/// Whether `name` (bare or with extension, e.g. `CON`, `nul.txt`, `COM1`) is a Windows reserved
-/// device name. Pure.
+/// Whether `name` (bare, with extension, or with an NTFS ADS `:stream` suffix, e.g. `CON`,
+/// `nul.txt`, `COM1`, `CON:stream`, `CONIN$`, `COM¹`) is a Windows reserved device name. Pure.
 pub fn isReservedDeviceName(name: []const u8) bool {
-    const raw_stem = if (std.mem.indexOfScalar(u8, name, '.')) |dot| name[0..dot] else name;
-    const stem = std.mem.trimEnd(u8, raw_stem, " ");
-    if (stem.len < 3 or stem.len > 4) return false;
-    var upper: [4]u8 = undefined;
+    const raw_stem = if (std.mem.indexOfAny(u8, name, ".:")) |sep| name[0..sep] else name;
+    const stem = std.mem.trimEnd(u8, raw_stem, " .");
+    if (stem.len < 3 or stem.len > 7) return false;
+    var upper: [7]u8 = undefined;
     for (stem, 0..) |c, i| upper[i] = std.ascii.toUpper(c);
     const u = upper[0..stem.len];
-    if (std.mem.eql(u8, u, "CON") or std.mem.eql(u8, u, "PRN") or std.mem.eql(u8, u, "AUX") or std.mem.eql(u8, u, "NUL"))
+    if (std.mem.eql(u8, u, "CON") or std.mem.eql(u8, u, "PRN") or std.mem.eql(u8, u, "AUX") or std.mem.eql(u8, u, "NUL") or std.mem.eql(u8, u, "CONIN$") or std.mem.eql(u8, u, "CONOUT$"))
         return true;
-    if (u.len == 4 and u[3] >= '1' and u[3] <= '9') {
-        if (std.mem.eql(u8, u[0..3], "COM") or std.mem.eql(u8, u[0..3], "LPT")) return true;
+    if (u.len >= 4 and (std.mem.eql(u8, u[0..3], "COM") or std.mem.eql(u8, u[0..3], "LPT"))) {
+        if (u.len == 4 and u[3] >= '1' and u[3] <= '9') return true;
+        // Windows also resolves UTF-8 superscript digits ¹ (U+00B9), ² (U+00B2), ³ (U+00B3)
+        // on COM/LPT device names.
+        if (stem.len == 5 and stem[3] == 0xc2 and (stem[4] == 0xb9 or stem[4] == 0xb2 or stem[4] == 0xb3)) return true;
     }
     return false;
 }
 
-/// Quote `s` as a single-quoted PowerShell literal (`'...'`, doubling internal `'`). Immune to
-/// `$()`, backtick, `%VAR%` and operator expansion. Pure.
+/// Whether `s[i..]` begins one of PowerShell's Unicode single-quote delimiters
+/// (U+2018..U+201B, UTF-8 `E2 80 98..9B`). PowerShell treats all four identically to `'`.
+fn isPsUnicodeSingleQuote(s: []const u8, i: usize) bool {
+    return i + 2 < s.len and s[i] == 0xe2 and s[i + 1] == 0x80 and s[i + 2] >= 0x98 and s[i + 2] <= 0x9b;
+}
+
+/// Quote `s` as a single-quoted PowerShell literal (`'...'`, doubling internal `'` and Unicode
+/// single quotes U+2018..U+201B). Immune to `$()`, backtick, `%VAR%` and operator expansion. Pure.
 pub fn powershellQuote(gpa: Allocator, s: []const u8) Allocator.Error![]u8 {
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     try out.append(gpa, '\'');
-    for (s) |c| {
-        if (c == '\'') try out.appendSlice(gpa, "''") else try out.append(gpa, c);
+    var i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '\'') {
+            try out.appendSlice(gpa, "''");
+            i += 1;
+        } else if (isPsUnicodeSingleQuote(s, i)) {
+            try out.appendSlice(gpa, s[i .. i + 3]);
+            try out.appendSlice(gpa, s[i .. i + 3]);
+            i += 3;
+        } else {
+            try out.append(gpa, s[i]);
+            i += 1;
+        }
     }
     try out.append(gpa, '\'');
     return out.toOwnedSlice(gpa);
@@ -57,8 +77,19 @@ pub fn powershellQuote(gpa: Allocator, s: []const u8) Allocator.Error![]u8 {
 /// Write `s` as a single-quoted PowerShell literal to `w`. Pure.
 pub fn powershellQuoteInto(w: *Io.Writer, s: []const u8) Io.Writer.Error!void {
     try w.writeByte('\'');
-    for (s) |c| {
-        if (c == '\'') try w.writeAll("''") else try w.writeByte(c);
+    var i: usize = 0;
+    while (i < s.len) {
+        if (s[i] == '\'') {
+            try w.writeAll("''");
+            i += 1;
+        } else if (isPsUnicodeSingleQuote(s, i)) {
+            try w.writeAll(s[i .. i + 3]);
+            try w.writeAll(s[i .. i + 3]);
+            i += 3;
+        } else {
+            try w.writeByte(s[i]);
+            i += 1;
+        }
     }
     try w.writeByte('\'');
 }
@@ -79,6 +110,7 @@ const impl = if (builtin.os.tag == .windows) struct {
 
     const GENERIC_READ: DWORD = 0x8000_0000;
     const GENERIC_WRITE: DWORD = 0x4000_0000;
+    const GENERIC_EXECUTE: DWORD = 0x2000_0000;
     const GENERIC_ALL: DWORD = 0x1000_0000;
     const READ_CONTROL: DWORD = 0x0002_0000;
     const DELETE_RIGHT: DWORD = 0x0001_0000;
@@ -90,7 +122,9 @@ const impl = if (builtin.os.tag == .windows) struct {
     const FILE_APPEND_DATA: DWORD = 0x0004;
     const FILE_READ_EA: DWORD = 0x0008;
     const FILE_WRITE_EA: DWORD = 0x0010;
+    const FILE_EXECUTE: DWORD = 0x0020;
     const FILE_DELETE_CHILD: DWORD = 0x0040;
+    const FILE_READ_ATTRIBUTES: DWORD = 0x0080;
     const FILE_WRITE_ATTRIBUTES: DWORD = 0x0100;
 
     /// Any access mask bit that lets a trustee alter a file, folder, or its ACL.
@@ -98,9 +132,10 @@ const impl = if (builtin.os.tag == .windows) struct {
         FILE_WRITE_DATA | FILE_APPEND_DATA | FILE_WRITE_EA | FILE_WRITE_ATTRIBUTES |
         FILE_DELETE_CHILD | DELETE_RIGHT | WRITE_DAC | WRITE_OWNER | GENERIC_WRITE | GENERIC_ALL;
 
-    /// Any access mask bit that lets a trustee read, list, or alter a private file or folder.
+    /// Any access mask bit that lets a trustee read, list, traverse, probe metadata or alter a
+    /// private file or folder.
     const any_data_or_acl_mask: DWORD =
-        write_or_acl_mask | FILE_READ_DATA | FILE_READ_EA | GENERIC_READ;
+        write_or_acl_mask | FILE_READ_DATA | FILE_READ_EA | FILE_EXECUTE | FILE_READ_ATTRIBUTES | GENERIC_READ | GENERIC_EXECUTE;
 
     const FILE_SHARE_READ: DWORD = 0x1;
     const FILE_SHARE_WRITE: DWORD = 0x2;
@@ -121,8 +156,7 @@ const impl = if (builtin.os.tag == .windows) struct {
     const OWNER_SECURITY_INFORMATION: DWORD = 0x0000_0001;
     const DACL_SECURITY_INFORMATION: DWORD = 0x0000_0004;
     const ACCESS_ALLOWED_ACE_TYPE: u8 = 0x0;
-    const ACCESS_ALLOWED_OBJECT_ACE_TYPE: u8 = 0x5;
-    const ACCESS_ALLOWED_CALLBACK_ACE_TYPE: u8 = 0x9;
+    const ACCESS_DENIED_ACE_TYPE: u8 = 0x1;
     const INHERIT_ONLY_ACE: u8 = 0x8;
     const SDDL_REVISION_1: DWORD = 1;
     const TOKEN_QUERY: DWORD = 0x0008;
@@ -236,6 +270,8 @@ const impl = if (builtin.os.tag == .windows) struct {
     extern "advapi32" fn CreateWellKnownSid(WellKnownSidType: DWORD, DomainSid: ?*anyopaque, pSid: [*]u8, cbSid: *DWORD) callconv(.winapi) BOOL;
     extern "advapi32" fn CopySid(nDestinationSidLength: DWORD, pDestinationSid: [*]u8, pSourceSid: *anyopaque) callconv(.winapi) BOOL;
     extern "advapi32" fn EqualSid(pSid1: *anyopaque, pSid2: *anyopaque) callconv(.winapi) BOOL;
+    extern "advapi32" fn IsValidSid(pSid: *anyopaque) callconv(.winapi) BOOL;
+    extern "advapi32" fn GetLengthSid(pSid: *anyopaque) callconv(.winapi) DWORD;
     extern "advapi32" fn ConvertStringSidToSidA(StringSid: [*:0]const u8, Sid: *?*anyopaque) callconv(.winapi) BOOL;
     extern "advapi32" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
         StringSecurityDescriptor: LPCWSTR,
@@ -308,10 +344,13 @@ const impl = if (builtin.os.tag == .windows) struct {
 
     fn makePrivateSd(arena: Allocator, is_dir: bool) !?*anyopaque {
         const sid = (try pipe_win.currentUserSidString(arena)) orelse return error.AclUnreadable;
+        // Protected DACL (current user, SYSTEM, Administrators only) plus a Medium mandatory
+        // no-read-up / no-write-up / no-execute-up label so Low-integrity / AppContainer
+        // processes running under the same user account cannot read or alter secrets or uploads.
         const sddl = if (is_dir)
-            try arena.print("D:P(A;OICI;FA;;;{s})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", .{sid})
+            try arena.print("D:P(A;OICI;FA;;;{s})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)S:(ML;OICI;NWNRNX;;;ME)", .{sid})
         else
-            try arena.print("D:P(A;;FA;;;{s})(A;;FA;;;SY)(A;;FA;;;BA)", .{sid});
+            try arena.print("D:P(A;;FA;;;{s})(A;;FA;;;SY)(A;;FA;;;BA)S:(ML;;NWNRNX;;;ME)", .{sid});
         var wbuf: [512]u16 = undefined;
         const wsddl = try toUtf16Z(sddl, &wbuf);
         var sd: ?*anyopaque = null;
@@ -365,7 +404,7 @@ const impl = if (builtin.os.tag == .windows) struct {
         var off: usize = @sizeOf(ACL);
         var idx: u16 = 0;
         while (idx < acl.AceCount) : (idx += 1) {
-            if (off + @sizeOf(ACE_HEADER) > acl_size) return error.AclUnreadable;
+            if (off % 4 != 0 or off + @sizeOf(ACE_HEADER) > acl_size) return error.AclUnreadable;
             const hdr: *const ACE_HEADER = @ptrCast(@alignCast(base + off));
             if (hdr.AceSize < @sizeOf(ACE_HEADER) or off + hdr.AceSize > acl_size) return error.AclUnreadable;
             defer off += hdr.AceSize;
@@ -376,24 +415,29 @@ const impl = if (builtin.os.tag == .windows) struct {
             const is_private = role == .private_folder or role == .private_file;
             if (!is_private and (hdr.AceFlags & INHERIT_ONLY_ACE != 0)) continue;
 
-            if (hdr.AceType == ACCESS_ALLOWED_ACE_TYPE) {
-                if (hdr.AceSize < @sizeOf(ACCESS_ALLOWED_ACE)) return error.AclUnreadable;
-                const ace: *const ACCESS_ALLOWED_ACE = @ptrCast(@alignCast(base + off));
-                if (ace.Mask & mask_check == 0) continue;
-                const trustee: *anyopaque = @ptrCast(@constCast(&ace.SidStart));
-                const allowed = switch (role) {
-                    .drive_root, .ancestor, .program => sids.isUser(trustee) or sids.isSystemOrInstaller(trustee),
-                    .private_folder, .private_file => sids.isUser(trustee) or sids.isAdminOrSystem(trustee),
-                };
-                if (!allowed) {
-                    return switch (role) {
-                        .drive_root, .ancestor, .program => error.AclGivesOthersWrite,
-                        .private_folder, .private_file => error.AclGivesOthersAccess,
+            switch (hdr.AceType) {
+                ACCESS_ALLOWED_ACE_TYPE => {
+                    if (hdr.AceSize < @sizeOf(ACCESS_ALLOWED_ACE)) return error.AclUnreadable;
+                    const ace: *const ACCESS_ALLOWED_ACE = @ptrCast(@alignCast(base + off));
+                    const trustee: *anyopaque = @ptrCast(@constCast(&ace.SidStart));
+                    if (IsValidSid(trustee) == .FALSE) return error.AclUnreadable;
+                    const sid_len: usize = @intCast(GetLengthSid(trustee));
+                    if (@offsetOf(ACCESS_ALLOWED_ACE, "SidStart") + sid_len > hdr.AceSize) return error.AclUnreadable;
+                    if (ace.Mask & mask_check == 0) continue;
+                    const allowed = switch (role) {
+                        .drive_root, .ancestor, .program => sids.isUser(trustee) or sids.isSystemOrInstaller(trustee),
+                        .private_folder, .private_file => sids.isUser(trustee) or sids.isAdminOrSystem(trustee),
                     };
-                }
-            } else if (hdr.AceType == ACCESS_ALLOWED_OBJECT_ACE_TYPE or hdr.AceType == ACCESS_ALLOWED_CALLBACK_ACE_TYPE) {
-                // Conservative: refuse unfamiliar allow ACE types on checked security paths.
-                return error.AclUnreadable;
+                    if (!allowed) {
+                        return switch (role) {
+                            .drive_root, .ancestor, .program => error.AclGivesOthersWrite,
+                            .private_folder, .private_file => error.AclGivesOthersAccess,
+                        };
+                    }
+                },
+                ACCESS_DENIED_ACE_TYPE => continue,
+                // Fail closed on any unfamiliar ACE type (object, callback, compound, etc.).
+                else => return error.AclUnreadable,
             }
         }
     }
@@ -453,18 +497,25 @@ const impl = if (builtin.os.tag == .windows) struct {
         var it = std.mem.tokenizeAny(u8, trimmed[3..], "\\/");
         while (it.next()) |seg| {
             if (std.mem.eql(u8, seg, ".") or std.mem.eql(u8, seg, "..")) return error.BadPath;
+            if (seg[seg.len - 1] == ' ' or seg[seg.len - 1] == '.') return error.BadPath;
+            for (seg) |c| {
+                if (c < 0x20 or c == 0x7f or std.mem.indexOfScalar(u8, ":<>\"|?*", c) != null) return error.BadPath;
+            }
             if (isReservedDeviceName(seg)) return error.BadPath;
             try parts.append(arena, seg);
         }
         if (parts.items.len == 0) return error.BadPath;
 
-        // Check drive root (`X:\`).
+        // Check drive root (`X:\`) and ensure it is not a `subst` virtual drive pointing elsewhere.
         const drive_root = try arena.dupe(u8, norm.items);
         problem.setPath(drive_root);
         problem.role = .folder_above;
         {
             const rh = try openDirNoReparse(drive_root, false, arena);
             defer _ = CloseHandle(rh);
+            var rbuf: [1024]u8 = undefined;
+            const real_root = sys_win.finalPathOf(rh, &rbuf) catch return error.StatFailed;
+            if (!std.ascii.eqlIgnoreCase(real_root, drive_root)) return error.SymLink;
             try checkHandleSecurity(rh, .drive_root, sids);
         }
 
@@ -631,6 +682,8 @@ const impl = if (builtin.os.tag == .windows) struct {
         var sids = try TrustedSids.init();
         defer sids.deinit();
         const walked = try walkAncestors(arena, path, false, &sids, problem);
+        // Require explicit `.exe` so CreateProcessW never falls back via PATHEXT or extension probing.
+        if (!std.ascii.endsWithIgnoreCase(walked.base, ".exe")) return error.BadPath;
 
         problem.setPath(walked.normalized);
         problem.role = .program;
@@ -669,8 +722,13 @@ test "win_sec: Windows path, reserved device name and PowerShell quoting helpers
 
     try testing.expect(isReservedDeviceName("CON"));
     try testing.expect(isReservedDeviceName("CON .txt"));
+    try testing.expect(isReservedDeviceName("CON:stream"));
+    try testing.expect(isReservedDeviceName("CONIN$"));
+    try testing.expect(isReservedDeviceName("conout$.txt"));
     try testing.expect(isReservedDeviceName("nul.txt"));
     try testing.expect(isReservedDeviceName("com1"));
+    try testing.expect(isReservedDeviceName("COM\xc2\xb9"));
+    try testing.expect(isReservedDeviceName("lpt\xc2\xb3.txt"));
     try testing.expect(isReservedDeviceName("LPT9.log"));
     try testing.expect(!isReservedDeviceName("COM0"));
     try testing.expect(!isReservedDeviceName("console.txt"));
@@ -682,6 +740,10 @@ test "win_sec: Windows path, reserved device name and PowerShell quoting helpers
     const q2 = try powershellQuote(testing.allocator, "C:\\it's $env:HOME");
     defer testing.allocator.free(q2);
     try testing.expectEqualStrings("'C:\\it''s $env:HOME'", q2);
+    // PowerShell also treats U+2018..U+201B as single-quote delimiters.
+    const q3 = try powershellQuote(testing.allocator, "a\u{2018}b\u{2019}c\u{201A}d\u{201B}e");
+    defer testing.allocator.free(q3);
+    try testing.expectEqualStrings("'a\u{2018}\u{2018}b\u{2019}\u{2019}c\u{201A}\u{201A}d\u{201B}\u{201B}e'", q3);
 }
 
 test "win_sec: NTFS private files, upload folders and checked programs on Windows" {

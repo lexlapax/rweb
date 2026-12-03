@@ -173,13 +173,29 @@ pub fn tailscaleNextStepFor(w: *Io.Writer, os: std.Target.Os.Tag, listen: Served
 }
 
 /// The Host names token mode accepts when none are given: the loopback names a browser uses for the
-/// address rweb prints (`127.0.0.1`, `localhost`, `[::1]`). On a TCP listener, with its port; behind a
-/// unix socket (`tcp_port` null), on any port, since `ssh -L` forwards from a local port rweb does
-/// not know. A page reached through a rebound DNS name gets nothing.
+/// address rweb prints (`127.0.0.1`, `localhost`, `[::1]`). On a TCP listener, with its port (and,
+/// for `rweb ssh` on a TCP listener such as Windows, also the laptop tunnel port `extra_port` so
+/// `http://127.0.0.1:<ssh_port>/` works out of the box); behind a unix socket (`tcp_port` null), on
+/// any port, since `ssh -L` forwards from a local port rweb does not know. A page reached through a
+/// rebound DNS name gets nothing.
 pub fn tokenHosts(arena: Allocator, tcp_port: ?u16) Allocator.Error![]const []const u8 {
+    return tokenHostsFor(arena, tcp_port, null);
+}
+
+pub fn tokenHostsFor(arena: Allocator, tcp_port: ?u16, extra_port: ?u16) Allocator.Error![]const []const u8 {
     const names = [_][]const u8{ "127.0.0.1", "localhost", "[::1]" };
-    const out = try arena.alloc([]const u8, names.len);
-    for (names, 0..) |n, i| out[i] = if (tcp_port) |p| try arena.print("{s}:{d}", .{ n, p }) else n;
+    const p1 = tcp_port orelse {
+        const out = try arena.alloc([]const u8, names.len);
+        @memcpy(out, &names);
+        return out;
+    };
+    const has_extra = extra_port != null and extra_port.? != p1;
+    const out = try arena.alloc([]const u8, names.len * (if (has_extra) @as(usize, 2) else 1));
+    for (names, 0..) |n, i| out[i] = try arena.print("{s}:{d}", .{ n, p1 });
+    if (has_extra) {
+        const p2 = extra_port.?;
+        for (names, 0..) |n, i| out[names.len + i] = try arena.print("{s}:{d}", .{ n, p2 });
+    }
     return out;
 }
 
@@ -261,6 +277,16 @@ test "config and socket paths follow XDG, then HOME; macOS keeps the ssh socket 
     const win_fallback: Env = .{ .os = .windows, .user_profile = "C:\\Users\\me\\" };
     try testing.expectEqualStrings("C:\\Users\\me\\AppData\\Local\\rweb", try configDir(a, win_fallback, null));
     try testing.expectError(error.NoHome, configDir(a, .{ .os = .windows }, null));
+    // Windows `rweb ssh` uses a TCP listener (7696) tunneled from laptop port 7700: both are allowed.
+    const both = try tokenHostsFor(a, 7696, 7700);
+    try testing.expectEqual(@as(usize, 6), both.len);
+    try testing.expectEqualStrings("127.0.0.1:7696", both[0]);
+    try testing.expectEqualStrings("127.0.0.1:7700", both[3]);
+    try testing.expectEqualStrings("localhost:7700", both[4]);
+    try testing.expectEqualStrings("[::1]:7700", both[5]);
+    // Same port is not duplicated.
+    const dedup = try tokenHostsFor(a, 7700, 7700);
+    try testing.expectEqual(@as(usize, 3), dedup.len);
 }
 
 test "a made secret is 32 random bytes in base64url, 0600, made once and never overwritten" {

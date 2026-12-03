@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Round 8 security remediation in progress on `wt/security-round8`: Batch 1 paste, terminal reply, alert & Web UI hardening complete).
+Last updated: 2026-12-03 (Round 8 security remediation in progress on `wt/security-round8`: Batches 1 and 2 complete).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,8 +9,9 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 In progress on `wt/security-round8`:
 - **Batch 1 (done):** Paste control/DEL/C1/BiDi sanitization (`protocol.cleanPaste`, `hub.pasteUpload`, `keys.js`, `fuzz.zig`), `#mldlg` 32 KB preview + CR normalization, output-triggered terminal reply guards (`wterm-shim.js` write guard, `xterm.js` `CSI ? 1004 h` focus-reply suppression, `DECXCPR`/`APC`/`PM`/`SOS` stripping), alert cooldown hardening (per-terminal text-independent cooldown, hub-wide budget, priority eviction, per-terminal coalescing, `.clear` preservation, unknown-block filter, reset on reconnect/drop, top-anchored distinct `.alert-toast` with 600ms click guard and no auto-focus), OSC 8 link confirmation, `pendingNew` expiry/viewGen guard, `onXfer` token/request gating, and `deriveRexChrome` prototype/contrast hardening.
-  - Verified: `node --test tests/web/keys.test.mjs` (50/50), `zig fmt --check src build.zig tools`, `zig build test --test-timeout 60s`.
-- **Next:** Batch 2 (Windows & POSIX filesystem/OS security), Batch 3 (HTTP/auth/WS/hub/mirror), Batch 4 (build/scripts/launchd), Batch 5 (public redactions, `repostate` strip, Round 8 review doc), then full ReleaseSafe + fuzz + Windows 11 live test.
+- **Batch 2 (done):** Windows `win_sec.zig` (PowerShell U+2018..U+201B quoting, `CONIN$`/`CONOUT$`/`COM¹..³`/ADS reserved device checks, trailing dot/space/`subst` drive rejection, exhaustive ACE switch + `IsValidSid`/`GetLengthSid` bounds + `FILE_EXECUTE`/`FILE_READ_ATTRIBUTES`, `S:(ML;;NWNRNX;;;ME)` mandatory label, `.exe` requirement in `checkedProgram`), `pipe_win.zig` (kernel pipe owner SID check via `GetSecurityInfo` + explicit user SID DACL + deferred `PipeState` free), `proc_win.zig` (suspended spawn + fail-closed Job Object + `thread_handle` close + single handle close after watchdog joins), `sys_win.zig` (handle-relative `NtOpenFile`+`NtSetInformationFile` `linkAt`), Windows `rweb ssh` default host list (`layout.tokenHostsFor`) + accurate TCP warning, `doctor.zig` HTTP header probe on TCP, Linux OverlayFS removal (`xfer.linuxFsIsLocal`), `fsparse.parseMountInfoLine` `splitScalar`, Linux default ACL stripping/checks + macOS `read_extattributes`/`write_*attributes` ACL masks, `xfer.Registry` `randomSecure`, `safeName` leading-dash prefix, UNC `\\`/`//` rejection in `protocol.pathField`, and PowerShell-quoted `icacls` Fix text + `--upload-dir` char checks.
+  - Verified: `zig fmt --check src build.zig tools`, `zig build test --test-timeout 60s`, `zig build -Dtarget=x86_64-windows-gnu`.
+- **Next:** Batch 3 (HTTP/auth/WS/hub/mirror), Batch 4 (build/scripts/launchd), Batch 5 (public redactions, `repostate` strip, Round 8 review doc), then full ReleaseSafe + fuzz + Windows 11 live test.
 
 
 

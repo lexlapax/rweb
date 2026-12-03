@@ -284,9 +284,18 @@ pub fn fdMount(fd: posix.fd_t) error{StatFailed}!Mount {
 /// Linux: the POSIX access ACL of `fd` (`system.posix_acl_access`), in `buf`, or null when it has none
 /// or its filesystem has no ACLs. Too long for `buf` is unreadable.
 pub fn posixAccessAcl(fd: posix.fd_t, buf: []u8) error{AclUnreadable}!?[]const u8 {
+    return posixAclAttr(fd, "system.posix_acl_access", buf);
+}
+
+/// Linux: the POSIX default ACL of `fd` (`system.posix_acl_default`), in `buf`, or null when none.
+pub fn posixDefaultAcl(fd: posix.fd_t, buf: []u8) error{AclUnreadable}!?[]const u8 {
+    return posixAclAttr(fd, "system.posix_acl_default", buf);
+}
+
+fn posixAclAttr(fd: posix.fd_t, name: [*:0]const u8, buf: []u8) error{AclUnreadable}!?[]const u8 {
     if (builtin.os.tag != .linux) @compileError("POSIX ACLs are read on Linux only");
     const linux = std.os.linux;
-    const rc = linux.fgetxattr(fd, "system.posix_acl_access", buf.ptr, buf.len);
+    const rc = linux.fgetxattr(fd, name, buf.ptr, buf.len);
     return switch (linux.errno(rc)) {
         .SUCCESS => buf[0..rc],
         .NODATA, .OPNOTSUPP => null,
@@ -371,13 +380,16 @@ pub fn darwinAcl(fd: posix.fd_t, out: []DarwinAce) error{AclUnreadable}![]const 
     return out[0..n];
 }
 
-/// macOS: give `fd` an empty extended ACL, so a folder rweb just made holds none of the inheritable
-/// entries of the folder it was made in. Best effort: the check that follows refuses what is left.
+/// Drop inherited ACL entries on a folder rweb just created: on macOS set an empty extended ACL;
+/// on Linux remove `system.posix_acl_default`. Best effort: the check that follows refuses what is left.
 pub fn dropInheritedAcl(fd: posix.fd_t) void {
-    if (comptime !builtin.os.tag.isDarwin()) return;
-    const empty = acl_init(0) orelse return;
-    defer _ = acl_free(empty); // nothing to do if freeing fails
-    _ = acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED); // best effort, as said
+    if (comptime builtin.os.tag.isDarwin()) {
+        const empty = acl_init(0) orelse return;
+        defer _ = acl_free(empty); // nothing to do if freeing fails
+        _ = acl_set_fd_np(fd, empty, ACL_TYPE_EXTENDED); // best effort, as said
+    } else if (comptime builtin.os.tag == .linux) {
+        _ = std.os.linux.fremovexattr(fd, "system.posix_acl_default"); // best effort
+    }
 }
 
 // ---- processes ----

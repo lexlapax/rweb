@@ -24,11 +24,6 @@ const CTRL_SHUTDOWN_EVENT: DWORD = 6;
 
 const ComputerNameDnsHostname: DWORD = 1;
 const VOLUME_NAME_DOS: DWORD = 0;
-const ERROR_ALREADY_EXISTS: DWORD = 183;
-const ERROR_FILE_EXISTS: DWORD = 80;
-const ERROR_ACCESS_DENIED: DWORD = 5;
-const ERROR_DISK_FULL: DWORD = 112;
-const ERROR_WRITE_PROTECT: DWORD = 19;
 
 const ConsoleHandler = *const fn (ctrl_type: DWORD) callconv(.winapi) BOOL;
 
@@ -37,8 +32,6 @@ extern "kernel32" fn SetConsoleCtrlHandler(HandlerRoutine: ?ConsoleHandler, Add:
 extern "kernel32" fn GetComputerNameExW(NameType: DWORD, lpBuffer: [*]u16, nSize: *DWORD) callconv(.winapi) BOOL;
 extern "kernel32" fn FlushFileBuffers(hFile: HANDLE) callconv(.winapi) BOOL;
 extern "kernel32" fn GetFinalPathNameByHandleW(hFile: HANDLE, lpszFilePath: [*]u16, cchFilePath: DWORD, dwFlags: DWORD) callconv(.winapi) DWORD;
-extern "kernel32" fn CreateHardLinkW(lpFileName: LPCWSTR, lpExistingFileName: LPCWSTR, lpSecurityAttributes: ?*anyopaque) callconv(.winapi) BOOL;
-extern "kernel32" fn GetLastError() callconv(.winapi) DWORD;
 extern "kernel32" fn CancelIoEx(hFile: HANDLE, lpOverlapped: ?*anyopaque) callconv(.winapi) BOOL;
 extern "kernel32" fn CreateEventW(lpEventAttributes: ?*anyopaque, bManualReset: BOOL, bInitialState: BOOL, lpName: ?LPCWSTR) callconv(.winapi) ?HANDLE;
 extern "kernel32" fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: DWORD) callconv(.winapi) DWORD;
@@ -125,37 +118,97 @@ pub fn finalPathOf(handle: HANDLE, out: []u8) error{PathFailed}![]const u8 {
     return out[0..stripped.len];
 }
 
-/// Give `old_dir`'s `old_name` the further name `new_name` in `new_dir` via `CreateHardLinkW`;
-/// never replaces an existing name.
+const FILE_LINK_INFORMATION_HEADER = extern struct {
+    ReplaceIfExists: windows.BOOLEAN,
+    RootDirectory: ?HANDLE,
+    FileNameLength: windows.ULONG,
+    FileName: [1]u16,
+};
+
+comptime {
+    std.debug.assert(@offsetOf(FILE_LINK_INFORMATION_HEADER, "RootDirectory") == 8);
+    std.debug.assert(@offsetOf(FILE_LINK_INFORMATION_HEADER, "FileNameLength") == 16);
+    std.debug.assert(@offsetOf(FILE_LINK_INFORMATION_HEADER, "FileName") == 20);
+}
+
+/// Give `old_dir`'s `old_name` the further name `new_name` in `new_dir` via handle-relative
+/// `NtOpenFile` (`OPEN_REPARSE_POINT | NON_DIRECTORY_FILE`) + `NtSetInformationFile(.Link)`.
+/// Never re-resolves parent directory paths and never replaces an existing name.
 pub fn linkAt(
     old_dir: HANDLE,
     old_name: [*:0]const u8,
     new_dir: HANDLE,
     new_name: [*:0]const u8,
 ) error{ PathAlreadyExists, AccessDenied, NoSpaceLeft, DiskQuota, ReadOnlyFileSystem, LinkFailed }!void {
-    var old_dir_buf: [1024]u8 = undefined;
-    var new_dir_buf: [1024]u8 = undefined;
-    const old_base = finalPathOf(old_dir, &old_dir_buf) catch return error.LinkFailed;
-    const new_base = finalPathOf(new_dir, &new_dir_buf) catch return error.LinkFailed;
+    const old_s = std.mem.span(old_name);
+    const new_s = std.mem.span(new_name);
+    if (old_s.len == 0 or new_s.len == 0) return error.LinkFailed;
+    if (std.mem.indexOfAny(u8, old_s, "\\/") != null or std.mem.indexOfAny(u8, new_s, "\\/") != null)
+        return error.LinkFailed;
 
-    var old_full_buf: [1400]u8 = undefined;
-    var new_full_buf: [1400]u8 = undefined;
-    const old_full = std.fmt.bufPrint(&old_full_buf, "{s}\\{s}", .{ std.mem.trimEnd(u8, old_base, "\\/"), std.mem.span(old_name) }) catch return error.LinkFailed;
-    const new_full = std.fmt.bufPrint(&new_full_buf, "{s}\\{s}", .{ std.mem.trimEnd(u8, new_base, "\\/"), std.mem.span(new_name) }) catch return error.LinkFailed;
+    var old_w: [512]u16 = undefined;
+    const old_n = std.unicode.utf8ToUtf16Le(&old_w, old_s) catch return error.LinkFailed;
+    if (old_n == 0 or old_n > 255) return error.LinkFailed;
+    var old_us: windows.UNICODE_STRING = .{
+        .Length = @intCast(old_n * @sizeOf(u16)),
+        .MaximumLength = @intCast(old_n * @sizeOf(u16)),
+        .Buffer = &old_w,
+    };
+    const oa: windows.OBJECT.ATTRIBUTES = .{
+        .RootDirectory = old_dir,
+        .ObjectName = &old_us,
+        .Attributes = .{ .CASE_INSENSITIVE = true },
+    };
+    var file_h: HANDLE = undefined;
+    var iosb: windows.IO_STATUS_BLOCK = undefined;
+    const open_status = windows.ntdll.NtOpenFile(
+        &file_h,
+        .{
+            .STANDARD = .{ .SYNCHRONIZE = true },
+            .SPECIFIC = .{ .FILE = .{ .WRITE_ATTRIBUTES = true } },
+        },
+        &oa,
+        &iosb,
+        .{ .READ = true, .WRITE = true, .DELETE = true },
+        .{
+            .IO = .SYNCHRONOUS_NONALERT,
+            .NON_DIRECTORY_FILE = true,
+            .OPEN_REPARSE_POINT = true,
+        },
+    );
+    switch (open_status) {
+        .SUCCESS => {},
+        .ACCESS_DENIED => return error.AccessDenied,
+        else => return error.LinkFailed,
+    }
+    defer _ = CloseHandle(file_h);
 
-    var old_w: [1400]u16 = undefined;
-    var new_w: [1400]u16 = undefined;
-    const old_n = std.unicode.utf8ToUtf16Le(old_w[0 .. old_w.len - 1], old_full) catch return error.LinkFailed;
-    old_w[old_n] = 0;
-    const new_n = std.unicode.utf8ToUtf16Le(new_w[0 .. new_w.len - 1], new_full) catch return error.LinkFailed;
-    new_w[new_n] = 0;
+    var new_w: [512]u16 = undefined;
+    const new_n = std.unicode.utf8ToUtf16Le(&new_w, new_s) catch return error.LinkFailed;
+    if (new_n == 0 or new_n > 255) return error.LinkFailed;
+    const header_len = @offsetOf(FILE_LINK_INFORMATION_HEADER, "FileName");
+    const name_bytes = new_n * @sizeOf(u16);
+    var buf: [header_len + 512 * @sizeOf(u16)]u8 align(@alignOf(FILE_LINK_INFORMATION_HEADER)) = @splat(0);
+    const info: *FILE_LINK_INFORMATION_HEADER = @ptrCast(&buf);
+    info.ReplaceIfExists = .FALSE;
+    info.RootDirectory = new_dir;
+    info.FileNameLength = @intCast(name_bytes);
+    @memcpy(buf[header_len .. header_len + name_bytes], std.mem.sliceAsBytes(new_w[0..new_n]));
 
-    if (CreateHardLinkW(@ptrCast(new_w[0..new_n :0].ptr), @ptrCast(old_w[0..old_n :0].ptr), null) != .FALSE) return;
-    return switch (GetLastError()) {
-        ERROR_ALREADY_EXISTS, ERROR_FILE_EXISTS => error.PathAlreadyExists,
-        ERROR_ACCESS_DENIED => error.AccessDenied,
-        ERROR_DISK_FULL => error.NoSpaceLeft,
-        ERROR_WRITE_PROTECT => error.ReadOnlyFileSystem,
+    const link_status = windows.ntdll.NtSetInformationFile(
+        file_h,
+        &iosb,
+        &buf,
+        @intCast(header_len + name_bytes),
+        .Link,
+    );
+    return switch (link_status) {
+        .SUCCESS => {},
+        .OBJECT_NAME_COLLISION => error.PathAlreadyExists,
+        .ACCESS_DENIED => error.AccessDenied,
+        .DISK_FULL => error.NoSpaceLeft,
+        .QUOTA_EXCEEDED => error.DiskQuota,
+        .MEDIA_WRITE_PROTECTED => error.ReadOnlyFileSystem,
         else => error.LinkFailed,
     };
 }

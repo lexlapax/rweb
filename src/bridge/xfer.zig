@@ -102,7 +102,7 @@ pub const Registry = struct {
     /// Take ownership of `e` (its strings), give it a token and a deadline, and return the token.
     /// Fails when too many are waiting, in all or for `e.viewer_id` (so one page cannot take every
     /// slot); expired entries are dropped first.
-    pub fn add(r: *Registry, e_in: Entry) error{ TooMany, OutOfMemory }![32]u8 {
+    pub fn add(r: *Registry, e_in: Entry) error{ TooMany, OutOfMemory, EntropyUnavailable }![32]u8 {
         var e = e_in;
         r.mu.lockUncancelable(r.io);
         defer r.mu.unlock(r.io);
@@ -116,7 +116,10 @@ pub const Registry = struct {
             return error.TooMany;
         }
         var raw: [16]u8 = undefined;
-        r.io.random(&raw);
+        r.io.randomSecure(&raw) catch {
+            e.deinit(r.gpa);
+            return error.EntropyUnavailable;
+        };
         e.token = std.fmt.bytesToHex(raw, .lower);
         e.expires_ms = r.now() + token_ttl_ms;
         r.items.append(r.gpa, e) catch {
@@ -226,7 +229,7 @@ pub fn safeName(out: []u8, name: []const u8) []const u8 {
         return out[0..fallback.len];
     }
     if (trimmed.ptr != out.ptr) std.mem.copyForwards(u8, out[0..trimmed.len], trimmed);
-    if (win_sec.isReservedDeviceName(out[0..trimmed.len])) {
+    if (out[0] == '-' or win_sec.isReservedDeviceName(out[0..trimmed.len])) {
         const copy_len = @min(trimmed.len, 99);
         std.mem.copyBackwards(u8, out[1 .. copy_len + 1], out[0..copy_len]);
         out[0] = '_';
@@ -589,10 +592,12 @@ pub const linux_fs = struct {
 };
 
 /// A Linux filesystem rweb trusts the owners and modes of: a local one with Unix ownership.
+/// OverlayFS is intentionally excluded because its backing layers cannot be verified through a
+/// single `fstatfs` check and may come from an untrusted or network filesystem.
 pub fn linuxFsIsLocal(t: u32) bool {
     const F = linux_fs;
     return switch (t) {
-        F.ext, F.xfs, F.btrfs, F.tmpfs, F.ramfs, F.zfs, F.f2fs, F.bcachefs, F.overlay => true,
+        F.ext, F.xfs, F.btrfs, F.tmpfs, F.ramfs, F.zfs, F.f2fs, F.bcachefs => true,
         else => false,
     };
 }
@@ -731,14 +736,16 @@ pub const darwin_acl = struct {
     pub const append_data: u64 = 1 << 5;
     pub const delete_child: u64 = 1 << 6;
     pub const write_attributes: u64 = 1 << 8;
+    pub const read_extattributes: u64 = 1 << 9;
     pub const write_extattributes: u64 = 1 << 10;
     pub const write_security: u64 = 1 << 12;
     pub const change_owner: u64 = 1 << 13;
     /// What lets a user change a file or folder, or what a folder holds: write data or add a file,
-    /// append or add a folder, delete a child, delete, change the ACL, take ownership.
-    pub const changes: u64 = write_data | append_data | delete_child | delete | write_security | change_owner;
-    /// What else a private file or folder must not give: read or list, run or enter, change attributes.
-    pub const private_also: u64 = read_data | execute | write_attributes | write_extattributes;
+    /// append or add a folder, delete a child, delete, alter attributes/xattrs, change the ACL,
+    /// take ownership.
+    pub const changes: u64 = write_data | append_data | delete_child | delete | write_attributes | write_extattributes | write_security | change_owner;
+    /// What else a private file or folder must not give: read or list, run or enter, read xattrs.
+    pub const private_also: u64 = read_data | execute | read_extattributes;
     pub const max_entries = 128;
 };
 
@@ -822,6 +829,13 @@ fn checkFdExtras(gpa: Allocator, io: Io, fd: posix.fd_t, uid: u32, use: AclUse, 
         try checkMount(m, uid);
         const utab = readSmallFile(a, io, "/run/mount/utab", 4 * 1024 * 1024) catch return error.MountInfoUnreadable;
         try checkMountOrigin(mi, utab);
+        if (use == .private) {
+            var acl_buf: [16 * 1024]u8 = undefined;
+            if (try sys.posixDefaultAcl(fd, &acl_buf)) |blob| {
+                const om = fdOwnerMode(fd) catch return error.StatFailed;
+                try fsparse.checkPosixPrivateDefaultAcl(blob, uid, om.gid, if (p) |pp| &pp.acl_who else null);
+            }
+        }
     } else {
         if (p) |pp| {
             pp.setFsType(std.mem.sliceTo(&m.type_name, 0));
@@ -1322,9 +1336,25 @@ fn sweepPartEntry(io: Io, parts: Io.Dir, name: []const u8, kind: Io.File.Kind) b
     return true;
 }
 
+/// Whether a user-configured upload directory path contains control characters or PowerShell
+/// Unicode single-quote delimiters (`U+2018..U+201B`) that must not enter shell-pasted paths.
+pub fn hasUnsafeUploadDirChars(path: []const u8) bool {
+    if (!std.unicode.utf8ValidateSlice(path)) return true;
+    var it = std.unicode.Utf8View.initUnchecked(path).iterator();
+    while (it.nextCodepoint()) |cp| {
+        if (cp < 0x20 or cp == 0x7f or (cp >= 0x80 and cp <= 0x9f)) return true;
+        if (cp >= 0x2018 and cp <= 0x201B) return true;
+    }
+    return false;
+}
+
 /// The upload folder at `path` and its folder for unfinished uploads, checked; made when missing if
 /// `create` (`rweb doctor` checks without making them).
 pub fn openUploadDir(arena: Allocator, io: Io, path: []const u8, create: bool, problem: *Problem) OpenError!UploadDir {
+    if (hasUnsafeUploadDirChars(path)) {
+        problem.setPath(path);
+        return error.BadPath;
+    }
     if (comptime builtin.os.tag == .windows) {
         const res = try win_sec.win.openUploadDir(arena, path, upload_parts_dir, create, problem);
         return .{ .dir = res.dir, .parts = res.parts, .real_path = res.real_path };
@@ -1753,13 +1783,12 @@ pub fn explainWith(w: *Io.Writer, what: []const u8, path: []const u8, err: anyer
     try w.writeAll(".\n  Fix: ");
     switch (fix) {
         .text => |t| try w.writeAll(t),
-        .chmod => |how| if (n.windows)
-            try w.print("restrict permissions on {f} with icacls (for example: icacls \"{f}\" /inheritance:r /grant:r \"$env:USERNAME:F\" \"SYSTEM:F\")", .{ P, P })
-        else
-            try w.print("chmod {s} {f}", .{ how, Q }),
-        .acl => |also_group| if (n.windows)
-            try w.print("restrict permissions on {f} with icacls (for example: icacls \"{f}\" /inheritance:r /grant:r \"$env:USERNAME:F\" \"SYSTEM:F\")", .{ P, P })
-        else if (n.darwin)
+        .chmod => |how| if (n.windows) {
+            try writeWindowsIcaclsFix(w, where, P, problem.role == .private_folder or problem.role == .folder_above);
+        } else try w.print("chmod {s} {f}", .{ how, Q }),
+        .acl => |also_group| if (n.windows) {
+            try writeWindowsIcaclsFix(w, where, P, problem.role == .private_folder or problem.role == .folder_above);
+        } else if (n.darwin)
             try w.print("chmod -N {f}", .{Q})
         else if (also_group)
             try w.print("setfacl -b {f} && chmod g-w {f}", .{ Q, Q })
@@ -1779,6 +1808,21 @@ pub fn explainWith(w: *Io.Writer, what: []const u8, path: []const u8, err: anyer
         .none => try w.writeAll("check that it exists, belongs to you and is closed to other users"),
     }
     try w.writeAll("\n");
+}
+
+fn writeWindowsIcaclsFix(w: *Io.Writer, raw_path: []const u8, shown: Shown, is_dir: bool) Io.Writer.Error!void {
+    try w.print("restrict permissions on {f} with icacls (for example: icacls ", .{shown});
+    // Strip control characters before PowerShell single-quoting so untrusted path bytes cannot
+    // break out of the single-quoted literal or inject terminal escapes.
+    var clean_buf: [1024]u8 = undefined;
+    var cw: Io.Writer = .fixed(&clean_buf);
+    cw.print("{f}", .{Clean{ .s = raw_path }}) catch {};
+    try win_sec.powershellQuoteInto(w, cw.buffered());
+    if (is_dir) {
+        try w.writeAll(" /inheritance:r /grant:r \"${env:USERNAME}:(OI)(CI)F\" \"*S-1-5-18:(OI)(CI)F\" \"*S-1-5-32-544:(OI)(CI)F\")");
+    } else {
+        try w.writeAll(" /inheritance:r /grant:r \"${env:USERNAME}:F\" \"*S-1-5-18:F\" \"*S-1-5-32-544:F\")");
+    }
 }
 
 // ---- tests ----
@@ -2246,7 +2290,9 @@ test "a filesystem another user controls is refused" {
     try testing.expectError(error.NetworkFilesystem, checkMount(.{ .linux_type = linux_fs.cifs }, me));
     try testing.expectError(error.UnknownFilesystem, checkMount(.{ .linux_type = 0x12345678 }, me));
     try testing.expectError(error.UnknownFilesystem, checkMount(.{ .linux_type = 0x9fa0 }, me)); // procfs
-    for ([_]u32{ linux_fs.xfs, linux_fs.btrfs, linux_fs.tmpfs, linux_fs.zfs, linux_fs.f2fs, linux_fs.overlay }) |t| try checkMount(.{ .linux_type = t }, me);
+    for ([_]u32{ linux_fs.xfs, linux_fs.btrfs, linux_fs.tmpfs, linux_fs.zfs, linux_fs.f2fs }) |t| try checkMount(.{ .linux_type = t }, me);
+    // OverlayFS is refused because its backing layers cannot be verified from a single fstatfs.
+    try testing.expectError(error.UnknownFilesystem, checkMount(.{ .linux_type = linux_fs.overlay }, me));
     // `f_type` is a signed word: a magic number with its top bit set comes sign-extended.
     try checkMount(.{ .linux_type = 0xFFFF_FFFF_F2F5_2010 }, me);
     try testing.expectError(error.FuseFilesystem, checkMount(.{ .linux_type = linux_fs.fuse }, me));

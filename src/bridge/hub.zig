@@ -1090,10 +1090,11 @@ pub const Hub = struct {
     }
 
     /// What the page is told when a transfer could not be registered.
-    fn transferRefusal(e: error{ TooMany, OutOfMemory }) []const u8 {
+    fn transferRefusal(e: error{ TooMany, OutOfMemory, EntropyUnavailable }) []const u8 {
         return switch (e) {
             error.TooMany => "too many transfers waiting",
             error.OutOfMemory => "out of memory",
+            error.EntropyUnavailable => "system randomness is unavailable",
         };
     }
 

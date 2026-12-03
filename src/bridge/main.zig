@@ -395,7 +395,13 @@ fn announce(arena: std.mem.Allocator, io: Io, parsed: cli.Parsed, bound: server.
         if (bound.v6_missing != null) say("rweb: this system has no IPv6 loopback, so [::1]:{d} is not held (only 127.0.0.1)\n", .{bound.port});
         if (backend_secret != null) say("rweb: requests must carry the secret first path segment (Tailscale Serve is pointed at http://127.0.0.1:{d}/<secret>)\n", .{bound.port});
         if (backend_secret == null and (parsed.owner != null or parsed.owner_from_tailscale)) say("rweb: WARNING: the owner's identity headers can be forged by any local process on this machine (no --backend-secret-file)\n", .{});
-        if (token != null) say("rweb: WARNING: a token on a TCP port: on a machine with other accounts, another user can take this port while rweb is down and receive the token. For an SSH tunnel use `rweb ssh` (a unix socket in a 0700 folder, --allow-peer-uid self, and ssh -L 127.0.0.1:PORT:<socket>)\n", .{});
+        if (token != null) {
+            if (comptime builtin.os.tag == .windows) {
+                say("rweb: WARNING: a token on a loopback TCP port is for a single-user Windows machine: on a machine with other accounts, another user can bind this port while rweb is stopped and collect the token\n", .{});
+            } else {
+                say("rweb: WARNING: a token on a TCP port: on a machine with other accounts, another user can take this port while rweb is down and receive the token. For an SSH tunnel use `rweb ssh` (a unix socket in a 0700 folder, --allow-peer-uid self, and ssh -L 127.0.0.1:PORT:<socket>)\n", .{});
+            }
+        }
         // The token opens the bridge: it goes to a person at a terminal, never into a log.
         if (parsed.random_token) {
             const tty = std.Io.File.stderr().isTty(io) catch false;
@@ -438,8 +444,11 @@ fn accessRule(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: Io, parsed: 
     try hosts.appendSlice(arena, parsed.allowed_hosts);
     // Token mode with no host named: the loopback names the printed address and an SSH tunnel use,
     // so a page reached through a rebound DNS name gets nothing, the token form included.
-    if (token != null and owner == null and !parsed.owner_from_tailscale and hosts.items.len == 0)
-        try hosts.appendSlice(arena, try layout.tokenHosts(arena, if (bound.listen == .tcp_loopback) bound.port else null));
+    if (token != null and owner == null and !parsed.owner_from_tailscale and hosts.items.len == 0) {
+        const tcp_port: ?u16 = if (bound.listen == .tcp_loopback) bound.port else null;
+        const ssh_port: ?u16 = if (bound.listen == .tcp_loopback and parsed.command == .ssh) parsed.ssh_port else null;
+        try hosts.appendSlice(arena, try layout.tokenHostsFor(arena, tcp_port, ssh_port));
+    }
     var dns_name: ?[]const u8 = null;
     // When Tailscale last told us this node's addresses: the list's age is counted from here.
     var own_read_ms: ?i64 = null;

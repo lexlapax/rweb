@@ -57,6 +57,7 @@ const win = if (builtin.os.tag == .windows) struct {
 
     const GENERIC_READ: DWORD = 0x8000_0000;
     const GENERIC_WRITE: DWORD = 0x4000_0000;
+    const READ_CONTROL: DWORD = 0x0002_0000;
     const OPEN_EXISTING: DWORD = 3;
     const FILE_FLAG_OVERLAPPED: DWORD = 0x4000_0000;
     const FILE_FLAG_FIRST_PIPE_INSTANCE: DWORD = 0x0008_0000;
@@ -67,6 +68,9 @@ const win = if (builtin.os.tag == .windows) struct {
     const PROCESS_QUERY_LIMITED_INFORMATION: DWORD = 0x1000;
     const TOKEN_QUERY: DWORD = 0x0008;
     const TokenUser: DWORD = 1;
+    const SE_KERNEL_OBJECT: DWORD = 6;
+    const OWNER_SECURITY_INFORMATION: DWORD = 0x0000_0001;
+    const WinBuiltinAdministratorsSid: DWORD = 26;
 
     const PIPE_ACCESS_DUPLEX: DWORD = 0x3;
     const PIPE_TYPE_BYTE: DWORD = 0x0;
@@ -161,6 +165,17 @@ const win = if (builtin.os.tag == .windows) struct {
 
     extern "advapi32" fn OpenProcessToken(ProcessHandle: HANDLE, DesiredAccess: DWORD, TokenHandle: *HANDLE) callconv(.winapi) BOOL;
     extern "advapi32" fn GetTokenInformation(TokenHandle: HANDLE, TokenInformationClass: DWORD, TokenInformation: ?*anyopaque, TokenInformationLength: DWORD, ReturnLength: *DWORD) callconv(.winapi) BOOL;
+    extern "advapi32" fn GetSecurityInfo(
+        handle: HANDLE,
+        ObjectType: DWORD,
+        SecurityInfo: DWORD,
+        ppsidOwner: ?*?*anyopaque,
+        ppsidGroup: ?*?*anyopaque,
+        ppDacl: ?*?*anyopaque,
+        ppSacl: ?*?*anyopaque,
+        ppSecurityDescriptor: ?*?*anyopaque,
+    ) callconv(.winapi) DWORD;
+    extern "advapi32" fn CreateWellKnownSid(WellKnownSidType: DWORD, DomainSid: ?*anyopaque, pSid: [*]u8, cbSid: *DWORD) callconv(.winapi) BOOL;
     extern "advapi32" fn EqualSid(pSid1: *anyopaque, pSid2: *anyopaque) callconv(.winapi) BOOL;
     extern "advapi32" fn ConvertSidToStringSidA(Sid: *anyopaque, StringSid: *?[*:0]u8) callconv(.winapi) BOOL;
     extern "advapi32" fn ConvertStringSecurityDescriptorToSecurityDescriptorW(
@@ -186,16 +201,39 @@ const win = if (builtin.os.tag == .windows) struct {
         return tu.User.Sid;
     }
 
+    /// Verify BOTH the kernel pipe object's owner SID (prevents PID-reuse spoofing where another
+    /// local account creates the pipe, hands off the handle and exits before the PID is reused)
+    /// AND the live pipe server process's user SID. Fails closed if either check cannot be read.
     fn verifyPeerSid(h: HANDLE) bool {
         if (GetFileType(h) != FILE_TYPE_PIPE) return false;
+        var my_buf: [256]u8 align(@alignOf(TOKEN_USER)) = undefined;
+        const my_sid = processUserSid(GetCurrentProcess(), &my_buf) orelse return false;
+
+        // 1. Kernel pipe object owner SID via the connected handle.
+        var owner_sid: ?*anyopaque = null;
+        var sd: ?*anyopaque = null;
+        if (GetSecurityInfo(h, SE_KERNEL_OBJECT, OWNER_SECURITY_INFORMATION, &owner_sid, null, null, null, &sd) != 0)
+            return false;
+        defer _ = LocalFree(sd);
+        const pipe_owner = owner_sid orelse return false;
+        var owner_ok = EqualSid(pipe_owner, my_sid) != .FALSE;
+        if (!owner_ok) {
+            // An elevated admin user creates kernel objects owned by BUILTIN\Administrators.
+            var adm_buf: [68]u8 align(4) = undefined;
+            var adm_len: DWORD = @intCast(adm_buf.len);
+            if (CreateWellKnownSid(WinBuiltinAdministratorsSid, null, &adm_buf, &adm_len) != .FALSE) {
+                owner_ok = EqualSid(pipe_owner, @ptrCast(&adm_buf)) != .FALSE;
+            }
+        }
+        if (!owner_ok) return false;
+
+        // 2. Pipe server process user SID.
         var server_pid: DWORD = 0;
         if (GetNamedPipeServerProcessId(h, &server_pid) == .FALSE or server_pid == 0) return false;
         const proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, .FALSE, server_pid) orelse return false;
         defer _ = CloseHandle(proc); // cleanup
         var peer_buf: [256]u8 align(@alignOf(TOKEN_USER)) = undefined;
-        var my_buf: [256]u8 align(@alignOf(TOKEN_USER)) = undefined;
         const peer_sid = processUserSid(proc, &peer_buf) orelse return false;
-        const my_sid = processUserSid(GetCurrentProcess(), &my_buf) orelse return false;
         return EqualSid(peer_sid, my_sid) != .FALSE;
     }
 } else struct {};
@@ -222,6 +260,7 @@ const PipeState = if (builtin.os.tag == .windows) struct {
     handle: ?std.os.windows.HANDLE,
     in_flight: u32 = 0,
     shut: bool = false,
+    closed: bool = false,
 
     fn closeHandleLocked(s: *PipeState) void {
         if (s.handle) |h| {
@@ -235,17 +274,24 @@ const PipeState = if (builtin.os.tag == .windows) struct {
     fn beginOp(s: *PipeState) error{Canceled}!std.os.windows.HANDLE {
         win.AcquireSRWLockExclusive(&s.lock);
         defer win.ReleaseSRWLockExclusive(&s.lock);
-        if (s.shut or s.handle == null) return error.Canceled;
+        if (s.shut or s.closed or s.handle == null) return error.Canceled;
         s.in_flight += 1;
         return s.handle.?;
     }
 
     fn endOp(s: *PipeState) void {
-        win.AcquireSRWLockExclusive(&s.lock);
-        defer win.ReleaseSRWLockExclusive(&s.lock);
-        std.debug.assert(s.in_flight > 0);
-        s.in_flight -= 1;
-        if (s.shut and s.in_flight == 0) s.closeHandleLocked();
+        var destroy_now = false;
+        {
+            win.AcquireSRWLockExclusive(&s.lock);
+            defer win.ReleaseSRWLockExclusive(&s.lock);
+            std.debug.assert(s.in_flight > 0);
+            s.in_flight -= 1;
+            if (s.in_flight == 0) {
+                if (s.shut or s.closed) s.closeHandleLocked();
+                if (s.closed) destroy_now = true;
+            }
+        }
+        if (destroy_now) s.gpa.destroy(s);
     }
 
     fn isShut(s: *PipeState) bool {
@@ -278,8 +324,21 @@ pub const Pipe = struct {
 
     pub fn close(p: Pipe) void {
         if (comptime builtin.os.tag != .windows) return;
-        p.shutdown();
-        p.state.gpa.destroy(p.state);
+        const s = p.state;
+        var destroy_now = false;
+        {
+            win.AcquireSRWLockExclusive(&s.lock);
+            defer win.ReleaseSRWLockExclusive(&s.lock);
+            s.shut = true;
+            s.closed = true;
+            if (s.in_flight == 0) {
+                s.closeHandleLocked();
+                destroy_now = true;
+            } else if (s.handle) |h| {
+                _ = win.CancelIoEx(h, null); // best-effort wake; last endOp closes handle & frees state
+            }
+        }
+        if (destroy_now) s.gpa.destroy(s);
     }
 
     pub fn readSome(p: Pipe, dst: []u8) IoError!usize {
@@ -483,7 +542,7 @@ pub fn connect(gpa: Allocator, raw_path: []const u8) ConnectError!Pipe {
     var h: std.os.windows.HANDLE = win.INVALID_HANDLE_VALUE;
     var tries: u32 = 0;
     while (tries < 25) : (tries += 1) {
-        h = win.CreateFileW(wpath, win.GENERIC_READ | win.GENERIC_WRITE, 0, null, win.OPEN_EXISTING, flags, null);
+        h = win.CreateFileW(wpath, win.GENERIC_READ | win.GENERIC_WRITE | win.READ_CONTROL, 0, null, win.OPEN_EXISTING, flags, null);
         if (h != win.INVALID_HANDLE_VALUE) break;
         const err = win.GetLastError();
         if (err == win.ERROR_PIPE_BUSY) {
@@ -532,13 +591,18 @@ pub const PipeServer = struct {
     stop_event: if (builtin.os.tag == .windows) std.os.windows.HANDLE else void,
     pending: if (builtin.os.tag == .windows) ?std.os.windows.HANDLE else void,
 
-    fn createInstance(path: []const u8, first: bool) !std.os.windows.HANDLE {
+    fn createInstance(gpa: Allocator, path: []const u8, first: bool) !std.os.windows.HANDLE {
         var wbuf: [512]u16 = undefined;
         const wpath = try win.toUtf16Z(path, &wbuf);
 
-        // Owner-only DACL: SDDL "D:(A;;GA;;;OW)" grants GENERIC_ALL only to the owner/creator.
-        var sddl_buf: [32]u16 = undefined;
-        const sddl_w = try win.toUtf16Z("D:(A;;GA;;;OW)", &sddl_buf);
+        // Explicit current-user protected DACL: SDDL "D:P(A;;GA;;;<SID>)" rather than "OW"
+        // (OWNER RIGHTS), ensuring only the current user SID has access.
+        var arena_state = std.heap.ArenaAllocator.init(gpa);
+        defer arena_state.deinit();
+        const sid = (try currentUserSidString(arena_state.allocator())) orelse return error.Unexpected;
+        const sddl = try arena_state.allocator().print("D:P(A;;GA;;;{s})", .{sid});
+        var sddl_buf: [256]u16 = undefined;
+        const sddl_w = try win.toUtf16Z(sddl, &sddl_buf);
         var sd: ?*anyopaque = null;
         if (win.ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl_w, win.SDDL_REVISION_1, &sd, null) == .FALSE)
             return error.Unexpected;
@@ -566,7 +630,7 @@ pub const PipeServer = struct {
         errdefer gpa.free(dup);
         // Create the first listening instance synchronously so a client connecting right after
         // `init` returns never races with the accept task starting.
-        const first = try createInstance(dup, true);
+        const first = try createInstance(gpa, dup, true);
         return .{ .gpa = gpa, .path = dup, .stop_event = ev, .pending = first };
     }
 
@@ -592,7 +656,7 @@ pub const PipeServer = struct {
     pub fn accept(s: *PipeServer) !Pipe {
         if (comptime builtin.os.tag != .windows) return error.Unsupported;
         while (true) {
-            const h = s.pending orelse try createInstance(s.path, false);
+            const h = s.pending orelse try createInstance(s.gpa, s.path, false);
             s.pending = null;
             var keep = false;
             defer if (!keep) {
@@ -635,12 +699,12 @@ pub const PipeServer = struct {
             if (client_aborted) {
                 // Keep a listening instance open before closing `h` so rapid reconnects never see
                 // ERROR_FILE_NOT_FOUND between instances.
-                s.pending = createInstance(s.path, false) catch null;
+                s.pending = createInstance(s.gpa, s.path, false) catch null;
                 continue;
             }
 
             // Pre-create the next listening instance so concurrent dials stay busy rather than missing.
-            s.pending = createInstance(s.path, false) catch null;
+            s.pending = createInstance(s.gpa, s.path, false) catch null;
 
             const state = try s.gpa.create(PipeState);
             state.* = .{ .gpa = s.gpa, .handle = h };

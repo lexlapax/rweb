@@ -176,14 +176,75 @@ fn checkBridge(gpa: Allocator, arena: Allocator, io: Io, parsed: cli.Parsed, r: 
             }
         },
         .tcp => |port| {
-            const addr: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
-            if (addr.connect(io, .{ .mode = .stream })) |conn| {
-                conn.close(io);
-                r.ok("a bridge is listening on 127.0.0.1:{d}", .{port});
-            } else |_| r.fail("no bridge is running: nothing answers on 127.0.0.1:{d}. Start rweb (or its service)", .{port});
+            switch (probeTcpBridge(io, port)) {
+                .rweb => r.ok("a bridge is listening on 127.0.0.1:{d}", .{port}),
+                .other => r.fail("something else is listening on 127.0.0.1:{d} (did not answer with rweb's HTTP headers); check which process holds the port", .{port}),
+                .none => r.fail("no bridge is running: nothing answers on 127.0.0.1:{d}. Start rweb (or its service)", .{port}),
+            }
         },
     }
     _ = arena;
+}
+
+const TcpProbe = enum { rweb, other, none };
+
+/// Connect to 127.0.0.1:`port`, send a minimal HTTP GET with a short deadline, and verify that the
+/// response carries rweb's security headers (`x-frame-options: DENY` and
+/// `content-security-policy:`) so another program squatting the port is not misreported as rweb.
+fn probeTcpBridge(io: Io, port: u16) TcpProbe {
+    const addr: Io.net.IpAddress = .{ .ip4 = .loopback(port) };
+    const conn = addr.connect(io, .{ .mode = .stream }) catch return .none;
+    defer conn.close(io);
+
+    // Watchdog: shut down the socket if the listener stalls instead of answering HTTP.
+    var done = std.atomic.Value(bool).init(false);
+    var dog = io.concurrent(struct {
+        fn run(i: Io, s: Io.net.Stream, flag: *std.atomic.Value(bool)) void {
+            i.sleep(.fromMilliseconds(1_500), .awake) catch return;
+            if (!flag.load(.acquire)) sys.shutdownStream(i, s);
+        }
+    }.run, .{ io, conn, &done }) catch null;
+    defer if (dog) |*d| {
+        done.store(true, .release);
+        d.cancel(io);
+    };
+
+    var wbuf: [256]u8 = undefined;
+    var w = conn.writer(io, &wbuf);
+    w.interface.print("GET / HTTP/1.1\r\nHost: 127.0.0.1:{d}\r\nConnection: close\r\n\r\n", .{port}) catch return .other;
+    w.interface.flush() catch return .other;
+
+    var rbuf: [2048]u8 = undefined;
+    var r = conn.reader(io, &rbuf);
+    var resp: [2048]u8 = undefined;
+    var n: usize = 0;
+    while (n < resp.len) {
+        const line = r.interface.takeDelimiterInclusive('\n') catch break;
+        const take = @min(line.len, resp.len - n);
+        @memcpy(resp[n .. n + take], line[0..take]);
+        n += take;
+        if (std.mem.eql(u8, line, "\r\n") or std.mem.eql(u8, line, "\n")) break;
+    }
+    return if (looksLikeRwebHttpHead(resp[0..n])) .rweb else .other;
+}
+
+/// Whether an HTTP response head starts with HTTP/1.x and carries rweb's security headers. Pure.
+pub fn looksLikeRwebHttpHead(head: []const u8) bool {
+    if (!std.mem.startsWith(u8, head, "HTTP/1.")) return false;
+    var has_xfo = false;
+    var has_csp = false;
+    var lines = std.mem.splitScalar(u8, head, '\n');
+    _ = lines.next(); // status line
+    while (lines.next()) |raw| {
+        const line = std.mem.trimEnd(u8, raw, "\r");
+        if (line.len == 0) break;
+        const colon = std.mem.indexOfScalar(u8, line, ':') orelse continue;
+        const name = std.mem.trim(u8, line[0..colon], " \t");
+        const val = std.mem.trim(u8, line[colon + 1 ..], " \t");
+        if (std.ascii.eqlIgnoreCase(name, "x-frame-options") and std.ascii.eqlIgnoreCase(val, "DENY")) has_xfo = true;
+        if (std.ascii.eqlIgnoreCase(name, "content-security-policy") and std.mem.indexOf(u8, val, "default-src 'none'") != null) has_csp = true;
+    }
+    return has_xfo and has_csp;
 }
 
 fn checkTailscale(arena: Allocator, io: Io, parsed: cli.Parsed, secret: ?[]const u8, r: *Report) !void {

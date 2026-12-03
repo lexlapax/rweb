@@ -221,11 +221,13 @@ fn keyJson(arena: Allocator, o: std.json.ObjectMap) ParseError![]const u8 {
 }
 
 /// A file or folder path from the browser: bounded, valid UTF-8, no control characters (no NUL,
-/// no newline). `allow_empty` for a listing of the terminal's own folder.
+/// no newline), and no leading UNC/network-share prefix (`\\` or `//`). `allow_empty` for a
+/// listing of the terminal's own folder.
 fn pathField(o: std.json.ObjectMap, name: []const u8, allow_empty: bool) ParseError![]const u8 {
     const p = try str(o, name, max_path_bytes);
     if (p.len == 0 and !allow_empty) return error.BadField;
     if (!std.unicode.utf8ValidateSlice(p)) return error.BadField;
+    if (p.len >= 2 and ((p[0] == '\\' and p[1] == '\\') or (p[0] == '/' and p[1] == '/'))) return error.BadField;
     for (p) |c| if (c < 0x20 or c == 0x7f) return error.BadField;
     return p;
 }
@@ -366,6 +368,9 @@ test "transfer messages are checked" {
     try testing.expectEqual(@as(u64, 1234), u.ul.size);
     const bad = [_][]const u8{
         "{\"t\":\"dl\",\"path\":\"\"}", // nothing to download
+        "{\"t\":\"dl\",\"path\":\"\\\\\\\\evil\\\\share\\\\a\"}", // UNC/SMB path
+        "{\"t\":\"dl\",\"path\":\"//evil/share/a\"}", // double-slash UNC path
+        "{\"t\":\"ls\",\"path\":\"\\\\\\\\.\\\\pipe\\\\rex\"}", // Windows device path
         "{\"t\":\"dl\",\"path\":\"a\\nb\"}", // a newline in a path
         "{\"t\":\"dl\",\"path\":\"a\\u0000b\"}", // NUL
         "{\"t\":\"ls\",\"path\":5}",
