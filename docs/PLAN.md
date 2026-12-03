@@ -373,6 +373,26 @@ line ("About rweb", "Version X.Y.Z" under it) from a screenshot of each.
    - Tests: the hub's mode-frame test, a `keys.js` web test for the parse, the browser check on desktop
      and the simulators. Docs: the user guide's ⋯ menu list (section 9), the CHANGELOG, a new `menu.png`.
 
+### Next minor release (0.4.0)
+
+Planned feature batch for the next minor release (owner, 2026-12-02):
+
+1. **Native Windows support.** Full phased plan, decisions, verified Rex named-pipe facts, and
+   resume checklist live in [windows.md](windows.md) (worktree branch `wt/windows-native`).
+   - Layouts: `rweb tailscale` (loopback TCP + `--backend-secret-file`) and `rweb ssh` (loopback
+     TCP + `--token-file` with local-port warning), default config dir `%LOCALAPPDATA%\rweb`.
+   - Gate: `libghostty-vt` + smoke test on Windows, then live Rex named-pipe + peer-SID run, then
+     bridge OS/security layer, Windows file transfer/frontend paths, security review, and
+     `windows-x86_64` release archive.
+2. **Terminal attention notifications (waiting for user input).** Notify the user in the browser
+   (visual indicator and optional sound/notification) when a terminal is waiting for user input
+   (for example via terminal bell/notification sequences or Rex's program status signals). Design
+   details and opt-in/mute behavior to be scoped after Windows lands.
+3. **Upstream intake & dependency updates.** Run `tools/upstream-check.sh rex` across all hosts
+   (including macOS once updated to Rex preview.27 and Windows) and `tools/upstream-check.sh
+   network` in the sandbox job profile; take or record every upstream change (`ghostty-vt`, Zig,
+   npm packages, Rex API revision) before cutting `0.4.0`.
+
 ### Later, not planned in detail
 
 - Draw a Rex window's split layout.

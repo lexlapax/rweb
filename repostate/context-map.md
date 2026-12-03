@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (native Windows x64 smoke fixture cross-built, Windows runtime and live Rex pending; rebased onto repostate 1.8.0).
+Last updated: 2026-12-02 (native Windows plan + 0.4.0 roadmap saved in `docs/windows.md` and `docs/PLAN.md`; Windows Rex named-pipe transport and `SECURITY_IDENTIFICATION` verified; next: run smoke test on Windows, then Phase W1 named-pipe client).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,26 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: native Windows plan & 0.4.0 roadmap
+
+Rebased `wt/windows-native` onto `main` (`0701aff`, repostate 1.8.0) and saved the full resumable
+Windows plan and checklist in [docs/windows.md](../docs/windows.md) plus the 0.4.0 roadmap
+(native Windows, terminal waiting-for-input notifications/sound, upstream updates) in
+[docs/PLAN.md](../docs/PLAN.md).
+
+Verified on `windows-box` (Windows 11 x64, Zig `0.17.1`, Tailscale `1.104.2`, Rex `0.1.0-preview.27`
+API revision 31):
+- Local Rex transport is the named pipe `\\.\pipe\rex-<USER-SID>` (`peer_credentials`). Opening it
+  requires `SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION` (anonymous SQOS returns HTTP 403).
+- `GET /llms.txt` over the Windows named pipe matches Linux preview.27 byte-for-byte
+  (`dffe75b15a8bf8220d3186c6d19d1d9d665f3e9812813f04d57e1a417774e425`).
+- `tailscale serve` on Windows supports loopback TCP targets only (no `unix:` / named pipe).
+
+Owner decisions (2026-12-02): support both `rweb tailscale` (loopback TCP + backend secret) and
+`rweb ssh` (loopback TCP + token file with local-port warning); default config dir
+`%LOCALAPPDATA%\rweb`. **Next:** run `windows-smoke-test` natively on Windows (closing Phase W0),
+then implement Phase W1 (Windows named-pipe transport, peer-SID check, fake server, live Rex run).
 
 ## 2026-12-02: native Windows smoke fixture
 
