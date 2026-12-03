@@ -44,7 +44,7 @@ No Critical or High findings were found by any reviewer.
 
 | IDs | Area | Verdict | Fix |
 | --- | --- | --- | --- |
-| `M6` | World-writable `zig-pkg/` (`build.zig`, `upstream-intake/SKILL.md`) | Remediated | `build.zig` refuses POSIX builds if any file/directory under local `zig-pkg/` is group- or world-writable (`mode & 0o022 != 0`); `upstream-intake` skill uses private `mktemp -d` (`0700`) clones; repaired local `zig-pkg/` permissions. |
+| `M6` | World-writable `zig-pkg/` (`build.zig`, `upstream-intake/SKILL.md`) | Remediated | `build.zig` locks local `zig-pkg/` to `0700` and strips group/world write bits (`go-w`) on POSIX fetches (Zig 0.17 extracts tarballs with `0666`/`0777`), refusing the build if any entry cannot be repaired; `upstream-intake` skill uses private `mktemp -d` (`0700`) clones. |
 | `L8`, `L14`, `L15`, `IA-18`, `H12` | Release, vendor, upstream scripts & launchd (`release.sh`, `packaging.sh`, `rebuild.sh`, `upstream-check.sh`, `local.rweb.plist`) | Remediated | Pinned `rweb-release` Ed25519 pubkey in `release.sh` and `packaging.sh` (test overrides require `RWEB_TEST_SIGNERS=1`); validated `version`/`want` format; `upstream-check.sh` uses `mktemp` + `trap`; `rebuild.sh` adds curl timeouts, JSON `dist.integrity` parsing, tar member/path validation, and refuses to unpack/run unpinned packages; added `<key>Umask</key><integer>63</integer>` to `contrib/launchd/local.rweb.plist`. |
 
 ### Batch 5 — Public hygiene, governance, and documentation

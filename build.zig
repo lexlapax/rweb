@@ -64,26 +64,39 @@ fn ghosttyTag(url: []const u8) []const u8 {
     return url[start..end];
 }
 
-/// Refuse a build if a local `zig-pkg/` checkout cache has group- or world-writable entries
-/// (`mode & 0o022 != 0`): Zig trusts package directories by hash name without re-hashing, so
-/// another local account could tamper with vendored dependency sources before compilation.
+/// Ensure a local `zig-pkg/` checkout cache is private (`0700`) and has no group- or
+/// world-writable entries (`mode & 0o022 == 0`). Zig 0.17 extracts fetched dependency tarballs
+/// into `zig-pkg/` with `0666`/`0777` file modes and trusts package directories by hash name
+/// without re-hashing, so another local account could tamper with dependency sources. Locking
+/// `zig-pkg/` to `0700` and stripping `go-w` repairs fresh fetches automatically; if repairing
+/// fails (for example because another user owns an entry), the build panics and refuses to run.
 fn checkZigPkgPermissions(b: *std.Build) void {
     if (b.graph.host.result.os.tag == .windows) return;
     const io = b.graph.io;
     var dir = b.root.root_dir.handle.openDir(io, "zig-pkg", .{ .iterate = true }) catch return;
     defer dir.close(io);
     const root_stat = dir.stat(io) catch return;
-    if ((root_stat.permissions.toMode() & 0o022) != 0) {
-        std.debug.panic("rweb build refused: zig-pkg is group- or world-writable (mode 0o{o}); inspect it and run `chmod -R go-w zig-pkg`", .{root_stat.permissions.toMode() & 0o777});
+    const root_mode = root_stat.permissions.toMode();
+    if ((root_mode & 0o077) != 0) {
+        dir.setPermissions(io, .fromMode(0o700)) catch |err| {
+            std.debug.panic("rweb build refused: zig-pkg is mode 0o{o} and could not be locked to 0700 ({s}); inspect ownership and permissions", .{ root_mode & 0o777, @errorName(err) });
+        };
     }
     var walker = dir.walk(b.graph.arena) catch @panic("OOM");
     defer walker.deinit();
     while (walker.next(io) catch @panic("failed to walk zig-pkg")) |entry| {
         if (entry.kind == .sym_link) continue;
         const st = entry.dir.statFile(io, entry.basename, .{ .follow_symlinks = false }) catch continue;
+        if (st.kind == .sym_link) continue;
         const mode = st.permissions.toMode();
         if ((mode & 0o022) != 0) {
-            std.debug.panic("rweb build refused: zig-pkg/{s} is group- or world-writable (mode 0o{o}); inspect it and run `chmod -R go-w zig-pkg`", .{ entry.path, mode & 0o777 });
+            const cleaned: std.Io.File.Permissions = .fromMode(mode & ~@as(std.posix.mode_t, 0o022));
+            entry.dir.setFilePermissions(io, entry.basename, cleaned, .{ .follow_symlinks = false }) catch |err| switch (err) {
+                error.OperationUnsupported => entry.dir.setFilePermissions(io, entry.basename, cleaned, .{ .follow_symlinks = true }) catch |err2| {
+                    std.debug.panic("rweb build refused: zig-pkg/{s} is group- or world-writable (mode 0o{o}) and could not be repaired ({s})", .{ entry.path, mode & 0o777, @errorName(err2) });
+                },
+                else => std.debug.panic("rweb build refused: zig-pkg/{s} is group- or world-writable (mode 0o{o}) and could not be repaired ({s})", .{ entry.path, mode & 0o777, @errorName(err) }),
+            };
         }
     }
 }
