@@ -116,10 +116,12 @@ API revision 31):
     existing file) with Windows close-before-delete cleanup in `UploadPart.remove` and
     `sweepPartEntry`.
   - Quotes pasted upload paths safely with PowerShell single-quote escaping (`win_sec.powershellQuote`).
-- [ ] **Frontend file picker (`src/bridge/web/app.js`, `src/bridge/web/keys.js`, `tests/web/keys.test.mjs`):**
-  - Handle Windows paths (`C:\...`, drive roots `C:\`, backslash separators, `file:///C:/...` links)
-    in `joinPath`, `parentOf`, home-prefix shortening, up-button root disabling, and filter-box
-    path jumps, while preserving POSIX behavior on Linux/macOS. Add Node unit tests.
+- [x] **Frontend file picker (`src/bridge/web/app.js`, `src/bridge/web/keys.js`, `tests/web/keys.test.mjs`):**
+  - Added pure path helpers in `keys.js` (`isWinPath`, `isRootPath`, `joinPath`, `parentOf`,
+    `shortDirPath`, `shortPwd`, `isJumpPath`) wired into `app.js` for Windows paths (`C:\...`,
+    `C:/...`, drive roots `C:\`, `file:///C:/...` breadcrumb URIs, case-insensitive home-prefix
+    shortening with boundary checks, up-button root disabling, and filter-box drive-path jumps)
+    while preserving POSIX behavior. Verified with `zig build web-test` (48/48 passed).
 
 ### Phase W4 — Build, verification, security review & packaging
 

@@ -386,7 +386,73 @@
   function tokenModeFrom(wasTokenMode, mode) { return wasTokenMode === true || (!!mode && mode.auth === 'token'); }
   function tokenModeFromPath(pathname) { return /^\/s\/[A-Za-z0-9_-]+\//.test(String(pathname || '')); }
 
-  const api = {linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
+  // Cross-platform path helpers for the breadcrumb (`shortPwd`) and file picker (`joinPath`,
+  // `parentOf`, `isRootPath`, `shortDirPath`, `isJumpPath`). Handle POSIX `/...` and Windows
+  // `C:\...` / `C:/...` / `file:///C:/...` paths without changing POSIX behaviour.
+  function isWinPath(p) {
+    const s = String(p || '');
+    return /^[A-Za-z]:([\\/]|$)/.test(s) || s.includes('\\');
+  }
+  function isRootPath(dir) {
+    const s = String(dir || '');
+    return !s || s === '/' || /^[A-Za-z]:[\\/]?$/.test(s);
+  }
+  function joinPath(dir, name) {
+    const d = String(dir || ''), n = String(name || '');
+    if (!d || d === '/') return '/' + n;
+    if (isWinPath(d)) {
+      if (d.endsWith('\\') || d.endsWith('/')) return d + n;
+      return d + '\\' + n;
+    }
+    return d.endsWith('/') ? d + n : d + '/' + n;
+  }
+  function parentOf(dir) {
+    const d = String(dir || '');
+    if (isWinPath(d)) {
+      const m = d.match(/^([A-Za-z]:)/);
+      const drive = m ? m[1] + '\\' : '\\';
+      const trimmed = d.replace(/[\\/]+$/, '');
+      if (trimmed.length <= 2) return drive;
+      const i = Math.max(trimmed.lastIndexOf('\\'), trimmed.lastIndexOf('/'));
+      return i <= 2 ? drive : trimmed.slice(0, i);
+    }
+    const trimmed = d.length > 1 ? d.replace(/\/+$/, '') : d;
+    const i = trimmed.lastIndexOf('/');
+    return i <= 0 ? '/' : trimmed.slice(0, i);
+  }
+  function shortDirPath(dir, home) {
+    let p = String(dir || '');
+    const h = String(home || '').replace(/[\\/]+$/, '');
+    const win = isWinPath(p) || isWinPath(h);
+    const sep = win ? '\\' : '/';
+    if (h) {
+      const match = win ? p.toLowerCase().startsWith(h.toLowerCase()) : p.startsWith(h);
+      if (match && (p.length === h.length || p[h.length] === '/' || p[h.length] === '\\')) {
+        p = '~' + p.slice(h.length);
+      }
+    }
+    const parts = p.split(/[\\/]/).filter(Boolean);
+    if (parts.length > 4) return '\u2026' + sep + parts.slice(-3).join(sep);
+    return p;
+  }
+  function shortPwd(p) {
+    if (!p) return '';
+    let path = String(p).replace(/^file:\/\/[^/]*/, '');
+    try { path = decodeURIComponent(path); } catch {}
+    if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
+    const win = isWinPath(path);
+    const sep = win ? '\\' : '/';
+    if (win) path = path.replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+/i, '~');
+    else path = path.replace(/^\/(Users|home)\/[^/]+/, '~');
+    const parts = path.split(/[\\/]/).filter(Boolean);
+    return parts.length > 3 ? '\u2026' + sep + parts.slice(-2).join(sep) : path;
+  }
+  function isJumpPath(v) {
+    const s = String(v || '');
+    return s.startsWith('/') || s.startsWith('~') || /^[A-Za-z]:[\\/]/.test(s);
+  }
+
+  const api = {isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

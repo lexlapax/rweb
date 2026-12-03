@@ -609,14 +609,7 @@ function renderAll() { renderTree(); renderCrumb(); updateControls(); }
 
 // What the terminal reports about itself (title, folder, program, listening ports), shown dim under
 // the workspace name and as port chips by the tabs.
-function shortPath(p) {
-  if (!p) return '';
-  let path = p.replace(/^file:\/\/[^/]*/, '');
-  try { path = decodeURIComponent(path); } catch {}
-  path = path.replace(/^\/(Users|home)\/[^/]+/, '~');
-  const parts = path.split('/').filter(Boolean);
-  return parts.length > 3 ? '…/' + parts.slice(-2).join('/') : path;
-}
+function shortPath(p) { return K.shortPwd(p); }
 function renderInfo() {
   const i = state.current ? state.info : null, sub = $('crumb-sub'), ports = $('ports');
   sub.replaceChildren(); ports.replaceChildren();
@@ -1100,8 +1093,8 @@ function fmtSize(n) {
   if (n < 1073741824) return (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + ' MB';
   return (n / 1073741824).toFixed(1) + ' GB';
 }
-function joinPath(dir, name) { return dir === '/' || dir === '' ? '/' + name : dir + '/' + name; }
-function parentOf(dir) { const i = dir.lastIndexOf('/'); return i <= 0 ? '/' : dir.slice(0, i); }
+function joinPath(dir, name) { return K.joinPath(dir, name); }
+function parentOf(dir) { return K.parentOf(dir); }
 function xfNote(text) { $('xf-note').textContent = text || ''; }
 
 // The picker is for the terminal on screen when it was opened (`xf.view`): it lists and downloads
@@ -1120,8 +1113,8 @@ function listDir(path) { if (xfAsk({t: 'ls', path})) $('xf-list').setAttribute('
 
 function renderDir(m) {
   xf.dir = m.path || xf.dir; xf.home = m.home || xf.home; xf.entries = m.entries || [];
-  { let p = xf.home && xf.dir.startsWith(xf.home) ? '~' + xf.dir.slice(xf.home.length) : xf.dir; const parts = p.split('/'); if (parts.length > 4) p = '\u2026/' + parts.slice(-3).join('/'); $('xf-path').textContent = p; }
-  $('xf-up').disabled = xf.dir === '/' || !xf.dir;
+  $('xf-path').textContent = K.shortDirPath(xf.dir, xf.home);
+  $('xf-up').disabled = K.isRootPath(xf.dir);
   $('xf-list').setAttribute('aria-busy', 'false');
   xfNote(m.status === 'ok' ? (m.truncated ? 'A long folder: type in the filter to find the rest.' : '')
     : m.status === 'denied' ? 'That folder cannot be read.' : m.status === 'missing' ? 'That folder is not there.' : 'That is not a folder.');
@@ -1150,10 +1143,10 @@ $('xferdlg').addEventListener('click', e => { if (e.target === $('xferdlg')) $('
 $('xf-up').onclick = () => listDir(parentOf(xf.dir));
 $('xf-home').onclick = () => listDir('~');
 $('xf-filter').oninput = drawDir;
-// A path typed in the filter box (starting with / or ~) and Enter goes there.
+// A path typed in the filter box (starting with /, ~, or a Windows drive letter) and Enter goes there.
 $('xf-filter').onkeydown = e => {
   const v = $('xf-filter').value.trim();
-  if (e.key === 'Enter' && (v.startsWith('/') || v.startsWith('~'))) { e.preventDefault(); $('xf-filter').value = ''; listDir(v); }
+  if (e.key === 'Enter' && K.isJumpPath(v)) { e.preventDefault(); $('xf-filter').value = ''; listDir(v); }
 };
 $('xf-hidden').onchange = e => { xf.hidden = e.target.checked; LS.set('showHidden', xf.hidden); drawDir(); };
 

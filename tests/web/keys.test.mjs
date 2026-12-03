@@ -567,3 +567,55 @@ test("this rweb's version in the mode frame is a plain version, or nothing", () 
   for (const bad of ['', 'v0.3.1', '0.3', '0.3.1-dev', '0.3.1 ', '<i>0.3.1</i>', '00.3.1', 3, {}, []])
     assert.equal(K.pageVersion({t: 'mode', version: bad}), null);
 });
+
+test('file picker and breadcrumb paths handle both POSIX and Windows paths', () => {
+  // Root detection.
+  assert.equal(K.isRootPath('/'), true);
+  assert.equal(K.isRootPath(''), true);
+  assert.equal(K.isRootPath('C:\\'), true);
+  assert.equal(K.isRootPath('c:/'), true);
+  assert.equal(K.isRootPath('D:'), true);
+  assert.equal(K.isRootPath('/tmp'), false);
+  assert.equal(K.isRootPath('C:\\Users'), false);
+
+  // Joining.
+  assert.equal(K.joinPath('/', 'etc'), '/etc');
+  assert.equal(K.joinPath('/home/me', 'notes.txt'), '/home/me/notes.txt');
+  assert.equal(K.joinPath('/home/me/', 'notes.txt'), '/home/me/notes.txt');
+  assert.equal(K.joinPath('C:\\', 'Users'), 'C:\\Users');
+  assert.equal(K.joinPath('C:\\Users\\me', 'notes.txt'), 'C:\\Users\\me\\notes.txt');
+  assert.equal(K.joinPath('C:/Users/me/', 'notes.txt'), 'C:/Users/me/notes.txt');
+
+  // Parent directory.
+  assert.equal(K.parentOf('/'), '/');
+  assert.equal(K.parentOf('/home'), '/');
+  assert.equal(K.parentOf('/home/me/work'), '/home/me');
+  assert.equal(K.parentOf('C:\\'), 'C:\\');
+  assert.equal(K.parentOf('C:\\Users'), 'C:\\');
+  assert.equal(K.parentOf('C:\\Users\\me\\work'), 'C:\\Users\\me');
+  assert.equal(K.parentOf('D:/a/b/'), 'D:/a');
+
+  // Picker header shortening (boundary-safe home prefix, native separator).
+  assert.equal(K.shortDirPath('/home/me/a/b', '/home/me'), '~/a/b');
+  assert.equal(K.shortDirPath('/home/me2/a', '/home/me'), '/home/me2/a');
+  assert.equal(K.shortDirPath('/home/me/a/b/c/d', '/home/me'), '\u2026/b/c/d');
+  assert.equal(K.shortDirPath('C:\\Users\\me\\proj', 'C:\\Users\\me'), '~\\proj');
+  assert.equal(K.shortDirPath('c:\\users\\me\\proj', 'C:\\Users\\me'), '~\\proj');
+  assert.equal(K.shortDirPath('C:\\Users\\me2\\proj', 'C:\\Users\\me'), 'C:\\Users\\me2\\proj');
+  assert.equal(K.shortDirPath('C:\\Users\\me\\a\\b\\c\\d', 'C:\\Users\\me'), '\u2026\\b\\c\\d');
+
+  // Breadcrumb pwd shortening (including file:///C:/... URIs).
+  assert.equal(K.shortPwd('file://host/Users/me/work'), '~/work');
+  assert.equal(K.shortPwd('file://host/Users/me/a/b/c'), '\u2026/b/c');
+  assert.equal(K.shortPwd('file:///C:/Users/me/work'), '~/work');
+  assert.equal(K.shortPwd('C:\\Users\\me\\work'), '~\\work');
+  assert.equal(K.shortPwd('C:\\Users\\me\\a\\b\\c'), '\u2026\\b\\c');
+
+  // Filter-box path jumps.
+  assert.equal(K.isJumpPath('/etc'), true);
+  assert.equal(K.isJumpPath('~/Downloads'), true);
+  assert.equal(K.isJumpPath('C:\\Users\\me'), true);
+  assert.equal(K.isJumpPath('d:/projects'), true);
+  assert.equal(K.isJumpPath('notes.txt'), false);
+  assert.equal(K.isJumpPath('C:relative'), false);
+});

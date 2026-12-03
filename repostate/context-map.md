@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (Windows Phase W2 + W3 backend complete: `rweb.exe` builds for `x86_64-windows-gnu` and `rweb-bridge-test.exe` passed 233/260 (27 skipped, 0 failed) natively on Windows 11 against live Rex preview.27; next: Phase W3 frontend Windows file picker + Phase W4 native build/security review/packaging).
+Last updated: 2026-12-02 (Windows Phases W0–W3 complete: full Windows bridge + frontend Windows file picker paths verified; next: Phase W4 native Windows `zig build`, security review, live verification, and `.zip` dist packaging).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,20 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: Windows Phase W3 complete (frontend Windows paths)
+
+Completed Phase W3 on `wt/windows-native` ([docs/windows.md](../docs/windows.md)):
+- Added pure cross-platform path helpers in [src/bridge/web/keys.js](../src/bridge/web/keys.js)
+  (`isWinPath`, `isRootPath`, `joinPath`, `parentOf`, `shortDirPath`, `shortPwd`, `isJumpPath`) and
+  wired them into [src/bridge/web/app.js](../src/bridge/web/app.js) for the breadcrumb and file
+  picker (`C:\...`, `C:/...`, drive roots, `file:///C:/...` URIs, boundary-safe home shortening,
+  and filter-box drive-path jumps).
+- Added unit tests in [tests/web/keys.test.mjs](../tests/web/keys.test.mjs); `zig build web-test`
+  passed **48/48** (0 failed).
+- **Next:** Phase W4 — native `zig build` + `zig build test` on `windows-box`, Windows security
+  review doc, live browser run against Windows Rex, `.zip` release packaging (`build.zig`,
+  `tools/dist.sh`), and documentation updates (`README.md`, `docs/user-guide.md`, `CHANGELOG.md`).
 
 ## 2026-12-02: Windows Phase W2 complete (full bridge OS, NTFS security, Job Objects, AFD exclusive bind, CLI/doctor)
 
