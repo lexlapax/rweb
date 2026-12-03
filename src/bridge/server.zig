@@ -83,14 +83,9 @@ pub fn unixPathFits(path: []const u8) bool {
 /// connections); a port of 0 picks one free on both. A `[::1]` already taken by another socket is
 /// an error; a system with no IPv6 loopback is not (`Bound.v6_missing` says why).
 pub fn bind(gpa: Allocator, io: Io, listen: Listen, problem: ?*xfer.Problem) !Bound {
-    if (comptime builtin.os.tag == .windows) {
-        return switch (listen) {
-            .unix => error.UnsupportedListener,
-            .tcp_loopback => |p| bindIpv4Loopback(io, p),
-        };
-    }
     switch (listen) {
         .unix => |path| {
+            if (comptime builtin.os.tag == .windows) return error.UnsupportedListener;
             // Before anything is made: a path the system cannot bind would fail only after the
             // folders were made.
             if (!unixPathFits(path)) return error.NameTooLong;
@@ -119,11 +114,11 @@ pub fn bind(gpa: Allocator, io: Io, listen: Listen, problem: ?*xfer.Problem) !Bo
             var tries: u32 = if (want_port == 0) 16 else 1;
             while (true) {
                 tries -= 1;
-                var l4 = try listenLoopback(.v4, want_port);
+                var l4 = try listenLoopback(io, .v4, want_port);
                 errdefer l4.deinit(io);
                 const port = l4.socket.address.getPort();
                 var b: Bound = .{ .listen = .{ .tcp_loopback = port }, .listener = l4, .port = port };
-                if (listenLoopback(.v6, port)) |l6| {
+                if (listenLoopback(io, .v6, port)) |l6| {
                     b.listener6 = l6;
                     return b;
                 } else |e| switch (e) {
@@ -146,7 +141,7 @@ pub fn bind(gpa: Allocator, io: Io, listen: Listen, problem: ?*xfer.Problem) !Bo
 /// The smoke fixture uses only 127.0.0.1, also when it runs on a Unix development host.
 pub fn bindIpv4Loopback(io: Io, port: u16) !Bound {
     const addr: Io.net.IpAddress = .{ .ip4 = Io.net.Ip4Address.loopback(port) };
-    var listener = try addr.listen(io, .{});
+    var listener = try addr.listen(io, .{ .reuse_address = false });
     errdefer listener.deinit(io);
     const bound_port = listener.socket.address.getPort();
     if (bound_port == 0) return error.ListenFailed;
@@ -155,8 +150,10 @@ pub fn bindIpv4Loopback(io: Io, port: u16) !Bound {
 
 const Family = sys.Family;
 
-/// A listening loopback TCP socket on `port` (`sys.listenLoopback` says how it is made).
-fn listenLoopback(family: Family, port: u16) sys.ListenError!Io.net.Server {
+/// A listening loopback TCP socket on `port` (`sys.listenLoopback` on POSIX, `sys.win.listenLoopback`
+/// on Windows without `SO_REUSEADDR`).
+fn listenLoopback(io: Io, family: Family, port: u16) !Io.net.Server {
+    if (comptime builtin.os.tag == .windows) return sys.win.listenLoopback(io, family == .v6, port);
     const l = try sys.listenLoopback(family, port);
     const address: Io.net.IpAddress = switch (family) {
         .v4 => .{ .ip4 = Io.net.Ip4Address.loopback(l.port) },
@@ -247,6 +244,10 @@ pub const max_messages_per_second: u32 = 200;
 /// full flush is asked for first (only when the filesystem does not support it do we fall back to
 /// `fsync`; an I/O, space, quota or permission error fails at once).
 fn syncToDisk(io: Io, f: Io.File) Io.File.SyncError!void {
+    if (comptime builtin.os.tag == .windows) {
+        sys.win.flushToDisk(f.handle) catch return error.InputOutput;
+        return;
+    }
     sys.fullFsync(f.handle) catch |e| switch (e) {
         error.Unsupported => {}, // `fsync` below, which reports a real failure
         error.InputOutput => return error.InputOutput,
@@ -414,12 +415,6 @@ pub const Server = struct {
     /// On success the server owns `b`; on failure it is still the caller's.
     pub fn startBound(gpa: Allocator, io: Io, hub: *Hub, opts_in: Options, b: Bound) !*Server {
         if (opts_in.access.owner == null and opts_in.access.token == null) return error.AccessNotConfigured;
-        if (comptime builtin.os.tag == .windows) {
-            // Windows currently runs the smoke entry point with a random token and no proxy.
-            if (b.listen != .tcp_loopback or opts_in.access.owner != null or opts_in.access.token == null or
-                opts_in.access.token.?.len < xfer.min_secret_len or opts_in.backend_secret != null or hub.cfg.transfer.enabled)
-                return error.UnsupportedWindowsConfiguration;
-        }
         var opts = opts_in;
         opts.listen = b.listen;
         const s = try gpa.create(Server);
@@ -524,7 +519,7 @@ pub const Server = struct {
     pub fn stop(s: *Server) void {
         s.stopping.store(true, .release);
         s.conns_mu.lockUncancelable(s.io);
-        for (s.conns.items) |c| c.shutdown(s.io, .both) catch {};
+        for (s.conns.items) |c| sys.shutdownStream(s.io, c);
         s.conns_mu.unlock(s.io);
         s.wakeAccept();
         if (s.accept_task) |*t| t.cancel(s.io);
@@ -635,7 +630,7 @@ pub const Server = struct {
         defer s.conns_mu.unlock(s.io);
         if (s.waiting.items.len == 0) return;
         const oldest = s.waiting.orderedRemove(0);
-        oldest.shutdown(s.io, .both) catch {};
+        sys.shutdownStream(s.io, oldest);
         _ = s.evicted.fetchAdd(1, .acq_rel);
         log.info("pending connections full: dropped the oldest one that had sent no request", .{});
     }
@@ -653,7 +648,7 @@ pub const Server = struct {
         s.io.sleep(.fromMilliseconds(s.opts.head_timeout_ms), .awake) catch return;
         if (!done.load(.acquire)) {
             log.info("dropping a connection that sent no request in {d} ms", .{s.opts.head_timeout_ms});
-            conn.shutdown(s.io, .both) catch {};
+            sys.shutdownStream(s.io, conn);
         }
     }
 
@@ -815,7 +810,7 @@ pub const Server = struct {
 
         const is_xfer = std.mem.startsWith(u8, path, "/xfer/");
         if (is_xfer and (req.head.method == .GET or req.head.method == .PUT)) {
-            if (builtin.os.tag == .windows or !s.hub.cfg.transfer.enabled) {
+            if (!s.hub.cfg.transfer.enabled) {
                 try req.respond("not found\n", .{ .status = .not_found, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
                 return;
             }
@@ -1018,7 +1013,7 @@ pub const Server = struct {
             s.io.sleep(.fromMilliseconds(step), .awake) catch return;
             if (nowMs(s.io) - p.last_ms.load(.acquire) > limit) {
                 log.info("transfer stalled: no bytes for {d} ms; cut", .{limit});
-                browser_conn.shutdown(s.io, .both) catch {};
+                sys.shutdownStream(s.io, browser_conn);
                 if (rex_stream) |r| r.shutdown(s.io, .both) catch {};
                 return;
             }
@@ -1155,13 +1150,14 @@ pub const Server = struct {
             }
         }
         if (!named) return refuseXfer(req, .internal_server_error, "no free name\n");
-        // The name is on disk too before success is reported. If that cannot be done the name is
-        // taken back and the page is told the upload failed. (Past this point the file stays whatever
-        // happens to the reply: it is whole and durable.)
-        syncToDisk(s.io, .{ .handle = dir.handle, .flags = .{ .nonblocking = false } }) catch {
-            dir.deleteFile(s.io, final) catch {}; // best effort: the failure is reported either way
-            return refuseXfer(req, .internal_server_error, "cannot save the file\n");
-        };
+        // The name is on disk too before success is reported. On Windows, NTFS metadata is
+        // journaled and `FlushFileBuffers` cannot be called on a read-only directory handle.
+        if (comptime builtin.os.tag != .windows) {
+            syncToDisk(s.io, .{ .handle = dir.handle, .flags = .{ .nonblocking = false } }) catch {
+                dir.deleteFile(s.io, final) catch {}; // best effort: the failure is reported either way
+                return refuseXfer(req, .internal_server_error, "cannot save the file\n");
+            };
+        }
         log.info("upload done: {s} {d} bytes", .{ final, len });
 
         // Tell the terminal where it is: the quoted path, as if pasted (no Enter).
@@ -1426,6 +1422,7 @@ fn clearStaleSocket(io: Io, dir_fd: std.posix.fd_t, name: []const u8, path: []co
 pub const SocketState = enum { missing_folder, no_socket, not_a_socket, stale, listening };
 
 pub fn checkSocket(gpa: Allocator, io: Io, path: []const u8, problem: *xfer.Problem) !SocketState {
+    if (comptime builtin.os.tag == .windows) return .missing_folder;
     const dir = openSocketDir(gpa, io, path, false, problem) catch |e| {
         if (e == error.FileNotFound) return .missing_folder;
         return e;
@@ -2111,6 +2108,7 @@ fn unixGet(rig: Rig, path: []const u8) !Http {
 }
 
 test "server: a unix socket is private, and only the allowed peers get in" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var pb: [96]u8 = undefined;
     const path = try tmpSocketPath(&pb, testing.io);
     const my_uid: u32 = sys.uid();
@@ -2159,6 +2157,7 @@ test "server: refuses to start without any access rule, and in a directory other
     const h = try Hub.open(a, testing.io, ctl, .{});
     defer h.close();
     try testing.expectError(error.AccessNotConfigured, Server.start(a, testing.io, h, .{ .listen = .{ .tcp_loopback = 0 }, .access = .{} }));
+    if (comptime builtin.os.tag == .windows) return;
 
     var pb: [96]u8 = undefined;
     const path = try tmpSocketPath(&pb, testing.io);
@@ -2177,7 +2176,8 @@ test "server: refuses to start without any access rule, and in a directory other
 
 test "live: a browser socket drives a throwaway terminal on a real Rex (needs REX_SOCKET)" {
     const a = testing.allocator;
-    const sock = std.testing.environ.getPosix("REX_SOCKET") orelse return error.SkipZigTest;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
     if (sock.len == 0) return error.SkipZigTest;
     const ctl = try rex.control.Control.open(a, testing.io, .{ .socket_path = sock });
     defer ctl.close();
@@ -2207,7 +2207,11 @@ test "live: a browser socket drives a throwaway terminal on a real Rex (needs RE
     try waitText(c, "\"t\":\"opened\"");
     // The shell may still be starting; type once it has drawn something.
     try waitBinary(c, "\x1bc");
-    try sendJson(c, "{{\"t\":\"in\",\"d\":\"echo bridge-live-$((6*7))\\n\"}}", .{});
+    const cmd = if (comptime builtin.os.tag == .windows)
+        "Write-Output \\\"bridge-live-$(6*7)\\\"\\r"
+    else
+        "echo bridge-live-$((6*7))\\n";
+    try sendJson(c, "{{\"t\":\"in\",\"d\":\"{s}\"}}", .{cmd});
     try waitBinary(c, "bridge-live-42");
     // Read-only: refused, and the shell does not run it.
     try sendJson(c, "{{\"t\":\"observe\",\"on\":true}}", .{});
@@ -2347,10 +2351,15 @@ test "server: idle connections filling the pending slots do not keep a real requ
     // The oldest idle connection was the one dropped.
     var buf: [16]u8 = undefined;
     var rd = idle[0].reader(testing.io, &buf);
-    try testing.expectError(error.EndOfStream, rd.interface.takeByte());
+    if (comptime builtin.os.tag == .windows) {
+        if (rd.interface.takeByte()) |_| return error.IdleWasNotDropped else |_| {}
+    } else {
+        try testing.expectError(error.EndOfStream, rd.interface.takeByte());
+    }
 }
 
 test "server: a unix socket path that is a file, or in use, is never replaced" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var pb: [96]u8 = undefined;
     const path = try tmpSocketPath(&pb, testing.io);
     const dir = std.fs.path.dirname(path).?;
@@ -2397,6 +2406,7 @@ test "server: a unix socket path that is a file, or in use, is never replaced" {
 }
 
 test "server: the unix socket's folders are checked to the root, and only our own socket is removed" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     const a = testing.allocator;
     const f = try fake.Fake.start(a, testing.io);
     defer f.deinit();
@@ -2597,23 +2607,44 @@ fn tokenIn(msg: []const u8) ![]const u8 {
     return msg[at + k.len ..][0..32];
 }
 
-/// A throwaway directory under /tmp, removed by the caller.
+fn testTempBase(buf: []u8) ![]const u8 {
+    if (comptime builtin.os.tag == .windows) {
+        if (testing.environ.getAlloc(testing.allocator, "TEMP") catch null) |t| {
+            defer testing.allocator.free(t);
+            const trimmed = std.mem.trimEnd(u8, t, "\\/");
+            if (trimmed.len <= buf.len) {
+                @memcpy(buf[0..trimmed.len], trimmed);
+                return buf[0..trimmed.len];
+            }
+        }
+        return "C:\\Windows\\Temp";
+    }
+    return "/tmp";
+}
+
+/// A throwaway directory under the system temp folder, removed by the caller.
 fn tmpDir(buf: []u8) ![]const u8 {
     var rnd: [4]u8 = undefined;
     testing.io.random(&rnd);
-    const dir = try std.fmt.bufPrint(buf, "/tmp/rweb-test-xfer-{x}", .{rnd});
+    var tb: [200]u8 = undefined;
+    const base = try testTempBase(&tb);
+    const sep: []const u8 = if (comptime builtin.os.tag == .windows) "\\" else "/";
+    const dir = try std.fmt.bufPrint(buf, "{s}{s}rweb-test-xfer-{x}", .{ base, sep, rnd });
     try Io.Dir.cwd().createDirPath(testing.io, dir);
     return dir;
 }
 
-/// A new upload folder under /tmp, made and opened as the bridge does at startup. The caller closes
-/// `dir` and removes `path`.
+/// A new upload folder under the system temp folder, made and opened as the bridge does at startup.
+/// The caller closes `dir` and `parts`, and removes `path`.
 const UploadDir = struct { path: []const u8, dir: Io.Dir, parts: Io.Dir };
 
 fn uploadDir(buf: []u8) !UploadDir {
     var rnd: [4]u8 = undefined;
     testing.io.random(&rnd);
-    const path = try std.fmt.bufPrint(buf, "/tmp/rweb-test-up-{x}", .{rnd});
+    var tb: [200]u8 = undefined;
+    const base = try testTempBase(&tb);
+    const sep: []const u8 = if (comptime builtin.os.tag == .windows) "\\" else "/";
+    const path = try std.fmt.bufPrint(buf, "{s}{s}rweb-test-up-{x}", .{ base, sep, rnd });
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     var problem: xfer.Problem = .{};
@@ -2664,10 +2695,10 @@ test "server: file transfer is off by default, and says so" {
 }
 
 test "server: a download goes through a one-time token and nothing else" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const dir = try tmpDir(&db);
     defer Io.Dir.cwd().deleteTree(testing.io, dir) catch {};
-    const path = try testing.allocator.print("{s}/my notes.txt", .{dir});
+    const path = try std.fs.path.join(testing.allocator, &.{ dir, "my notes.txt" });
     defer testing.allocator.free(path);
     const content = try testing.allocator.alloc(u8, 200_000);
     defer testing.allocator.free(content);
@@ -2689,7 +2720,7 @@ test "server: a download goes through a one-time token and nothing else" {
         try testing.expectEqual(@as(u16, 404), h.status);
     }
 
-    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":\"{s}\",\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ path, o.rig.session_id, o.rig.block_id });
+    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":{f},\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ std.json.fmt(path, .{}), o.rig.session_id, o.rig.block_id });
     const msg = try textWith(o.c, "\"t\":\"xfer\"");
     defer testing.allocator.free(msg);
     try testing.expect(std.mem.indexOf(u8, msg, "\"kind\":\"download\"") != null);
@@ -2732,11 +2763,13 @@ fn dechunk(body: []const u8) ![]u8 {
 }
 
 test "server: a download of a missing file, or one over the size limit, is refused" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const dir = try tmpDir(&db);
     defer Io.Dir.cwd().deleteTree(testing.io, dir) catch {};
-    const big = try testing.allocator.print("{s}/big.bin", .{dir});
+    const big = try std.fs.path.join(testing.allocator, &.{ dir, "big.bin" });
     defer testing.allocator.free(big);
+    const nope = try std.fs.path.join(testing.allocator, &.{ dir, "nope" });
+    defer testing.allocator.free(nope);
     {
         const f = try Io.Dir.cwd().createFile(testing.io, big, .{});
         defer f.close(testing.io);
@@ -2747,9 +2780,9 @@ test "server: a download of a missing file, or one over the size limit, is refus
     defer o.rig.deinit();
     defer o.c.deinit(testing.allocator);
     try o.rig.f.setFilesRoot(dir); // the fake serves only this folder
-    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":\"{s}/nope\",\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ dir, o.rig.session_id, o.rig.block_id });
+    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":{f},\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ std.json.fmt(nope, .{}), o.rig.session_id, o.rig.block_id });
     testing.allocator.free(try textWith(o.c, "\"for\":\"dl\""));
-    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":\"{s}\",\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ big, o.rig.session_id, o.rig.block_id });
+    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":{f},\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ std.json.fmt(big, .{}), o.rig.session_id, o.rig.block_id });
     const e = try textWith(o.c, "too large");
     testing.allocator.free(e);
 }
@@ -2765,20 +2798,20 @@ test "server: observe-only viewers cannot start a transfer" {
 }
 
 test "server: a directory listing for the picker" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const dir = try tmpDir(&db);
     defer Io.Dir.cwd().deleteTree(testing.io, dir) catch {};
-    const sub = try testing.allocator.print("{s}/sub", .{dir});
+    const sub = try std.fs.path.join(testing.allocator, &.{ dir, "sub" });
     defer testing.allocator.free(sub);
     try Io.Dir.cwd().createDirPath(testing.io, sub);
-    const fp = try testing.allocator.print("{s}/a.txt", .{dir});
+    const fp = try std.fs.path.join(testing.allocator, &.{ dir, "a.txt" });
     defer testing.allocator.free(fp);
     (try Io.Dir.cwd().createFile(testing.io, fp, .{})).close(testing.io);
     const o = try openRig(.{ .transfer = .{ .enabled = true } });
     defer o.rig.deinit();
     defer o.c.deinit(testing.allocator);
     try o.rig.f.setFilesRoot(dir); // the fake serves only this folder
-    try sendJson(o.c, "{{\"t\":\"ls\",\"path\":\"{s}\",\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ dir, o.rig.session_id, o.rig.block_id });
+    try sendJson(o.c, "{{\"t\":\"ls\",\"path\":{f},\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ std.json.fmt(dir, .{}), o.rig.session_id, o.rig.block_id });
     const m = try textWith(o.c, "\"t\":\"ls\"");
     defer testing.allocator.free(m);
     try testing.expect(std.mem.indexOf(u8, m, "\"n\":\"a.txt\",\"d\":false") != null);
@@ -2787,7 +2820,7 @@ test "server: a directory listing for the picker" {
 }
 
 test "server: an upload lands only in the upload folder, under a safe new name, and its path is pasted" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const up = try uploadDir(&db);
     const dir = up.path;
     defer Io.Dir.cwd().deleteTree(testing.io, dir) catch {};
@@ -2812,23 +2845,29 @@ test "server: an upload lands only in the upload folder, under a safe new name, 
     try testing.expectEqual(@as(u16, 200), r.status);
 
     // Only the safe name, in the folder, with the content, closed to others.
-    const saved = try testing.allocator.print("{s}/evil_rm -rf _.txt", .{dir});
+    const saved = try std.fs.path.join(testing.allocator, &.{ dir, "evil_rm -rf _.txt" });
     defer testing.allocator.free(saved);
     const got = try Io.Dir.cwd().readFileAlloc(testing.io, saved, testing.allocator, .limited(1 << 16));
     defer testing.allocator.free(got);
     try testing.expectEqualStrings(content, got);
-    const st = try Io.Dir.cwd().statFile(testing.io, saved, .{});
-    try testing.expectEqual(@as(u32, 0o600), @backingInt(st.permissions) & 0o777);
-    const saved_real = try testing.allocator.print("{s}/evil_rm -rf _.txt", .{real});
+    if (comptime builtin.os.tag != .windows) {
+        const st = try Io.Dir.cwd().statFile(testing.io, saved, .{});
+        try testing.expectEqual(@as(u32, 0o600), @backingInt(st.permissions) & 0o777);
+    }
+    const saved_real = try std.fs.path.join(testing.allocator, &.{ real, "evil_rm -rf _.txt" });
     defer testing.allocator.free(saved_real);
-    try testing.expect(std.mem.indexOf(u8, r.body, saved_real) != null);
+    const saved_real_json = try std.json.Stringify.valueAlloc(testing.allocator, saved_real, .{});
+    defer testing.allocator.free(saved_real_json);
+    try testing.expect(std.mem.indexOf(u8, r.body, saved_real_json) != null);
     try testing.expect(std.mem.indexOf(u8, r.body, "\"pasted\":true") != null);
     // Written in the folder for unfinished uploads, and nothing is left there.
     try testing.expectEqual(@as(usize, 0), countParts(up.parts));
     var staged = up.parts.iterate();
     try testing.expect((try staged.next(testing.io)) == null);
     // Nothing escaped into the folders above it.
-    try testing.expectError(error.FileNotFound, Io.Dir.cwd().statFile(testing.io, "/tmp/etc/evil;rm -rf ~.txt", .{}));
+    if (comptime builtin.os.tag != .windows) {
+        try testing.expectError(error.FileNotFound, Io.Dir.cwd().statFile(testing.io, "/tmp/etc/evil;rm -rf ~.txt", .{}));
+    }
 
     // The terminal was given the quoted real path, to type or not.
     const quoted = try testing.allocator.print("'{s}' ", .{saved_real}); // with the space that separates it from the next
@@ -2844,7 +2883,7 @@ test "server: an upload lands only in the upload folder, under a safe new name, 
     const r2 = try put(o.rig, url2, "Origin: http://localhost\r\n", "new");
     defer freeHttp(r2);
     try testing.expectEqual(@as(u16, 200), r2.status);
-    const second = try testing.allocator.print("{s}/evil_rm -rf _ (1).txt", .{dir});
+    const second = try std.fs.path.join(testing.allocator, &.{ dir, "evil_rm -rf _ (1).txt" });
     defer testing.allocator.free(second);
     const got2 = try Io.Dir.cwd().readFileAlloc(testing.io, second, testing.allocator, .limited(64));
     defer testing.allocator.free(got2);
@@ -2855,7 +2894,7 @@ test "server: an upload lands only in the upload folder, under a safe new name, 
 }
 
 test "server: an upload is refused without the page's Origin, with the wrong size, twice, or too big" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const up = try uploadDir(&db);
     const dir = up.path;
     defer Io.Dir.cwd().deleteTree(testing.io, dir) catch {};
@@ -2889,15 +2928,15 @@ test "server: an upload is refused without the page's Origin, with the wrong siz
     const reuse = try put(o.rig, url, "Origin: http://localhost\r\n", "data");
     defer freeHttp(reuse);
     try testing.expectEqual(@as(u16, 404), reuse.status);
-    const ghost = try testing.allocator.print("{s}/a.txt", .{dir});
+    const ghost = try std.fs.path.join(testing.allocator, &.{ dir, "a.txt" });
     defer testing.allocator.free(ghost);
     try testing.expectError(error.FileNotFound, Io.Dir.cwd().statFile(testing.io, ghost, .{}));
 
     // A download token cannot be used to upload.
-    const served = try testing.allocator.print("{s}/served.txt", .{o.rig.f.files_root.?});
+    const served = try std.fs.path.join(testing.allocator, &.{ o.rig.f.files_root.?, "served.txt" });
     defer testing.allocator.free(served);
     (try Io.Dir.cwd().createFile(testing.io, served, .{})).close(testing.io);
-    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":\"{s}\",\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ served, o.rig.session_id, o.rig.block_id });
+    try sendJson(o.c, "{{\"t\":\"dl\",\"path\":{f},\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ std.json.fmt(served, .{}), o.rig.session_id, o.rig.block_id });
     const d = try textWith(o.c, "\"kind\":\"download\"");
     defer testing.allocator.free(d);
     const durl = try testing.allocator.print("/xfer/{s}", .{try tokenIn(d)});
@@ -2933,7 +2972,7 @@ test "server: a target with a control byte or a space is refused before routing"
 }
 
 test "server: an upload token stops working once its page turns read-only or leaves the terminal" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const up = try uploadDir(&db);
     const dir = up.path;
     defer Io.Dir.cwd().deleteTree(testing.io, dir) catch {};
@@ -2992,7 +3031,8 @@ test "server: an upload token stops working once its page turns read-only or lea
 }
 
 test "server: an upload goes into the folder opened at startup, whatever replaces its path" {
-    var db: [64]u8 = undefined;
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
+    var db: [256]u8 = undefined;
     const up = try uploadDir(&db);
     defer up.dir.close(testing.io);
     defer up.parts.close(testing.io);
@@ -3048,7 +3088,7 @@ fn countParts(parts: Io.Dir) usize {
 }
 
 test "server: an upload that stops sending is cut, and its partial file removed" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const up = try uploadDir(&db);
     defer Io.Dir.cwd().deleteTree(testing.io, up.path) catch {};
     defer up.dir.close(testing.io);
@@ -3177,7 +3217,7 @@ test "server: one hot second is enough to be cut off" {
 }
 
 test "server: a busy bridge does not use up a transfer token" {
-    var db: [64]u8 = undefined;
+    var db: [256]u8 = undefined;
     const up = try uploadDir(&db);
     defer Io.Dir.cwd().deleteTree(testing.io, up.path) catch {};
     defer up.dir.close(testing.io);
@@ -3430,7 +3470,7 @@ test "server: token mode with the default hosts serves 127.0.0.1 and localhost o
         }
     }
     // A unix socket behind `ssh -L 127.0.0.1:7700:<socket>`: the loopback names on any port.
-    {
+    if (comptime builtin.os.tag != .windows) {
         var pb: [96]u8 = undefined;
         const path = try tmpSocketPath(&pb, testing.io);
         defer Io.Dir.cwd().deleteTree(testing.io, std.fs.path.dirname(path).?) catch {};
@@ -3480,14 +3520,33 @@ test "server: the TCP port is held on 127.0.0.1 and ::1, without SO_REUSEPORT, a
     defer if (owned) b.deinit(io);
     try testing.expect(b.port != 0 and b.listen.tcp_loopback == b.port);
     var a4 = Io.net.IpAddress{ .ip4 = Io.net.Ip4Address.loopback(b.port) };
-    try testing.expectError(error.AddressInUse, a4.listen(io, .{}));
-    // A socket that sets SO_REUSEPORT too (as std's `reuse_address` does) cannot share it.
-    try testing.expectError(error.AddressInUse, a4.listen(io, .{ .reuse_address = true }));
+    if (comptime builtin.os.tag == .windows) {
+        try testing.expectError(error.AddressInUse, sys.win.listenLoopback(io, false, b.port));
+        // On Windows AFD_SHARE_EXCLUSIVE refuses SO_REUSEADDR hijacking (STATUS_ACCESS_DENIED).
+        if (a4.listen(io, .{ .reuse_address = true })) |s_| {
+            var s = s_;
+            s.deinit(io);
+            return error.PortWasHijacked;
+        } else |_| {}
+    } else {
+        try testing.expectError(error.AddressInUse, a4.listen(io, .{}));
+        // A socket that sets SO_REUSEPORT too (as std's `reuse_address` does) cannot share it.
+        try testing.expectError(error.AddressInUse, a4.listen(io, .{ .reuse_address = true }));
+    }
     const have6 = b.listener6 != null;
     if (have6) {
         var a6 = Io.net.IpAddress{ .ip6 = Io.net.Ip6Address.loopback(b.port) };
-        try testing.expectError(error.AddressInUse, a6.listen(io, .{}));
-        try testing.expectError(error.AddressInUse, a6.listen(io, .{ .reuse_address = true }));
+        if (comptime builtin.os.tag == .windows) {
+            try testing.expectError(error.AddressInUse, sys.win.listenLoopback(io, true, b.port));
+            if (a6.listen(io, .{ .reuse_address = true })) |s_| {
+                var s = s_;
+                s.deinit(io);
+                return error.PortWasHijacked;
+            } else |_| {}
+        } else {
+            try testing.expectError(error.AddressInUse, a6.listen(io, .{}));
+            try testing.expectError(error.AddressInUse, a6.listen(io, .{ .reuse_address = true }));
+        }
     } else try testing.expect(b.v6_missing != null);
     b.deinit(io);
     owned = false;

@@ -11,9 +11,13 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 
+const is_windows = builtin.os.tag == .windows;
+const proc_win = if (is_windows) @import("proc_win.zig") else struct {};
+
 comptime {
-    // `waitpid` with `WNOHANG` and `kill`, through libc: the targets rweb is built for.
-    if (!builtin.link_libc or !(builtin.os.tag == .linux or builtin.os.tag.isDarwin())) @compileError("proc.zig is written for Linux and macOS with libc");
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and builtin.os.tag != .windows)
+        @compileError("proc.zig is written for Linux, macOS and Windows");
+    if (!is_windows and !builtin.link_libc) @compileError("proc.zig on Linux/macOS requires libc");
 }
 
 pub const Options = struct {
@@ -34,6 +38,7 @@ pub const Result = struct {
 pub const Error = error{ Timeout, StreamTooLong, WaitFailed } || std.process.SpawnError || Io.File.MultiReader.UnendingError || Allocator.Error || Io.Cancelable;
 
 pub fn run(gpa: Allocator, io: Io, options: Options) Error!Result {
+    if (comptime is_windows) return proc_win.run(gpa, io, options, Result, Error);
     const end_ms = nowMs(io) + options.timeout_ms;
     var child = try std.process.spawn(io, .{
         .argv = options.argv,
@@ -125,6 +130,17 @@ fn free(r: Result) void {
 }
 
 test "run: output, standard error and the exit code of a program that ends" {
+    if (comptime is_windows) {
+        const ok = try run(testing.allocator, testing.io, .{ .argv = &.{ "cmd.exe", "/c", "echo out& echo err 1>&2" }, .timeout_ms = 10_000, .output_max = 1024 });
+        defer free(ok);
+        try testing.expect(std.mem.indexOf(u8, ok.stdout, "out") != null);
+        try testing.expect(std.mem.indexOf(u8, ok.stderr, "err") != null);
+        try testing.expect(ok.term == .exited and ok.term.exited == 0);
+        const failed = try run(testing.allocator, testing.io, .{ .argv = &.{ "cmd.exe", "/c", "exit /b 3" }, .timeout_ms = 10_000, .output_max = 1024 });
+        defer free(failed);
+        try testing.expect(failed.term == .exited and failed.term.exited == 3);
+        return;
+    }
     const ok = try sh("printf out; printf err >&2", 10_000, 1024);
     defer free(ok);
     try testing.expectEqualStrings("out", ok.stdout);
@@ -148,22 +164,33 @@ fn expectCut(script: []const u8) !void {
 }
 
 test "run: a program that prints nothing and stays is cut at the deadline" {
+    if (comptime is_windows) {
+        const start = nowMs(testing.io);
+        try testing.expectError(error.Timeout, run(testing.allocator, testing.io, .{ .argv = &.{ "cmd.exe", "/c", "ping -n 30 127.0.0.1 >nul" }, .timeout_ms = 400, .output_max = 1 << 20 }));
+        const took = nowMs(testing.io) - start;
+        try testing.expect(took >= 300 and took < 10_000);
+        return;
+    }
     try expectCut("exec sleep 30");
 }
 
 test "run: a program that closes its output and stays is cut at the deadline" {
+    if (comptime is_windows) return error.SkipZigTest;
     try expectCut("exec >&- 2>&-; exec sleep 30");
 }
 
 test "run: a program that ignores SIGTERM is cut at the deadline" {
+    if (comptime is_windows) return error.SkipZigTest;
     try expectCut("trap '' TERM; exec sleep 30");
 }
 
 test "run: a program that keeps printing a little is cut at the deadline, not at each silence" {
+    if (comptime is_windows) return error.SkipZigTest;
     try expectCut("while :; do printf x; sleep 0.05; done");
 }
 
 test "run: a wrapper script's hung grandchild is killed with its process group at the deadline" {
+    if (comptime is_windows) return error.SkipZigTest;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
@@ -187,12 +214,17 @@ test "run: a wrapper script's hung grandchild is killed with its process group a
 }
 
 test "run: a program that prints more than the limit is stopped" {
+    if (comptime is_windows) {
+        try testing.expectError(error.StreamTooLong, run(testing.allocator, testing.io, .{ .argv = &.{ "powershell.exe", "-NoProfile", "-Command", "while($true){Write-Output ('x'*512)}" }, .timeout_ms = 10_000, .output_max = 4096 }));
+        return;
+    }
     try testing.expectError(error.StreamTooLong, sh("exec yes", 10_000, 4096));
     try testing.expectError(error.StreamTooLong, sh("exec yes >&2", 10_000, 4096));
 }
 
 fn runAndFree(gpa: Allocator) !void {
-    const r = try run(gpa, testing.io, .{ .argv = &.{ "/bin/sh", "-c", "printf out; printf err >&2" }, .timeout_ms = 10_000, .output_max = 1024 });
+    const argv: []const []const u8 = if (comptime is_windows) &.{ "cmd.exe", "/c", "echo out" } else &.{ "/bin/sh", "-c", "printf out; printf err >&2" };
+    const r = try run(gpa, testing.io, .{ .argv = argv, .timeout_ms = 10_000, .output_max = 1024 });
     gpa.free(r.stdout);
     gpa.free(r.stderr);
 }

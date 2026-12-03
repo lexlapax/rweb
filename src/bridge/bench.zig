@@ -33,6 +33,7 @@ fn nowNs(io: Io) i96 {
 const Usage = struct { cpu_us: i64, maxrss_kib: i64, minflt: i64 };
 
 fn usage() Usage {
+    if (comptime builtin.os.tag == .windows) return .{ .cpu_us = 0, .maxrss_kib = 0, .minflt = 0 };
     const r = std.posix.getrusage(0); // RUSAGE_SELF
     const cpu = (@as(i64, r.utime.sec) + @as(i64, r.stime.sec)) * 1_000_000 + @as(i64, r.utime.usec) + @as(i64, r.stime.usec);
     // macOS reports bytes, Linux kibibytes.
@@ -142,8 +143,10 @@ fn outputPhase(io: Io, f: *fake.Fake, viewers: []const Browser, bid: []const u8,
 }
 
 test "bench: output, viewers and keystrokes through the bridge (only with RWEB_BENCH)" {
-    if (testing.environ.getPosix("RWEB_BENCH") == null) return error.SkipZigTest;
-    const which = testing.environ.getPosix("RWEB_BENCH_ALLOC") orelse "safe";
+    if (!testing.environ.containsUnemptyConstant("RWEB_BENCH")) return error.SkipZigTest;
+    const which_alloc = testing.environ.getAlloc(testing.allocator, "RWEB_BENCH_ALLOC") catch null;
+    defer if (which_alloc) |w| testing.allocator.free(w);
+    const which = which_alloc orelse "safe";
     const io = testing.io;
 
     var safe_state: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
@@ -160,7 +163,7 @@ test "bench: output, viewers and keystrokes through the bridge (only with RWEB_B
     // prints the busiest call sites of the output and keystroke phases (slow: a stack per allocation).
     var counting: rex.counting.Counting = .{ .child = chosen };
     const gpa = counting.allocator();
-    const sites = testing.environ.getPosix("RWEB_BENCH_SITES") != null;
+    const sites = testing.environ.containsUnemptyConstant("RWEB_BENCH_SITES");
     cnt = &counting;
 
     const f = try fake.Fake.start(std.heap.smp_allocator, io);
@@ -182,7 +185,9 @@ test "bench: output, viewers and keystrokes through the bridge (only with RWEB_B
     defer srv.stop();
 
     std.debug.print("bench allocator {s} ({s}, {s})\n", .{ which, @tagName(builtin.mode), @tagName(builtin.os.tag) });
-    const output_mib: usize = if (testing.environ.getPosix("RWEB_BENCH_MIB")) |v| try std.fmt.parseInt(usize, v, 10) else default_output_mib;
+    const mib_alloc = testing.environ.getAlloc(testing.allocator, "RWEB_BENCH_MIB") catch null;
+    defer if (mib_alloc) |m| testing.allocator.free(m);
+    const output_mib: usize = if (mib_alloc) |v| try std.fmt.parseInt(usize, v, 10) else default_output_mib;
     const start = usage();
 
     // One viewer, then three.

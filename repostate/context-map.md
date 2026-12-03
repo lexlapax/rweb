@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-02 (Windows Phases W0 and W1 complete: smoke test 2/2 and `src/rex/` 137/139 passed natively on Windows 11 against live Rex preview.27 over named pipes; next: Phase W2 bridge OS & security layer).
+Last updated: 2026-12-02 (Windows Phase W2 + W3 backend complete: `rweb.exe` builds for `x86_64-windows-gnu` and `rweb-bridge-test.exe` passed 233/260 (27 skipped, 0 failed) natively on Windows 11 against live Rex preview.27; next: Phase W3 frontend Windows file picker + Phase W4 native build/security review/packaging).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,35 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-02: Windows Phase W2 complete (full bridge OS, NTFS security, Job Objects, AFD exclusive bind, CLI/doctor)
+
+Completed Phase W2 and the backend half of Phase W3 on `wt/windows-native` ([docs/windows.md](../docs/windows.md)):
+- Added comptime-dispatched Windows bridge modules:
+  - [src/bridge/sys_win.zig](../src/bridge/sys_win.zig): native AFD loopback TCP listener using
+    `AFD_SHARE_EXCLUSIVE` (`SO_EXCLUSIVEADDRUSE`, preventing `SO_REUSEADDR` port hijacking),
+    `AFD_ABORTIVE_DISCONNECT` for waking blocked readers cleanly without hitting Zig `Io.Threaded`'s
+    `STATUS_CANCELLED` panic, `SetConsoleCtrlHandler`, `GetUserNameW`, `GetComputerNameExW`,
+    `FlushFileBuffers`, `GetFinalPathNameByHandleW`, and `CreateHardLinkW`.
+  - [src/bridge/proc_win.zig](../src/bridge/proc_win.zig): Windows Job Object
+    (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) subprocess runner with concurrent pipe readers, deadline
+    watchdog, and output-cap cutoff.
+  - [src/bridge/win_sec.zig](../src/bridge/win_sec.zig): NTFS fixed-drive, no-reparse-point walk,
+    `GetSecurityInfo` owner SID & DACL verification, protected SDDL (`D:P(...)`) creation for
+    secrets/upload folders, reserved Windows device-name checks, and PowerShell single-quote escaping.
+- Wired Windows layouts and checks across `sys.zig`, `proc.zig`, `xfer.zig`, `cli.zig`, `layout.zig`,
+  `server.zig`, `main.zig`, `doctor.zig`, `hub.zig`, `bench.zig`, and `build.zig` (`bridge-test-bin`).
+- Verified natively on `windows-box` (Windows 11 x64, Rex `0.1.0-preview.27` API revision 31,
+  Tailscale `1.104.2`, `ReleaseSafe`):
+  - `rweb.exe --version`, `rweb.exe doctor tailscale`, `rweb.exe doctor ssh`: Rex named pipe ok
+    (API 24), Tailscale ok, HTTPS certs ok, PowerShell Serve & SSH tunnel next steps printed cleanly.
+  - `rweb-bridge-test.exe` (`REX_SOCKET=\\.\pipe\rex-<SID>`): **233 passed, 27 skipped, 0 failed**
+    (live PowerShell browser round trip, dual-stack `AFD_SHARE_EXCLUSIVE` hijack test, downloads,
+    uploads, idle eviction, silent browser drop, Job Object limits, NTFS security tests).
+- Verified macOS `ReleaseSafe` full test suite (`zig fmt --check` + `zig build test -Doptimize=ReleaseSafe`).
+- **Next:** Phase W3 frontend Windows paths (`app.js`, `keys.js`, `tests/web/keys.test.mjs`), then
+  Phase W4 (native Windows `zig build`, Windows security review doc, live Serve run, `.zip` dist
+  packaging & docs).
 
 ## 2026-12-02: Windows Phases W0 & W1 complete (named-pipe Rex client)
 

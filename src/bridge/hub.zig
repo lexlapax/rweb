@@ -3204,7 +3204,7 @@ fn fitBehindSlowListing(hs: Harness, a: *Viewer, b: *Viewer) !i64 {
 }
 
 test "hub: measure: opening, a block closing, and a fit behind a slow listing (only with RWEB_MEASURE)" {
-    if (testing.environ.getPosix("RWEB_MEASURE") == null) return error.SkipZigTest;
+    if (!testing.environ.containsUnemptyConstant("RWEB_MEASURE")) return error.SkipZigTest;
     const hs = try Harness.init(.{ .transfer = .{ .enabled = true } });
     defer hs.deinit();
     const rounds = 20;

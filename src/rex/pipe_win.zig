@@ -112,6 +112,8 @@ const win = if (builtin.os.tag == .windows) struct {
         std.debug.assert(@sizeOf(TOKEN_USER) == 16 and @offsetOf(SID_AND_ATTRIBUTES, "Sid") == 0);
     }
 
+    extern "kernel32" fn WaitForSingleObject(hHandle: HANDLE, dwMilliseconds: DWORD) callconv(.winapi) DWORD;
+
     extern "kernel32" fn CreateFileW(
         lpFileName: LPCWSTR,
         dwDesiredAccess: DWORD,
@@ -432,6 +434,33 @@ pub const Pipe = struct {
         }
     };
 };
+
+/// Abortively disconnect a Windows AFD socket so pending receives wake cleanly with
+/// `STATUS_LOCAL_DISCONNECT` (not `STATUS_CANCELLED`, which `Io.Threaded` treats as unreachable).
+pub fn abortAfdSocket(handle: if (builtin.os.tag == .windows) std.os.windows.HANDLE else *anyopaque) void {
+    if (comptime builtin.os.tag != .windows) return;
+    const windows = std.os.windows;
+    const ev = win.CreateEventW(null, .TRUE, .FALSE, null) orelse return;
+    defer _ = win.CloseHandle(ev);
+    const info: windows.AFD.PARTIAL_DISCONNECT_INFO = .{
+        .DisconnectMode = .{ .SEND = true, .RECEIVE = true, .ABORTIVE = true },
+        .Timeout = -1,
+    };
+    var iosb: windows.IO_STATUS_BLOCK = undefined;
+    const status = windows.ntdll.NtDeviceIoControlFile(
+        handle,
+        ev,
+        null,
+        null,
+        &iosb,
+        windows.IOCTL.AFD.PARTIAL_DISCONNECT,
+        &info,
+        @sizeOf(windows.AFD.PARTIAL_DISCONNECT_INFO),
+        null,
+        0,
+    );
+    if (status == .PENDING) _ = win.WaitForSingleObject(ev, win.INFINITE);
+}
 
 /// Connect to a local Windows Named Pipe (`\\.\pipe\...`), passing `SECURITY_IDENTIFICATION` so
 /// Rex can verify our SID, and verify the server process's SID matches ours before returning.

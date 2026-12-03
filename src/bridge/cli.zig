@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const access = @import("access.zig");
 const layout = @import("layout.zig");
+const win_sec = @import("win_sec.zig");
 
 pub const short_usage =
     \\rweb shows your Rex terminals in a web browser.
@@ -185,6 +186,8 @@ pub const Error = error{
     NoHome,
     /// `rweb tailscale --port` on Linux, where the layout is a unix socket.
     PortNeedsMac,
+    /// `--listen-unix` on Windows, which uses loopback TCP instead.
+    UnixListenerUnsupported,
     /// A unix socket path longer than the system takes (`Diag.arg` is the path).
     SocketPathTooLong,
 } || Allocator.Error;
@@ -201,11 +204,11 @@ pub fn explain(e: Error) []const u8 {
         error.BadNumber => "takes a number, and this one is out of range",
         error.MissingValue => "needs a value after it",
         error.UnknownOption => "this is not an option rweb knows",
-        error.NeedBackendSecret => "an owner rule on a TCP port needs --backend-secret-file PATH: without it any program on this machine can send your Tailscale identity. `rweb tailscale` sets this up on macOS",
+        error.NeedBackendSecret => "an owner rule on a TCP port needs --backend-secret-file PATH: without it any program on this machine can send your Tailscale identity. `rweb tailscale` sets this up on macOS and Windows",
         error.BadAddress => "takes an IP address (this node's Tailscale address, from `tailscale ip`)",
         error.NeedAllowHost => "--owner needs --allow-host NAME (this node's DNS name, repeatable): without it a page on any host name, a rebound DNS name included, reaches the bridge with the owner's identity. --owner-from-tailscale adds this node's name itself",
         error.BadToken => "must be at least 32 characters of letters, digits, - and _; better, use `rweb ssh`, which makes a token file",
-        error.NotAbsolute => "this option takes an absolute path (starting with /)",
+        error.NotAbsolute => "this option takes an absolute path (starting with / on Linux/macOS, or a drive letter such as C:\\ on Windows)",
         error.TwoTokens => "give either --token or --token-file, not both",
         error.TwoOwners => "give either --owner or --owner-from-tailscale, not both",
         error.UploadDirNeedsTransfer => "--upload-dir needs --enable-file-transfer",
@@ -213,8 +216,9 @@ pub fn explain(e: Error) []const u8 {
         error.PeerUidOnTcp => "--allow-peer-uid is for a unix socket; a TCP port cannot tell who connects",
         error.BackendSecretOnUnix => "--backend-secret-file is for a TCP port; a unix socket checks who connects instead",
         error.NeedsLayout => "--port and --config-dir go with `rweb tailscale` or `rweb ssh`",
-        error.NoHome => "HOME is not set, so rweb cannot tell where to keep its files; set HOME or pass --config-dir PATH",
-        error.PortNeedsMac => "rweb tailscale takes --port on macOS only. On Linux it listens on a unix socket: a port would need a backend secret in the Tailscale Serve target, which other accounts on this machine can read. To use a port anyway, give --listen-tcp PORT and --backend-secret-file PATH",
+        error.NoHome => "HOME (or LOCALAPPDATA / USERPROFILE on Windows) is not set, so rweb cannot tell where to keep its files; set it or pass --config-dir PATH",
+        error.PortNeedsMac => "rweb tailscale takes --port on macOS and Windows only. On Linux it listens on a unix socket: a port would need a backend secret in the Tailscale Serve target, which other accounts on this machine can read. To use a port anyway, give --listen-tcp PORT and --backend-secret-file PATH",
+        error.UnixListenerUnsupported => "a unix socket listener is not supported on Windows; use `rweb tailscale`, `rweb ssh`, or --listen-tcp PORT",
         error.SocketPathTooLong => "is too long for a unix socket path (at most 103 bytes on macOS, 107 on Linux)",
         error.OutOfMemory => "out of memory",
     };
@@ -235,6 +239,7 @@ pub fn explainArg(e: Error, arg: []const u8) []const u8 {
 
 /// The longest unix socket path `os` takes, NUL included (`sockaddr_un.sun_path`).
 pub fn maxUnixPath(os: std.Target.Os.Tag) usize {
+    if (os == .windows) return 0;
     return if (os.isDarwin()) 104 else 108;
 }
 
@@ -307,10 +312,11 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
         if (eql(u8, a, "--help") or eql(u8, a, "-h")) return error.FullHelp;
         if (eql(u8, a, "--version")) return error.Version;
         if (eql(u8, a, "--listen-unix")) {
+            if (env.os == .windows) return error.UnixListenerUnsupported;
             if (listen != null) return error.TwoListeners;
             const path = try value(args, &i);
             // Serve and the bridge must name the same file, whatever the working directory.
-            if (!isAbsolute(path)) return error.NotAbsolute;
+            if (!isAbsoluteFor(env.os, path)) return error.NotAbsolute;
             listen = .{ .unix = path };
         } else if (eql(u8, a, "--listen-tcp")) {
             if (listen != null) return error.TwoListeners;
@@ -319,7 +325,7 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
             port = std.fmt.parseInt(u16, try value(args, &i), 10) catch return error.BadNumber;
         } else if (eql(u8, a, "--config-dir")) {
             p.config_dir = try value(args, &i);
-            if (!isAbsolute(p.config_dir.?)) return error.NotAbsolute;
+            if (!isAbsoluteFor(env.os, p.config_dir.?)) return error.NotAbsolute;
         } else if (eql(u8, a, "--owner")) {
             p.owner = try value(args, &i);
         } else if (eql(u8, a, "--owner-from-tailscale")) {
@@ -362,7 +368,7 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
             p.rex_socket = try value(args, &i);
         } else if (eql(u8, a, "--tailscale")) {
             p.tailscale = try value(args, &i);
-            if (!isAbsolute(p.tailscale.?)) return error.NotAbsolute;
+            if (!isAbsoluteFor(env.os, p.tailscale.?)) return error.NotAbsolute;
         } else if (eql(u8, a, "--observe-only")) {
             p.observe_only = true;
         } else if (eql(u8, a, "--no-update-check")) {
@@ -375,36 +381,43 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
     }
     diag.arg = "";
 
+    const sep = if (env.os == .windows) "\\" else "/";
+
     // ---- a layout fills in what was not given ----
     switch (p.command) {
         .advanced => if (port != null or p.config_dir != null) return error.NeedsLayout,
         .tailscale => {
+            const tcp_layout = env.os.isDarwin() or env.os == .windows;
             // On Linux the layout is a unix socket; a port there is the advanced options' choice.
-            if (port != null and !env.os.isDarwin()) {
+            if (port != null and !tcp_layout) {
                 diag.arg = "--port";
                 return error.PortNeedsMac;
             }
             const config = try layout.configDir(arena, env, p.config_dir);
             p.config_dir = config;
-            if (listen == null) listen = if (port != null or env.os.isDarwin())
+            if (listen == null) listen = if (port != null or tcp_layout)
                 .{ .tcp = port orelse layout.default_tailscale_port }
             else
                 .{ .unix = try layout.tailscaleSocket(arena, env) };
             // The identity rule is the layout's: kept unless another owner is named.
             if (p.owner == null) p.owner_from_tailscale = true;
             if (listen.? == .tcp and p.backend_secret_file == null and !p.allow_forgeable_loopback_identity) {
-                p.backend_secret_file = try arena.print("{s}/backend-secret", .{config});
+                p.backend_secret_file = try arena.print("{s}{s}backend-secret", .{ config, sep });
                 p.make_backend_secret = true;
             }
         },
         .ssh => {
             const config = try layout.configDir(arena, env, p.config_dir);
             p.config_dir = config;
-            if (port) |n| p.ssh_port = n;
-            if (listen == null) listen = .{ .unix = try layout.sshSocket(arena, env, config) };
-            if (listen.? == .unix and uids.items.len == 0) try uids.append(arena, .self);
+            if (env.os == .windows) {
+                if (listen == null) listen = .{ .tcp = port orelse layout.default_ssh_tcp_port };
+            } else {
+                if (port) |n| p.ssh_port = n;
+                if (listen == null) listen = .{ .unix = try layout.sshSocket(arena, env, config) };
+                if (listen.? == .unix and uids.items.len == 0) try uids.append(arena, .self);
+            }
             if (p.owner == null and !p.owner_from_tailscale and p.token == null and p.token_file == null and !p.random_token) {
-                p.token_file = try arena.print("{s}/token", .{config});
+                p.token_file = try arena.print("{s}{s}token", .{ config, sep });
                 p.make_token_file = true;
             }
         },
@@ -424,7 +437,7 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
     // and uploads only into a folder that is named.
     if (p.upload_dir != null and !p.enable_file_transfer) return error.UploadDirNeedsTransfer;
     if (p.enable_file_transfer and p.observe_only) return error.TransferWithObserveOnly;
-    if (p.upload_dir) |d| if (d.len == 0 or d[0] != '/') {
+    if (p.upload_dir) |d| if (!isAbsoluteFor(env.os, d)) {
         diag.arg = "--upload-dir";
         return error.NotAbsolute;
     };
@@ -453,7 +466,8 @@ fn parseOptions(arena: Allocator, args: []const []const u8, env: layout.Env, dia
     return p;
 }
 
-fn isAbsolute(path: []const u8) bool {
+fn isAbsoluteFor(os: std.Target.Os.Tag, path: []const u8) bool {
+    if (os == .windows) return win_sec.isWindowsAbsPath(path);
     return path.len > 0 and path[0] == '/';
 }
 
@@ -480,7 +494,8 @@ fn helpOf(args: []const []const u8) Error!?Help {
 fn parseT(args: []const []const u8) (Error || error{TestExpectedRun})!Parsed {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
-    const p = switch (try parse(arena.allocator(), args)) {
+    var d: Diag = .{};
+    const p = switch (try parseEnv(arena.allocator(), args, .{ .os = .linux }, &d)) {
         .run => |r| r,
         .help, .doctor => return error.TestExpectedRun,
     };
@@ -798,4 +813,40 @@ test "a socket path too long for the system is refused before anything is made" 
     _ = try parseEnv(a, &.{ "--listen-unix", "/" ++ y106, "--token-file", "/x/t" }, linux_env, &d);
     _ = try parseEnv(a, &.{ "--listen-unix", "/" ++ y102, "--token-file", "/x/t" }, mac_env, &d);
     try testing.expectError(error.SocketPathTooLong, parseEnv(a, &.{ "--listen-unix", "/" ++ y103, "--token-file", "/x/t" }, mac_env, &d));
+}
+
+test "cli: Windows tailscale and ssh layouts, absolute paths and unix refusal" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const win_env: layout.Env = .{
+        .os = .windows,
+        .local_app_data = "C:\\Users\\me\\AppData\\Local",
+        .user_profile = "C:\\Users\\me",
+    };
+    var d: Diag = .{};
+
+    // rweb tailscale: loopback TCP + backend-secret under %LOCALAPPDATA%\rweb.
+    const ts = (try parseEnv(a, &.{"tailscale"}, win_env, &d)).run;
+    try testing.expectEqual(Listen{ .tcp = layout.default_tailscale_port }, ts.listen);
+    try testing.expect(ts.owner_from_tailscale);
+    try testing.expect(ts.make_backend_secret);
+    try testing.expectEqualStrings("C:\\Users\\me\\AppData\\Local\\rweb\\backend-secret", ts.backend_secret_file.?);
+
+    // rweb tailscale --port is allowed on Windows.
+    const ts_port = (try parseEnv(a, &.{ "tailscale", "--port", "7777" }, win_env, &d)).run;
+    try testing.expectEqual(Listen{ .tcp = 7777 }, ts_port.listen);
+
+    // rweb ssh: loopback TCP + token file under %LOCALAPPDATA%\rweb.
+    const ssh = (try parseEnv(a, &.{"ssh"}, win_env, &d)).run;
+    try testing.expectEqual(Listen{ .tcp = layout.default_ssh_tcp_port }, ssh.listen);
+    try testing.expect(ssh.make_token_file);
+    try testing.expectEqualStrings("C:\\Users\\me\\AppData\\Local\\rweb\\token", ssh.token_file.?);
+
+    // Windows absolute paths pass; POSIX-only or relative paths are refused.
+    const xfer_p = (try parseEnv(a, &.{ "tailscale", "--enable-file-transfer", "--upload-dir", "C:\\Users\\me\\Uploads", "--tailscale", "C:\\Program Files\\Tailscale\\tailscale.exe" }, win_env, &d)).run;
+    try testing.expectEqualStrings("C:\\Users\\me\\Uploads", xfer_p.upload_dir.?);
+    try testing.expectEqualStrings("C:\\Program Files\\Tailscale\\tailscale.exe", xfer_p.tailscale.?);
+    try testing.expectError(error.NotAbsolute, parseEnv(a, &.{ "tailscale", "--enable-file-transfer", "--upload-dir", "/tmp/up" }, win_env, &d));
+    try testing.expectError(error.UnixListenerUnsupported, parseEnv(a, &.{ "--listen-unix", "C:\\tmp\\b.sock", "--token-file", "C:\\tmp\\t" }, win_env, &d));
 }

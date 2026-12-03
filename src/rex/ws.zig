@@ -39,7 +39,15 @@ pub const Stream = union(enum) {
 
     pub fn shutdown(s: Stream, io: Io, how: Io.net.ShutdownHow) Io.net.ShutdownError!void {
         switch (s) {
-            .net => |n| return n.shutdown(io, how),
+            .net => |n| {
+                if (comptime builtin.os.tag == .windows) {
+                    if (how == .both) {
+                        pipe_win.abortAfdSocket(n.socket.handle);
+                        return;
+                    }
+                }
+                return n.shutdown(io, how);
+            },
             .pipe => |p| {
                 if (comptime builtin.os.tag == .windows) p.shutdown();
             },

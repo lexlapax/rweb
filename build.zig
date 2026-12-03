@@ -138,6 +138,8 @@ pub fn build(b: *std.Build) void {
     const bridge_tests = b.addTest(.{ .root_module = host.bridge, .filters = filters });
     const run_bridge_tests = b.addRunArtifact(bridge_tests);
     run_bridge_tests.has_side_effects = true;
+    const install_bridge_tests = b.addInstallArtifact(bridge_tests, .{ .dest_sub_path = "rweb-bridge-test.exe" });
+    b.step("bridge-test-bin", "Build bridge test binary").dependOn(&install_bridge_tests.step);
 
     // Fuzz targets for the byte parsers. A separate module without Ghostty: its C++ is not
     // instrumented for fuzzing, so linking it into a fuzz build fails.

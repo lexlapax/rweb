@@ -15,6 +15,7 @@ const std = @import("std");
 const builtin = @import("builtin");
 const fsparse = @import("fsparse.zig");
 const sys = @import("sys.zig");
+const win_sec = @import("win_sec.zig");
 const access = @import("access.zig");
 const Io = std.Io;
 const posix = std.posix;
@@ -225,11 +226,19 @@ pub fn safeName(out: []u8, name: []const u8) []const u8 {
         return out[0..fallback.len];
     }
     if (trimmed.ptr != out.ptr) std.mem.copyForwards(u8, out[0..trimmed.len], trimmed);
+    if (win_sec.isReservedDeviceName(out[0..trimmed.len])) {
+        const copy_len = @min(trimmed.len, 99);
+        std.mem.copyBackwards(u8, out[1 .. copy_len + 1], out[0..copy_len]);
+        out[0] = '_';
+        return out[0 .. copy_len + 1];
+    }
     return out[0..trimmed.len];
 }
 
-/// The path wrapped for a POSIX shell: single quotes, with `'` written as `'\''`.
+/// The path wrapped for the host shell: PowerShell single quotes on Windows (`'` doubled),
+/// POSIX single quotes elsewhere (`'` written as `'\''`).
 pub fn shellQuote(gpa: Allocator, s: []const u8) Allocator.Error![]u8 {
+    if (comptime builtin.os.tag == .windows) return win_sec.powershellQuote(gpa, s);
     var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(gpa);
     try out.append(gpa, '\'');
@@ -875,7 +884,8 @@ fn checkPrivateFileFd(gpa: Allocator, io: Io, fd: posix.fd_t, p: ?*Problem) Chec
     try checkFdExtras(gpa, io, fd, uid, .private, p);
 }
 
-pub const OpenError = CheckError || posix.OpenError || Io.Dir.RealPathFileAllocError || Io.Dir.CreateDirError || Allocator.Error;
+const OsOpenError = if (builtin.os.tag == .windows) error{ FileNotFound, AccessDenied, WriteFailed } else posix.OpenError;
+pub const OpenError = CheckError || OsOpenError || Io.Dir.RealPathFileAllocError || Io.Dir.CreateDirError || Allocator.Error;
 
 fn closeFd(io: Io, fd: posix.fd_t) void {
     (Io.Dir{ .handle = fd }).close(io);
@@ -893,6 +903,7 @@ fn openFailed(e: posix.OpenError) OpenError {
 /// there first if it is missing, without the ACL entries it would inherit (macOS). The caller closes
 /// it and checks it.
 pub fn openFolderAt(io: Io, fd: posix.fd_t, name: []const u8, create: bool) OpenError!posix.fd_t {
+    if (comptime builtin.os.tag == .windows) return error.BadPath;
     const flags: posix.O = .{ .DIRECTORY = true, .NOFOLLOW = true, .CLOEXEC = true };
     if (posix.openat(fd, name, flags, 0)) |got| return got else |e| {
         if (e != error.FileNotFound or !create) return folderOpenFailed(fd, name, e);
@@ -1135,6 +1146,7 @@ const Walker = struct {
 /// checked parent, then checked like the rest. The caller closes the descriptor; on failure
 /// `problem` says where and what.
 pub fn openChain(gpa: Allocator, io: Io, dir: []const u8, create: bool, problem: *Problem) OpenError!posix.fd_t {
+    if (comptime builtin.os.tag == .windows) return error.BadPath;
     var w: Walker = undefined;
     try w.init(gpa, io, dir, problem);
     defer w.deinit();
@@ -1148,6 +1160,7 @@ pub fn openChain(gpa: Allocator, io: Io, dir: []const u8, create: bool, problem:
 /// without blocking, so a FIFO cannot hang startup); then it must be a regular file of ours that
 /// group and others cannot read. On failure `problem` says where and what.
 pub fn readPrivateFile(arena: Allocator, io: Io, path: []const u8, limit: usize, problem: *Problem) OpenError![]u8 {
+    if (comptime builtin.os.tag == .windows) return win_sec.win.readPrivateFile(arena, io, path, limit, problem);
     problem.setPath(path);
     if (path.len == 0) return error.BadPath;
     const abs = if (path[0] == '/') path else blk: {
@@ -1214,10 +1227,16 @@ pub const UploadPart = struct {
         return p.name_buf[0..upload_part_name_len :0];
     }
 
-    /// Remove the part file and release it. The name goes first, while the lock is still held.
+    /// Remove the part file and release it. On POSIX the name goes first while the lock is held;
+    /// on Windows the handle must close before deleting the file.
     pub fn remove(p: *UploadPart, io: Io, parts: Io.Dir) void {
-        parts.deleteFile(io, p.name()) catch {}; // best effort: a leftover is removed at the next start
-        p.file.close(io);
+        if (comptime builtin.os.tag == .windows) {
+            p.file.close(io);
+            parts.deleteFile(io, p.name()) catch {}; // best effort: a leftover is removed at the next start
+        } else {
+            parts.deleteFile(io, p.name()) catch {}; // best effort: a leftover is removed at the next start
+            p.file.close(io);
+        }
     }
 };
 
@@ -1237,20 +1256,22 @@ pub fn createUploadPart(io: Io, parts: Io.Dir) error{CreateFailed}!UploadPart {
             .exclusive = true,
             .lock = .exclusive,
             .lock_nonblocking = true,
-            .permissions = @fromBackingInt(@intCast(0o600)),
+            .permissions = if (comptime builtin.os.tag == .windows) .default_file else @fromBackingInt(@intCast(0o600)),
         }) catch |e| switch (e) {
             // The name is taken (it is random: all but impossible), or a sweep holds the lock on the
             // file just made and is removing it.
             error.PathAlreadyExists, error.WouldBlock => continue,
             else => return error.CreateFailed,
         };
-        const st = part.file.stat(io) catch {
-            part.remove(io, parts);
-            return error.CreateFailed;
-        };
-        if (st.nlink == 0) { // a sweep removed it before the lock was ours
-            part.file.close(io);
-            continue;
+        if (comptime builtin.os.tag != .windows) {
+            const st = part.file.stat(io) catch {
+                part.remove(io, parts);
+                return error.CreateFailed;
+            };
+            if (st.nlink == 0) { // a sweep removed it before the lock was ours
+                part.file.close(io);
+                continue;
+            }
         }
         return part;
     }
@@ -1277,11 +1298,23 @@ pub fn sweepUploadParts(io: Io, parts: Io.Dir) usize {
 fn sweepPartEntry(io: Io, parts: Io.Dir, name: []const u8, kind: Io.File.Kind) bool {
     if (!isUploadPartName(name)) return false;
     if (kind != .file and kind != .unknown) return false;
-    if (kind == .unknown) {
-        const st = statAt(parts.handle, name) catch return false;
-        if (st.mode & S_IFMT != S_IFREG) return false;
+    if (comptime builtin.os.tag != .windows) {
+        if (kind == .unknown) {
+            const st = statAt(parts.handle, name) catch return false;
+            if (st.mode & S_IFMT != S_IFREG) return false;
+        }
     }
     const f = parts.openFile(io, name, .{ .mode = .read_only, .allow_directory = false, .follow_symlinks = false, .lock = .exclusive, .lock_nonblocking = true }) catch return false; // locked: being written
+    if (comptime builtin.os.tag == .windows) {
+        const fst = f.stat(io) catch {
+            f.close(io);
+            return false;
+        };
+        f.close(io);
+        if (fst.kind != .file) return false;
+        parts.deleteFile(io, name) catch return false;
+        return true;
+    }
     defer f.close(io);
     const fst = f.stat(io) catch return false;
     if (fst.kind != .file) return false;
@@ -1292,6 +1325,10 @@ fn sweepPartEntry(io: Io, parts: Io.Dir, name: []const u8, kind: Io.File.Kind) b
 /// The upload folder at `path` and its folder for unfinished uploads, checked; made when missing if
 /// `create` (`rweb doctor` checks without making them).
 pub fn openUploadDir(arena: Allocator, io: Io, path: []const u8, create: bool, problem: *Problem) OpenError!UploadDir {
+    if (comptime builtin.os.tag == .windows) {
+        const res = try win_sec.win.openUploadDir(arena, path, upload_parts_dir, create, problem);
+        return .{ .dir = res.dir, .parts = res.parts, .real_path = res.real_path };
+    }
     problem.setPath(path);
     const trimmed = std.mem.trimEnd(u8, path, "/");
     if (trimmed.len == 0 or trimmed[0] != '/') return error.BadPath;
@@ -1331,6 +1368,7 @@ pub fn openUploadDir(arena: Allocator, io: Io, path: []const u8, create: bool, p
 /// folder's resolved path joined with the program's name: no link on it, every folder on it fixed, it
 /// leads to the file that was checked. On failure `problem` says where and what.
 pub fn checkedProgram(arena: Allocator, io: Io, path: []const u8, problem: *Problem) OpenError![]const u8 {
+    if (comptime builtin.os.tag == .windows) return win_sec.win.checkedProgram(arena, path, problem);
     problem.setPath(path);
     if (path.len == 0 or path[0] != '/') return error.BadPath;
     var w: Walker = undefined;
@@ -1351,10 +1389,11 @@ pub fn checkedProgram(arena: Allocator, io: Io, path: []const u8, problem: *Prob
 
 /// What `explain` asks of the system, so its text can be tested with made-up names.
 pub const Names = struct {
-    /// `$HOME`: paths under it are shown as `~/...`.
+    /// `$HOME` (or `%USERPROFILE%` on Windows): paths under it are shown as `~/...`.
     home: ?[]const u8,
-    /// The fixes for access lists differ: `chmod -N` on macOS, `setfacl -b` on Linux.
+    /// The fixes for access lists differ: `chmod -N` on macOS, `setfacl -b` on Linux, `icacls` on Windows.
     darwin: bool,
+    windows: bool = false,
     /// Our own uid: a link of ours (or root's) may be named as the way to the real path.
     uid: u32,
     user: *const fn (uid: u32, buf: []u8) ?[]const u8,
@@ -1364,6 +1403,7 @@ pub const Names = struct {
         return .{
             .home = sys.home(),
             .darwin = builtin.os.tag.isDarwin(),
+            .windows = builtin.os.tag == .windows,
             .uid = myUid(),
             .user = systemUser,
             .group = systemGroup,
@@ -1693,7 +1733,10 @@ pub fn explainWith(w: *Io.Writer, what: []const u8, path: []const u8, err: anyer
         try w.writeAll("holds characters other than letters, digits, \"-\" and \"_\"");
         fix = .{ .text = if (hints.made_by_rweb) "remove it and rweb makes a new one" else "use a secret made only of those" };
     } else if (err == error.BadPath or err == error.SocketPathNotAbsolute or err == error.BadSocketPath) {
-        try w.writeAll("is not a path rweb accepts: it must start with / and have no \"..\" in it");
+        if (n.windows)
+            try w.writeAll("is not a path rweb accepts: it must be a full drive path (such as C:\\...) and have no \"..\" in it")
+        else
+            try w.writeAll("is not a path rweb accepts: it must start with / and have no \"..\" in it");
         fix = .{ .text = "give the full path" };
     } else if (err == error.NameTooLong) {
         try w.writeAll("is too long a path");
@@ -1710,8 +1753,18 @@ pub fn explainWith(w: *Io.Writer, what: []const u8, path: []const u8, err: anyer
     try w.writeAll(".\n  Fix: ");
     switch (fix) {
         .text => |t| try w.writeAll(t),
-        .chmod => |how| try w.print("chmod {s} {f}", .{ how, Q }),
-        .acl => |also_group| if (n.darwin) try w.print("chmod -N {f}", .{Q}) else if (also_group) try w.print("setfacl -b {f} && chmod g-w {f}", .{ Q, Q }) else try w.print("setfacl -b {f}", .{Q}),
+        .chmod => |how| if (n.windows)
+            try w.print("restrict permissions on {f} with icacls (for example: icacls \"{f}\" /inheritance:r /grant:r \"$env:USERNAME:F\" \"SYSTEM:F\")", .{ P, P })
+        else
+            try w.print("chmod {s} {f}", .{ how, Q }),
+        .acl => |also_group| if (n.windows)
+            try w.print("restrict permissions on {f} with icacls (for example: icacls \"{f}\" /inheritance:r /grant:r \"$env:USERNAME:F\" \"SYSTEM:F\")", .{ P, P })
+        else if (n.darwin)
+            try w.print("chmod -N {f}", .{Q})
+        else if (also_group)
+            try w.print("setfacl -b {f} && chmod g-w {f}", .{ Q, Q })
+        else
+            try w.print("setfacl -b {f}", .{Q}),
         .realpath => {
             // The option that names this place, when there is one: the item's, or for the folder
             // it is kept in, the folder's.
@@ -1815,6 +1868,9 @@ test "safeName keeps names harmless" {
         .{ "$(reboot)`id`.sh", "_(reboot)_id_.sh" },
         .{ "naïve\x00name\n.txt", "na__ve_name_.txt" },
         .{ "dir/", "upload" },
+        .{ "CON", "_CON" },
+        .{ "nul.txt", "_nul.txt" },
+        .{ "COM1.log", "_COM1.log" },
     };
     for (cases) |c| try testing.expectEqualStrings(c[1], safeName(&buf, c[0]));
     // Long names are cut and keep their extension.
@@ -1828,12 +1884,18 @@ test "safeName keeps names harmless" {
 
 test "shellQuote survives anything" {
     const a = testing.allocator;
-    for ([_][2][]const u8{
+    const cases: [4][2][]const u8 = if (comptime builtin.os.tag == .windows) .{
+        .{ "C:\\tmp\\a b.txt", "'C:\\tmp\\a b.txt'" },
+        .{ "it's", "'it''s'" },
+        .{ "$(x)`y`;|&", "'$(x)`y`;|&'" },
+        .{ "", "''" },
+    } else .{
         .{ "/tmp/a b.txt", "'/tmp/a b.txt'" },
         .{ "it's", "'it'\\''s'" },
         .{ "$(x)`y`;|&", "'$(x)`y`;|&'" },
         .{ "", "''" },
-    }) |c| {
+    };
+    for (cases) |c| {
         const q = try shellQuote(a, c[0]);
         defer a.free(q);
         try testing.expectEqualStrings(c[1], q);
@@ -1875,12 +1937,13 @@ fn writeFileMode(io: Io, dir: Io.Dir, name: []const u8, mode: u32, text: []const
     try f.writeStreamingAll(io, text);
 }
 
-fn chmodPath(arena: Allocator, path: []const u8, mode: std.c.mode_t) !void {
+fn chmodPath(arena: Allocator, path: []const u8, mode: sys.Mode) !void {
     const z = try arena.printSentinel("{s}", .{path}, 0);
     try sys.chmod(z, mode);
 }
 
 test "a private file is read only through a checked descriptor, in folders nobody else can change" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -1956,6 +2019,7 @@ test "the owner and mode rules, for owners a test cannot create" {
 }
 
 test "a folder its group can write to passes only when the group is a safe one" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -1993,6 +2057,7 @@ test "no group is safe but macOS's admin, not even the user's own" {
 }
 
 test "a program is checked by its real path, in folders nobody else can change" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2020,6 +2085,7 @@ test "a program is checked by its real path, in folders nobody else can change" 
 }
 
 test "the upload folder is made private if missing, and must be a private folder of ours" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2194,12 +2260,14 @@ test "a filesystem another user controls is refused" {
 }
 
 test "the filesystems this test runs on pass" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try checkMount(try fdMount(tmp.dir.handle), myUid());
 }
 
 test "a program is opened inside its checked folder, never through a link, and run by that path" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2309,6 +2377,7 @@ test "a link on the path must be root's or ours" {
 }
 
 test "links on the given path are followed only from checked folders, and the walk goes on from their targets" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2449,6 +2518,7 @@ test "Linux: a mount a user made is refused, and so is one that cannot be found"
 }
 
 test "the walk's every folder passes on the system the tests run on" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     var p: Problem = .{};
@@ -2766,6 +2836,7 @@ test "a short secret names the minimum, and a layout's own file is made again wh
 }
 
 test "a Problem copied after a walk past a link still names where the walk failed" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -2799,9 +2870,15 @@ test "no internal error name reaches the user" {
         try testing.expect(std.mem.indexOf(u8, text, name) == null);
     }
     // The system's names and home.
-    var w: Io.Writer = .fixed(&b);
-    try explain(&w, "its token", "/nowhere/t", error.FolderWritableByGroup, &.{ .ext_path = "/nowhere", .found = .{ .uid = 0, .gid = 0, .mode = S_IFDIR | 0o775 } }, .{});
-    try testing.expect(std.mem.startsWith(u8, w.buffered(), "rweb: /nowhere can be changed by members of group \""));
+    if (comptime builtin.os.tag != .windows) {
+        var w: Io.Writer = .fixed(&b);
+        try explain(&w, "its token", "/nowhere/t", error.FolderWritableByGroup, &.{ .ext_path = "/nowhere", .found = .{ .uid = 0, .gid = 0, .mode = S_IFDIR | 0o775 } }, .{});
+        try testing.expect(std.mem.startsWith(u8, w.buffered(), "rweb: /nowhere can be changed by members of group \""));
+    } else {
+        var w: Io.Writer = .fixed(&b);
+        try explain(&w, "its token", "C:\\nowhere\\t", error.AclGivesOthersAccess, &.{ .ext_path = "C:\\nowhere\\t", .role = .private_file, .acl_who = .everyone }, .{});
+        try testing.expect(std.mem.indexOf(u8, w.buffered(), "icacls") != null);
+    }
 }
 
 test "sweepUploadParts removes only unlocked part files from the folder for unfinished uploads" {
@@ -2830,16 +2907,18 @@ test "sweepUploadParts removes only unlocked part files from the folder for unfi
     // Filesystems that report DT_UNKNOWN (.unknown): regular unlocked part files are still swept,
     // while symlinks, directories and locked part files are left alone.
     const unk_file = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.part";
-    const unk_link = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.part";
     const unk_dir = "cccccccccccccccccccccccccccccccc.part";
     (try d.createFile(testing.io, unk_file, .{})).close(testing.io);
-    try d.symLink(testing.io, "report.pdf", unk_link, .{});
     try d.createDir(testing.io, unk_dir, .default_dir);
     var unk_live = try createUploadPart(testing.io, d);
     defer unk_live.remove(testing.io, d);
     try testing.expect(sweepPartEntry(testing.io, d, unk_file, .unknown));
     try testing.expectError(error.FileNotFound, d.statFile(testing.io, unk_file, .{}));
-    try testing.expect(!sweepPartEntry(testing.io, d, unk_link, .unknown));
+    if (comptime builtin.os.tag != .windows) {
+        const unk_link = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.part";
+        try d.symLink(testing.io, "report.pdf", unk_link, .{});
+        try testing.expect(!sweepPartEntry(testing.io, d, unk_link, .unknown));
+    }
     try testing.expect(!sweepPartEntry(testing.io, d, unk_dir, .unknown));
     try testing.expect(!sweepPartEntry(testing.io, d, unk_live.name(), .unknown));
     _ = try d.statFile(testing.io, unk_dir, .{});
@@ -2852,8 +2931,10 @@ test "createUploadPart: a private, locked file under a part name; remove takes i
     var a = try createUploadPart(testing.io, tmp.dir);
     var b = try createUploadPart(testing.io, tmp.dir);
     try testing.expect(!std.mem.eql(u8, a.name(), b.name()));
-    const st = try tmp.dir.statFile(testing.io, a.name(), .{});
-    try testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(@backingInt(st.permissions))) & 0o777);
+    if (comptime builtin.os.tag != .windows) {
+        const st = try tmp.dir.statFile(testing.io, a.name(), .{});
+        try testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(@backingInt(st.permissions))) & 0o777);
+    }
     // Locked: a second open cannot take the lock.
     try testing.expectError(error.WouldBlock, tmp.dir.openFile(testing.io, a.name(), .{ .lock = .exclusive, .lock_nonblocking = true }));
     a.remove(testing.io, tmp.dir);
@@ -2863,6 +2944,7 @@ test "createUploadPart: a private, locked file under a part name; remove takes i
 }
 
 test "openUploadDir makes the folder for unfinished uploads private, and refuses a link in its place" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();

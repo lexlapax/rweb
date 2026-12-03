@@ -74,15 +74,18 @@ pub fn run(gpa: Allocator, arena: Allocator, io: Io, parsed: cli.Parsed, env_map
     if (parsed.command == .tailscale or parsed.owner_from_tailscale or parsed.detect_own_addresses)
         try checkTailscale(arena, io, parsed, secret, &r);
     if (parsed.update_check) try checkRelease(gpa, io, &r);
-    if (parsed.command == .ssh) if (parsed.listen == .unix) {
+    if (parsed.command == .ssh) {
         var ub: [256]u8 = undefined;
-        var hb: [std.posix.HOST_NAME_MAX]u8 = undefined;
+        var hb: [256]u8 = undefined;
         var buf: [2048]u8 = undefined;
         var w: Io.Writer = .fixed(&buf);
-        layout.sshNextStep(&w, parsed.listen.unix, parsed.ssh_port, main.accountName(&ub) orelse "", std.posix.gethostname(&hb) catch "", parsed.token_file) catch {};
+        switch (parsed.listen) {
+            .unix => |path| layout.sshNextStep(&w, path, parsed.ssh_port, main.accountName(&ub) orelse "", sys.hostname(&hb) orelse "", parsed.token_file) catch {},
+            .tcp => |port| layout.sshNextStepTcp(&w, port, parsed.ssh_port, main.accountName(&ub) orelse "", sys.hostname(&hb) orelse "", parsed.token_file) catch {},
+        }
         try out.writer.writeAll("\nThe tunnel, from your laptop:\n");
         r.detail(w.buffered());
-    };
+    }
 
     try out.writer.print("rweb doctor: {d} passed, {d} {s}, {d} failed\n", .{ r.passed, r.warned, if (r.warned == 1) "note" else "notes", r.failed });
     std.Io.File.stdout().writeStreamingAll(io, out.written()) catch {}; // nothing to do if stdout is gone

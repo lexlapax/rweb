@@ -67,40 +67,55 @@ API revision 31):
 
 ### Phase W2 — Bridge OS & security layer (`src/bridge/`)
 
-- [ ] **OS primitives (`src/bridge/sys.zig`):** lift the Linux/macOS `@compileError` and implement
-  Windows equivalents with explicit Win32 API bindings and comptime target guards:
-  - Winsock2 loopback listener (`127.0.0.1` + `[::1]`) using `SO_EXCLUSIVEADDRUSE` (never
-    `SO_REUSEADDR` on Windows, which allows local port hijacking).
-  - Current user SID / account name (`LookupAccountSidW`), local-drive checks
-    (`GetDriveTypeW == DRIVE_FIXED`), reparse-point / symlink rejection (`FILE_ATTRIBUTE_REPARSE_POINT`).
-  - NTFS security-descriptor / DACL inspection (`GetSecurityInfo` on open handles) and restrictive
-    DACL creation (owner-only explicit ACEs for secret files, config dir, and upload dirs; allow
-    `SYSTEM` and `BUILTIN\Administrators` on ancestors and `tailscale.exe`).
+- [x] **OS primitives (`src/bridge/sys.zig`, `src/bridge/sys_win.zig`, `src/bridge/win_sec.zig`):**
+  comptime-dispatched Windows OS and NTFS security modules with explicit Win32 API bindings and
+  comptime struct-layout guards:
+  - Native Windows AFD loopback listener (`127.0.0.1` + `[::1]`) using `AFD_SHARE_EXCLUSIVE`
+    (`SO_EXCLUSIVEADDRUSE`), preventing any second process — even one passing `SO_REUSEADDR` — from
+    hijacking the port; `AFD_ABORTIVE_DISCONNECT` in `sys.shutdownStream` / `ws.Stream.shutdown` so
+    idle-slot eviction and silence watchdogs wake blocked readers cleanly without triggering
+    `Io.Threaded`'s `STATUS_CANCELLED` panic.
+  - Current user SID / account name (`GetUserNameW`), hostname (`GetComputerNameExW`), local
+    fixed-drive checks (`GetDriveTypeW == DRIVE_FIXED`), reparse-point / symlink rejection
+    (`FILE_FLAG_OPEN_REPARSE_POINT` + `FILE_ATTRIBUTE_REPARSE_POINT`).
+  - NTFS security-descriptor / DACL inspection (`GetSecurityInfo` on open handles) and protected
+    SDDL (`D:P(...)`) creation for secret files, config folders, and upload folders; allows
+    `SYSTEM`, `BUILTIN\Administrators`, and `TrustedInstaller` on ancestors/`tailscale.exe`, and
+    treats drive-root `Authenticated Users:(AD)` (create subfolder without delete/rename) like a
+    sticky directory while still checking every child's owner.
   - Console stop handler (`SetConsoleCtrlHandler`) replacing `sigaction(SIGTERM/SIGINT)`.
-- [ ] **Subprocess runner (`src/bridge/proc.zig`):** implement deadline-enforced child execution on
-  Windows using a Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so `tailscale.exe` and any
-  descendant processes are terminated cleanly at the deadline.
-- [ ] **CLI, layout, discovery, and doctor (`src/bridge/cli.zig`, `src/bridge/layout.zig`, `src/bridge/main.zig`, `src/bridge/doctor.zig`):**
+- [x] **Subprocess runner (`src/bridge/proc.zig`, `src/bridge/proc_win.zig`):** deadline- and
+  output-cap-enforced child execution on Windows using a Job Object
+  (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) with concurrent pipe readers and a watchdog so
+  `tailscale.exe` and any descendants are terminated cleanly on timeout, overflow, or cleanup.
+- [x] **CLI, layout, discovery, and doctor (`src/bridge/cli.zig`, `src/bridge/layout.zig`, `src/bridge/main.zig`, `src/bridge/doctor.zig`):**
   - Default config directory `%LOCALAPPDATA%\rweb`.
-  - Default Tailscale path `C:\Program Files\Tailscale\tailscale.exe` (never `PATH`).
+  - Default Tailscale path `C:\Program Files\Tailscale\tailscale.exe` (and `Program Files (x86)`,
+    never `PATH`).
   - Default Rex pipe `\\.\pipe\rex-<SID>` (with `--rex-socket` override accepting pipe paths).
   - `rweb tailscale`: loopback TCP (default port `7695`, `--port N` allowed) + `--backend-secret-file`
     under `%LOCALAPPDATA%\rweb\backend-secret`, printing a PowerShell-compatible `tailscale serve`
     command (`(Get-Content -Raw ...).Trim()`).
-  - `rweb ssh`: loopback TCP (default port `7696` or `--port N`) + `--token-file` under
+  - `rweb ssh`: loopback TCP (default port `7696`, `--port N` allowed) + `--token-file` under
     `%LOCALAPPDATA%\rweb\token`, printing the `ssh -L` command and the local-port warning.
-  - Accept Windows absolute paths (`C:\...`, `\\.\pipe\...`) where CLI validation checks for leading `/`.
-  - `rweb doctor` checks Rex named pipe, secrets, uploads, loopback listener, Tailscale Serve, and
-    updates on Windows.
+  - Accepts Windows absolute paths (`C:\...`, `\\.\pipe\...`), refuses `--listen-unix` cleanly.
+  - `rweb doctor` verified natively on `windows-box` (Windows 11 x64): checks Rex named pipe,
+    NTFS secret/upload paths, loopback listener, `tailscale.exe`, Tailscale Serve, and SSH tunnel.
+- [x] **Windows bridge test suite (`rweb-bridge-test.exe`, `ReleaseSafe`):** verified natively on
+  `windows-box` with `REX_SOCKET=\\.\pipe\rex-<SID>`: **233 passed, 27 skipped, 0 failed**
+  (including live WebSocket browser round trip against real PowerShell on Rex preview.27, dual-stack
+  `AFD_SHARE_EXCLUSIVE` hijack defense, idle eviction, silent browser drop, downloads, uploads,
+  Job Object subprocess limits, and NTFS security tests).
 
 ### Phase W3 — File transfer & frontend Windows paths
 
-- [ ] **Windows filenames & upload quoting (`src/bridge/xfer.zig`):**
-  - Sanitize Windows-illegal characters (`< > : " / \ | ? *`) and reserved device names (`CON`,
-    `PRN`, `AUX`, `NUL`, `COM1`–`COM9`, `LPT1`–`LPT9`) in `safeName`.
-  - Atomic upload part-file finalization on Windows (`MoveFileExW` without `MOVEFILE_REPLACE_EXISTING`
-    / unique target name, handle-safe cleanup on error).
-  - Quote pasted upload paths safely for PowerShell / Windows shells.
+- [x] **Windows filenames & upload quoting (`src/bridge/xfer.zig`, `src/bridge/sys_win.zig`):**
+  - Sanitizes Windows reserved device names (`CON`, `PRN`, `AUX`, `NUL`, `COM1`–`COM9`,
+    `LPT1`–`LPT9`) and unsafe characters in `safeName`.
+  - Atomic upload part-file finalization via `CreateHardLinkW` (`sys_win.linkAt`, never replacing an
+    existing file) with Windows close-before-delete cleanup in `UploadPart.remove` and
+    `sweepPartEntry`.
+  - Quotes pasted upload paths safely with PowerShell single-quote escaping (`win_sec.powershellQuote`).
 - [ ] **Frontend file picker (`src/bridge/web/app.js`, `src/bridge/web/keys.js`, `tests/web/keys.test.mjs`):**
   - Handle Windows paths (`C:\...`, drive roots `C:\`, backslash separators, `file:///C:/...` links)
     in `joinPath`, `parentOf`, home-prefix shortening, up-button root disabling, and filter-box
@@ -108,8 +123,8 @@ API revision 31):
 
 ### Phase W4 — Build, verification, security review & packaging
 
-- [ ] **Pure-Zig build steps (`build.zig`):** replace `sh -c` in `commitFile` with direct `git`
-  invocation so `zig build` and `zig build test` work natively in PowerShell without POSIX `sh`.
+- [x] **Pure-Zig build steps (`build.zig`):** replaced `sh -c` in `commitFile` with pure-Zig
+  `tools/gitcommit.zig` so `zig build` and `zig build test` need no POSIX `sh`.
 - [ ] **Native Windows test suite:** run `zig fmt --check`, `zig build test -Doptimize=ReleaseSafe`,
   `zig build web-test`, and live tests against Windows Rex (`rweb-test-` sessions) on `windows-box`.
 - [ ] **Windows security review:** dedicated pass covering Winsock `SO_EXCLUSIVEADDRUSE`, named-pipe

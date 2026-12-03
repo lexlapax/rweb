@@ -15,6 +15,7 @@ pub const cli = @import("cli.zig");
 pub const layout = @import("layout.zig");
 pub const proc = @import("proc.zig");
 pub const sys = @import("sys.zig");
+pub const win_sec = @import("win_sec.zig");
 pub const doctor = @import("doctor.zig");
 pub const update = @import("update.zig");
 const build_options = @import("build_options");
@@ -90,7 +91,7 @@ fn releaseListener() void {
 
 /// What a stop signal removes: the unix socket this process bound, by its folder and name, and only
 /// while that name is still that socket (same device and inode). Set once, before the handler.
-const StopSocket = struct {
+const StopSocket = if (builtin.os.tag == .windows) struct {} else struct {
     var dir_fd: std.posix.fd_t = -1;
     var name: [256:0]u8 = @splat(0);
     var dev: u64 = 0;
@@ -100,6 +101,7 @@ const StopSocket = struct {
 /// Remove the socket `StopSocket` names, if it is still that socket. Only calls that are safe in a
 /// signal handler: a stat and an unlink.
 fn removeStopSocket() void {
+    if (comptime builtin.os.tag == .windows) return;
     if (StopSocket.dir_fd < 0) return;
     const name = std.mem.sliceTo(&StopSocket.name, 0);
     if (xfer.statAt(StopSocket.dir_fd, name)) |n| {
@@ -109,13 +111,22 @@ fn removeStopSocket() void {
 
 /// SIGTERM and SIGINT: remove this process's own unix socket (only if it is still the one it bound)
 /// and end at once with `_exit`. The kernel closes the listeners and every connection, Rex's included.
-fn onStopSignal(sig: std.posix.SIG) callconv(.c) void {
-    removeStopSocket();
-    sys.exitNow(if (sig == .INT) 130 else 0);
-}
+const PosixSignals = if (builtin.os.tag == .windows) struct {} else struct {
+    fn onStopSignal(sig: std.posix.SIG) callconv(.c) void {
+        removeStopSocket();
+        sys.exitNow(if (sig == .INT) 130 else 0);
+    }
+
+    fn install() void {
+        const act: std.posix.Sigaction = .{ .handler = .{ .handler = onStopSignal }, .mask = std.posix.sigemptyset(), .flags = 0 };
+        std.posix.sigaction(.TERM, &act, null);
+        std.posix.sigaction(.INT, &act, null);
+    }
+};
 
 /// Remember the unix socket `b` bound, for `removeStopSocket`.
 fn noteStopSocket(b: *const server.Bound) void {
+    if (comptime builtin.os.tag == .windows) return;
     StopSocket.dir_fd = -1;
     const fd = b.sock_dir orelse return;
     const id = b.sock_id orelse return;
@@ -127,12 +138,14 @@ fn noteStopSocket(b: *const server.Bound) void {
     StopSocket.dir_fd = fd;
 }
 
-/// Stop cleanly on SIGTERM (a service manager) and SIGINT (Ctrl-C): see `onStopSignal`.
+/// Stop cleanly on SIGTERM/SIGINT (POSIX) or Ctrl-C/Close/Shutdown (Windows).
 fn handleStopSignals(b: *const server.Bound) void {
+    if (comptime builtin.os.tag == .windows) {
+        sys.win.installStopHandler();
+        return;
+    }
     noteStopSocket(b);
-    const act: std.posix.Sigaction = .{ .handler = .{ .handler = onStopSignal }, .mask = std.posix.sigemptyset(), .flags = 0 };
-    std.posix.sigaction(.TERM, &act, null);
-    std.posix.sigaction(.INT, &act, null);
+    PosixSignals.install();
 }
 
 pub fn main(init: std.process.Init) !void {
@@ -263,7 +276,7 @@ fn updateFound(ctx: *anyopaque, v: update.Version) void {
 fn commandLine(init: std.process.Init, arena: std.mem.Allocator) !struct { argv: []const []const u8, env_map: *std.process.Environ.Map, parsed: cli.Parsed } {
     const io = init.io;
     var argv: std.ArrayList([]const u8) = .empty;
-    var it = init.minimal.args.iterate();
+    var it = try init.minimal.args.iterateAllocator(arena);
     _ = it.next();
     while (it.next()) |a| try argv.append(arena, a);
     const env_map = init.environ_map;
@@ -271,13 +284,15 @@ fn commandLine(init: std.process.Init, arena: std.mem.Allocator) !struct { argv:
         .home = env_map.get("HOME"),
         .xdg_config_home = env_map.get("XDG_CONFIG_HOME"),
         .xdg_runtime_dir = env_map.get("XDG_RUNTIME_DIR"),
+        .local_app_data = env_map.get("LOCALAPPDATA"),
+        .user_profile = env_map.get("USERPROFILE"),
         .uid = sys.uid(),
     };
     var diag: cli.Diag = .{};
     const action = cli.parseEnv(arena, argv.items, env, &diag) catch |e| {
         switch (e) {
             error.SocketPathTooLong => {
-                say("rweb: the socket path {f} is {d} bytes, longer than a unix socket path can be here (at most {d}).\n", .{ xfer.Clean{ .s = diag.arg }, diag.arg.len, server.max_unix_path - 1 });
+                say("rweb: the socket path {f} is {d} bytes, longer than a unix socket path can be here (at most {d}).\n", .{ xfer.Clean{ .s = diag.arg }, diag.arg.len, server.max_unix_path -| 1 });
                 say("  Fix: {s}\n", .{socketPathFix(argv.items)});
                 std.process.exit(2);
             },
@@ -390,17 +405,19 @@ fn announce(arena: std.mem.Allocator, io: Io, parsed: cli.Parsed, bound: server.
             }
         }
     }
-    if (parsed.command == .ssh) if (bound.listen == .unix) {
+    if (parsed.command == .ssh) {
         var buf: [4096]u8 = undefined;
         var w: Io.Writer = .fixed(&buf);
-        var hb: [std.posix.HOST_NAME_MAX]u8 = undefined;
-        const host = std.posix.gethostname(&hb) catch "";
-        // The account this process runs as, from the user database (never $USER, which the caller sets).
+        var hb: [256]u8 = undefined;
+        const host = sys.hostname(&hb) orelse "";
         var ub: [256]u8 = undefined;
         const user = accountName(&ub) orelse "";
-        layout.sshNextStep(&w, bound.listen.unix, parsed.ssh_port, user, host, parsed.token_file) catch {};
+        switch (bound.listen) {
+            .unix => |sock| layout.sshNextStep(&w, sock, parsed.ssh_port, user, host, parsed.token_file) catch {},
+            .tcp_loopback => |port| layout.sshNextStepTcp(&w, port, parsed.ssh_port, user, host, parsed.token_file) catch {},
+        }
         say("{s}", .{w.buffered()});
-    };
+    }
 }
 
 /// Who may use the bridge: the owner, this node's own addresses (refused) and the host names requests
@@ -558,7 +575,7 @@ fn listenFailedText(w: *Io.Writer, listen: server.Listen, e: anyerror, problem: 
         .unix => |p| switch (e) {
             error.AddressInUse => try w.print("rweb: another program is already listening on {f} (another rweb?).\n  Fix: stop it, or choose another path with --listen-unix\n", .{xfer.Clean{ .s = p }}),
             error.NotASocket => try w.print("rweb: {f} exists and is not a socket; rweb never replaces it.\n  Fix: move it away, or choose another path with --listen-unix\n", .{xfer.Clean{ .s = p }}),
-            error.NameTooLong => try w.print("rweb: the socket path {f} is {d} bytes, longer than a unix socket path can be here (at most {d}).\n  Fix: {s}\n", .{ xfer.Clean{ .s = p }, p.len, server.max_unix_path - 1, socketPathFix(args) }),
+            error.NameTooLong => try w.print("rweb: the socket path {f} is {d} bytes, longer than a unix socket path can be here (at most {d}).\n  Fix: {s}\n", .{ xfer.Clean{ .s = p }, p.len, server.max_unix_path -| 1, socketPathFix(args) }),
             else => try xfer.explain(w, "its socket", p, e, problem, .{ .item_option = "--listen-unix" }),
         },
         .tcp_loopback => |port| {
@@ -590,7 +607,7 @@ fn socketPathFix(args: []const []const u8) []const u8 {
 
 /// The name of the account this process runs as, from the system's user database (in `buf`).
 pub fn accountName(buf: []u8) ?[]const u8 {
-    return sys.userName(sys.uid(), buf);
+    return sys.currentAccountName(buf);
 }
 
 /// Waiting for Tailscale or Rex at startup: the delay doubles to a cap, and a failure is reported
@@ -680,6 +697,9 @@ pub const RexFinder = struct {
 
     pub fn socket(f: *RexFinder) ?[]const u8 {
         if (f.given) |g| return g;
+        if (comptime builtin.os.tag == .windows) {
+            return if (f.places.len > 0) f.places[0] else null;
+        }
         for (f.places) |p| if (exists(f.io, p)) return p;
         return null;
     }
@@ -734,11 +754,17 @@ pub fn rexProblem(buf: []u8, why: anyerror, where: []const u8) []const u8 {
     return text catch "Rex cannot be reached";
 }
 
-/// Where Rex's user socket may be: the app's on a Mac (first: `XDG_RUNTIME_DIR` is not the Mac's
-/// own setting, and whoever set it chose where it points), `$XDG_RUNTIME_DIR/rex/server.sock`, then
-/// `/run/user/<uid>/rex/server.sock`.
+/// Where Rex's user socket may be: on Windows the per-user named pipe `\\.\pipe\rex-<SID>`, on a
+/// Mac the app's socket first (`XDG_RUNTIME_DIR` is not the Mac's own setting, and whoever set it
+/// chose where it points), `$XDG_RUNTIME_DIR/rex/server.sock`, then `/run/user/<uid>/rex/server.sock`.
 fn rexSocketPlaces(arena: std.mem.Allocator, env: *std.process.Environ.Map) ![]const []const u8 {
     var out: std.ArrayList([]const u8) = .empty;
+    if (comptime builtin.os.tag == .windows) {
+        if (rex.pipe_win.defaultRexPipe(arena) catch null) |pipe| {
+            try out.append(arena, pipe);
+        }
+        return out.items;
+    }
     if (builtin.os.tag == .macos) if (env.get("HOME")) |home| {
         try out.append(arena, try arena.print("{s}/Library/Application Support/Rex/server.sock", .{home}));
     };
@@ -755,6 +781,10 @@ fn exists(io: Io, path: []const u8) bool {
 /// Where `tailscale` is looked for when `--tailscale` is not given: the places its installers put
 /// it, in this order. Never `PATH`.
 pub fn tailscaleCandidates(os: std.Target.Os.Tag) []const []const u8 {
+    if (os == .windows) return &.{
+        "C:\\Program Files\\Tailscale\\tailscale.exe",
+        "C:\\Program Files (x86)\\Tailscale\\tailscale.exe",
+    };
     return if (os.isDarwin()) &.{
         "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
         "/usr/local/bin/tailscale",
@@ -978,6 +1008,7 @@ test "log: rweb's scopes as the build says, Ghostty's errors only, its output pa
 }
 
 test "a secret file must be private, ours, long enough and made of safe characters" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -1009,6 +1040,7 @@ test "a secret file must be private, ours, long enough and made of safe characte
 }
 
 test "a refused tailscale past a link keeps where and what the check found, for the message" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -1052,14 +1084,15 @@ test "listener refusals: two lines, the option that names the port, and the sock
     w = .fixed(&buf);
     try listenFailedText(&w, .{ .unix = "/x/s.sock" }, error.NameTooLong, &no, .ssh, &.{"ssh"});
     var want: [128]u8 = undefined;
-    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), try std.fmt.bufPrint(&want, "(at most {d}).\n  Fix: ", .{server.max_unix_path - 1})) != null);
+    try std.testing.expect(std.mem.indexOf(u8, w.buffered(), try std.fmt.bufPrint(&want, "(at most {d}).\n  Fix: ", .{server.max_unix_path -| 1})) != null);
     if (builtin.os.tag.isDarwin()) try std.testing.expect(std.mem.indexOf(u8, w.buffered(), "--config-dir") != null);
     // The parser and the server agree on the limit for this system.
     try std.testing.expectEqual(server.max_unix_path, cli.maxUnixPath(builtin.os.tag));
-    try std.testing.expectEqual(@as(usize, if (builtin.os.tag.isDarwin()) 104 else 108), server.max_unix_path);
+    try std.testing.expectEqual(@as(usize, if (builtin.os.tag == .windows) 0 else if (builtin.os.tag.isDarwin()) 104 else 108), server.max_unix_path);
 }
 
 test "a socket path too long is refused before its folders are made" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -1082,6 +1115,7 @@ test "the ssh line's user is the account's, from the user database" {
 }
 
 test "a stop signal removes this process's own socket, and nothing put in its place" {
+    if (comptime builtin.os.tag == .windows) return error.SkipZigTest;
     const gpa = std.testing.allocator;
     const io = std.testing.io;
     var rnd: [4]u8 = undefined;
@@ -1126,8 +1160,10 @@ test "tailscale is taken from --tailscale or fixed places, never PATH, and must 
     const T = std.testing;
     // The fixed places: absolute, and per system.
     for ([_]std.Target.Os.Tag{ .linux, .macos }) |os| for (tailscaleCandidates(os)) |c| try T.expect(c[0] == '/');
+    for (tailscaleCandidates(.windows)) |c| try T.expect(win_sec.isWindowsAbsPath(c));
     try T.expectEqualStrings("/Applications/Tailscale.app/Contents/MacOS/Tailscale", tailscaleCandidates(.macos)[0]);
     try T.expectEqualStrings("/usr/bin/tailscale", tailscaleCandidates(.linux)[0]);
+    try T.expectEqualStrings("C:\\Program Files\\Tailscale\\tailscale.exe", tailscaleCandidates(.windows)[0]);
     const cands = tailscaleCandidates(.linux);
     const refused: Probe = .{ .refused = .{ .path = "/usr/bin/tailscale", .why = error.FolderWritableByGroup, .problem = .{ .ext_path = "/usr/bin" } } };
     // Nothing installed.
@@ -1154,6 +1190,15 @@ test "tailscale is taken from --tailscale or fixed places, never PATH, and must 
 }
 
 test "the real probe refuses a program others can change and finds a missing one missing" {
+    if (comptime builtin.os.tag == .windows) {
+        var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        const p: SystemProbe = .{ .arena = arena, .io = std.testing.io };
+        try std.testing.expect(systemProbe(p, "C:\\Windows\\System32\\cmd.exe") == .ok);
+        try std.testing.expect(systemProbe(p, "C:\\Windows\\System32\\rweb-definitely-missing.exe") == .missing);
+        return;
+    }
     var arena_state = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -1214,7 +1259,11 @@ test "the listener is taken first and held while Rex is away; a waiting request 
     var b_owned = true;
     defer if (b_owned) b.deinit(io);
     var a4 = Io.net.IpAddress{ .ip4 = Io.net.Ip4Address.loopback(b.port) };
-    try T.expectError(error.AddressInUse, a4.listen(io, .{}));
+    if (comptime builtin.os.tag == .windows) {
+        try T.expectError(error.AddressInUse, sys.win.listenLoopback(io, false, b.port));
+    } else {
+        try T.expectError(error.AddressInUse, a4.listen(io, .{}));
+    }
     var tok: [layout.secret_len]u8 = undefined;
     try layout.newSecret(io, &tok);
 
@@ -1227,7 +1276,7 @@ test "the listener is taken first and held while Rex is away; a waiting request 
     try ew.interface.writeAll(try std.fmt.bufPrint(&qb, "GET / HTTP/1.1\r\nHost: 127.0.0.1\r\nrweb-token: {s}\r\nConnection: close\r\n\r\n", .{&tok}));
     try ew.interface.flush();
 
-    var late: LateRex = .{ .paths = .{ "/nonexistent-rweb-test/server.sock", "" } };
+    var late: LateRex = .{ .paths = .{ if (comptime builtin.os.tag == .windows) "\\\\.\\pipe\\rweb-test-nonexistent" else "/nonexistent-rweb-test/server.sock", "" } };
     var backoff: Backoff = .{ .delay_ms = 5, .max_ms = 20, .quiet = true };
     var task = try io.concurrent(connectLate, .{ gpa, io, &late, &backoff });
     var task_done = false;
@@ -1239,11 +1288,23 @@ test "the listener is taken first and held while Rex is away; a waiting request 
     try late.waitAsked(io, 3);
     late.which.store(1, .release);
     try late.waitAsked(io, 3);
-    try T.expectError(error.AddressInUse, a4.listen(io, .{}));
-    try T.expectError(error.AddressInUse, a4.listen(io, .{ .reuse_address = true }));
-    if (b.listener6 != null) {
-        var a6 = Io.net.IpAddress{ .ip6 = Io.net.Ip6Address.loopback(b.port) };
-        try T.expectError(error.AddressInUse, a6.listen(io, .{}));
+    if (comptime builtin.os.tag == .windows) {
+        try T.expectError(error.AddressInUse, sys.win.listenLoopback(io, false, b.port));
+        if (a4.listen(io, .{ .reuse_address = true })) |s_| {
+            var s = s_;
+            s.deinit(io);
+            return error.PortWasHijacked;
+        } else |_| {}
+        if (b.listener6 != null) {
+            try T.expectError(error.AddressInUse, sys.win.listenLoopback(io, true, b.port));
+        }
+    } else {
+        try T.expectError(error.AddressInUse, a4.listen(io, .{}));
+        try T.expectError(error.AddressInUse, a4.listen(io, .{ .reuse_address = true }));
+        if (b.listener6 != null) {
+            var a6 = Io.net.IpAddress{ .ip6 = Io.net.Ip6Address.loopback(b.port) };
+            try T.expectError(error.AddressInUse, a6.listen(io, .{}));
+        }
     }
 
     // Rex comes up.
@@ -1317,5 +1378,6 @@ test {
     _ = doctor;
     _ = sys;
     _ = proc;
+    _ = win_sec;
     _ = @import("bench.zig");
 }

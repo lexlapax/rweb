@@ -11,34 +11,59 @@ const builtin = @import("builtin");
 const posix = std.posix;
 const c = std.c;
 
+const is_windows = builtin.os.tag == .windows;
+pub const win = if (is_windows) @import("sys_win.zig") else struct {};
+pub const Mode = if (is_windows) u32 else c.mode_t;
+pub const Pid = if (is_windows) usize else c.pid_t;
+
 comptime {
-    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin()) @compileError("rweb runs on Linux and macOS only");
+    if (builtin.os.tag != .linux and !builtin.os.tag.isDarwin() and builtin.os.tag != .windows)
+        @compileError("rweb runs on Linux, macOS and Windows only");
 }
 
 // ---- who we are ----
 
 pub fn uid() u32 {
+    if (comptime is_windows) return 0;
     return @intCast(c.getuid());
 }
 
 pub fn gid() u32 {
+    if (comptime is_windows) return 0;
     return @intCast(c.getgid());
 }
 
-/// `HOME` from the environment the C library holds, or null.
+/// `HOME` (POSIX) or `USERPROFILE` (Windows) from the environment, or null.
 pub fn home() ?[]const u8 {
+    if (comptime is_windows) return win.home();
     return std.mem.span(c.getenv("HOME") orelse return null);
+}
+
+/// The current account's name, copied into `buf`; null when unavailable or too long.
+pub fn currentAccountName(buf: []u8) ?[]const u8 {
+    if (comptime is_windows) return win.currentAccountName(buf);
+    return userName(uid(), buf);
+}
+
+/// This machine's host name, copied into `buf`; null when unavailable.
+pub fn hostname(buf: []u8) ?[]const u8 {
+    if (comptime is_windows) return win.hostname(buf);
+    var hb: [posix.HOST_NAME_MAX]u8 = undefined;
+    const h = posix.gethostname(&hb) catch return null;
+    return copyName(h, buf);
 }
 
 /// A user's name from the system's user database, copied into `buf`; null when there is none or it
 /// does not fit.
 pub fn userName(id: u32, buf: []u8) ?[]const u8 {
+    if (comptime is_windows) return win.currentAccountName(buf);
     const pw = c.getpwuid(@intCast(id)) orelse return null;
     return copyName(std.mem.span(pw.name orelse return null), buf);
 }
 
 /// A group's name from the system's group database, copied into `buf`; null as for `userName`.
 pub fn groupName(id: u32, buf: []u8) ?[]const u8 {
+    if (comptime is_windows) return null;
     const gr = c.getgrgid(@intCast(id)) orelse return null;
     return copyName(std.mem.span(gr.name orelse return null), buf);
 }
@@ -51,30 +76,35 @@ fn copyName(name: []const u8, buf: []u8) ?[]const u8 {
 
 // ---- in a signal handler ----
 
-/// End the process at once (`_exit`): no `defer`, no flush. Safe in a signal handler.
+/// End the process at once (`_exit` on POSIX, `ExitProcess` on Windows): no `defer`, no flush.
 pub fn exitNow(code: u8) noreturn {
+    if (comptime is_windows) win.exitNow(code);
     c._exit(code);
 }
 
 /// Remove `name` in folder `dir_fd`, if it can be. Safe in a signal handler; the result is not
 /// looked at, since the process is ending and has nobody to tell.
 pub fn unlinkAtBestEffort(dir_fd: posix.fd_t, name: [*:0]const u8) void {
+    if (comptime is_windows) return;
     _ = c.unlinkat(dir_fd, name, 0);
 }
 
 // ---- files ----
 
 /// Set the process's file mode creation mask, returning the one it replaces.
-pub fn umask(mask: c.mode_t) c.mode_t {
+pub fn umask(mask: Mode) Mode {
+    if (comptime is_windows) return 0;
     return c.umask(mask);
 }
 
-pub fn chmod(path: [*:0]const u8, mode: c.mode_t) error{ChmodFailed}!void {
+pub fn chmod(path: [*:0]const u8, mode: Mode) error{ChmodFailed}!void {
+    if (comptime is_windows) return error.ChmodFailed;
     if (c.chmod(path, mode) != 0) return error.ChmodFailed;
 }
 
 /// Make a named pipe (tests use one as a file that is neither regular nor a folder).
-pub fn mkfifo(path: [*:0]const u8, mode: c.mode_t) error{MkfifoFailed}!void {
+pub fn mkfifo(path: [*:0]const u8, mode: Mode) error{MkfifoFailed}!void {
+    if (comptime is_windows) return error.MkfifoFailed;
     const mkfifo_c = @extern(*const fn ([*:0]const u8, c.mode_t) callconv(.c) c_int, .{ .name = "mkfifo" });
     if (mkfifo_c(path, mode) != 0) return error.MkfifoFailed;
 }
@@ -86,6 +116,7 @@ pub const OwnerMode = struct { uid: u32, gid: u32 = 0, mode: u32 };
 pub const Node = struct { dev: u64, ino: u64, uid: u32, gid: u32, mode: u32 };
 
 pub fn fdOwnerMode(fd: posix.fd_t) error{StatFailed}!OwnerMode {
+    if (comptime is_windows) return error.StatFailed;
     if (builtin.os.tag == .linux) {
         const linux = std.os.linux;
         var stx: linux.Statx = undefined;
@@ -101,6 +132,7 @@ pub fn fdOwnerMode(fd: posix.fd_t) error{StatFailed}!OwnerMode {
 
 /// The entry `name` in folder `dir_fd`, never following a link.
 pub fn statAt(dir_fd: posix.fd_t, name: [*:0]const u8) error{ FileNotFound, StatFailed }!Node {
+    if (comptime is_windows) return error.StatFailed;
     if (builtin.os.tag == .linux) {
         const linux = std.os.linux;
         var stx: linux.Statx = undefined;
@@ -129,6 +161,7 @@ pub fn statAt(dir_fd: posix.fd_t, name: [*:0]const u8) error{ FileNotFound, Stat
 
 /// The target of the link `name` in folder `dir_fd`, in `buf`.
 pub fn readLinkAt(dir_fd: posix.fd_t, name: [*:0]const u8, buf: []u8) error{ NameTooLong, ReadFailed }![]const u8 {
+    if (comptime is_windows) return error.ReadFailed;
     const n = c.readlinkat(dir_fd, name, buf.ptr, buf.len);
     if (n < 0) return error.ReadFailed;
     const len: usize = @intCast(n);
@@ -138,6 +171,7 @@ pub fn readLinkAt(dir_fd: posix.fd_t, name: [*:0]const u8, buf: []u8) error{ Nam
 
 /// Give `old_dir`'s `old_name` the further name `new_name` in `new_dir`; never replaces a name.
 pub fn linkAt(old_dir: posix.fd_t, old_name: [*:0]const u8, new_dir: posix.fd_t, new_name: [*:0]const u8) error{ PathAlreadyExists, AccessDenied, NoSpaceLeft, DiskQuota, ReadOnlyFileSystem, LinkFailed }!void {
+    if (comptime is_windows) return win.linkAt(old_dir, old_name, new_dir, new_name);
     if (c.linkat(old_dir, old_name, new_dir, new_name, 0) == 0) return;
     return switch (c.errno(@as(c_int, -1))) {
         .EXIST => error.PathAlreadyExists,
@@ -218,6 +252,7 @@ comptime {
 }
 
 pub fn fdMount(fd: posix.fd_t) error{StatFailed}!Mount {
+    if (comptime is_windows) return error.StatFailed;
     if (builtin.os.tag == .linux) {
         const linux = std.os.linux;
         // `struct statfs` starts with `f_type`, a word (`__fsword_t`): 8 bytes on the 64-bit systems
@@ -349,7 +384,8 @@ pub fn dropInheritedAcl(fd: posix.fd_t) void {
 
 /// Whether `pid` has exited, without waiting: its status (as `waitpid` gives it), or null while it
 /// runs. `error.WaitFailed` when it is not ours to wait for (any more).
-pub fn waitNoHang(pid: c.pid_t) error{WaitFailed}!?u32 {
+pub fn waitNoHang(pid: Pid) error{WaitFailed}!?u32 {
+    if (comptime is_windows) @compileError("waitNoHang is POSIX-only; Windows uses proc_win.zig");
     while (true) {
         var status: c_int = undefined;
         const got = c.waitpid(pid, &status, c.W.NOHANG);
@@ -364,13 +400,15 @@ pub fn waitNoHang(pid: c.pid_t) error{WaitFailed}!?u32 {
 
 /// Wait for `pid` to end and reap it. Best effort: used after SIGKILL, whose wait cannot fail but by
 /// the process not being ours, and then there is nothing to reap.
-pub fn reap(pid: c.pid_t) void {
+pub fn reap(pid: Pid) void {
+    if (comptime is_windows) @compileError("reap is POSIX-only; Windows uses proc_win.zig");
     var status: c_int = undefined;
     while (c.waitpid(pid, &status, 0) < 0 and c.errno(@as(c_int, -1)) == .INTR) {}
 }
 
 /// Send `sig` to `pid` (a negative `pid` names a process group; signal 0 only asks whether it exists).
-pub fn kill(pid: c.pid_t, sig: c.SIG) error{ ProcessNotFound, KillFailed }!void {
+pub fn kill(pid: Pid, sig: if (is_windows) u8 else c.SIG) error{ ProcessNotFound, KillFailed }!void {
+    if (comptime is_windows) @compileError("kill is POSIX-only; Windows uses proc_win.zig");
     if (c.kill(pid, sig) == 0) return;
     return switch (c.errno(@as(c_int, -1))) {
         .SRCH => error.ProcessNotFound,
@@ -396,8 +434,10 @@ pub const ListenError = error{
 
 /// A listening loopback TCP socket on `port` (0: the system picks; the port taken is returned):
 /// close-on-exec, `SO_REUSEADDR` (a restart is not held up by old connections in TIME_WAIT) and never
-/// `SO_REUSEPORT`; IPv6 is `IPV6_V6ONLY`.
+/// `SO_REUSEPORT`; IPv6 is `IPV6_V6ONLY`. On Windows, `server.zig` uses `sys.win.listenLoopback`
+/// directly over Zig's native AFD backend without `SO_REUSEADDR`.
 pub fn listenLoopback(family: Family, port: u16) ListenError!struct { fd: posix.fd_t, port: u16 } {
+    if (comptime is_windows) @compileError("listenLoopback(fd) is POSIX-only; Windows uses sys.win.listenLoopback");
     const af: c_uint = if (family == .v4) posix.AF.INET else posix.AF.INET6;
     const fd = c.socket(af, posix.SOCK.STREAM, 0);
     if (fd < 0) return switch (c.errno(fd)) {
@@ -443,7 +483,18 @@ pub fn listenLoopback(family: Family, port: u16) ListenError!struct { fd: posix.
 }
 
 comptime {
-    std.debug.assert(@offsetOf(posix.sockaddr.in, "port") == @offsetOf(posix.sockaddr.in6, "port"));
+    if (!is_windows) std.debug.assert(@offsetOf(posix.sockaddr.in, "port") == @offsetOf(posix.sockaddr.in6, "port"));
+}
+
+/// Shut down a stream in both directions and wake any blocked reader/writer. On Windows AFD,
+/// `IOCTL_AFD_PARTIAL_DISCONNECT` without `ABORTIVE` does not wake an already-pending receive,
+/// so an abortive disconnect is sent too (completing pending I/O with `STATUS_LOCAL_DISCONNECT`).
+pub fn shutdownStream(io: std.Io, stream: std.Io.net.Stream) void {
+    if (comptime is_windows) {
+        win.abortSocket(stream.socket.handle);
+        return;
+    }
+    stream.shutdown(io, .both) catch {};
 }
 
 // ---- tests ----
@@ -452,6 +503,11 @@ const testing = std.testing;
 
 test "sys: names, ids and a refused kill come back as values and errors" {
     var buf: [256]u8 = undefined;
+    if (comptime is_windows) {
+        try testing.expect(currentAccountName(&buf) != null);
+        try testing.expect(hostname(&buf) != null);
+        return;
+    }
     try testing.expect(userName(uid(), &buf) != null);
     _ = groupName(gid(), &buf); // a group may have no name; only that the call is sound
     try testing.expect(userName(uid(), buf[0..0]) == null); // does not fit
@@ -462,6 +518,20 @@ test "sys: names, ids and a refused kill come back as values and errors" {
 }
 
 test "sys: a loopback listener on port 0 reports the port it took, and refuses that port again" {
+    if (comptime is_windows) {
+        const io = testing.io;
+        var l = try win.listenLoopback(io, false, 0);
+        defer l.deinit(io);
+        const port = l.socket.address.getPort();
+        try testing.expect(port != 0);
+        try testing.expectError(error.AddressInUse, win.listenLoopback(io, false, port));
+        if (win.listenLoopback(io, true, 0)) |l6_| {
+            var l6 = l6_;
+            defer l6.deinit(io);
+            try testing.expect(l6.socket.address.getPort() != 0);
+        } else |e| try testing.expect(e == error.AddressFamilyUnsupported or e == error.AddressNotAvailable);
+        return;
+    }
     const l = try listenLoopback(.v4, 0);
     defer _ = c.close(l.fd); // test cleanup
     try testing.expect(l.port != 0);
@@ -477,12 +547,13 @@ test "sys: stat, link and readlink in a folder, and their errors" {
     defer tmp.cleanup();
     const fd = tmp.dir.handle;
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "a", .data = "x" });
+    try linkAt(fd, "a", fd, "b");
+    try testing.expectError(error.PathAlreadyExists, linkAt(fd, "a", fd, "b"));
+    if (comptime is_windows) return;
     const n = try statAt(fd, "a");
     try testing.expectEqual(@as(u32, 0o100000), n.mode & 0o170000);
     try testing.expectEqual(uid(), n.uid);
     try testing.expectError(error.FileNotFound, statAt(fd, "missing"));
-    try linkAt(fd, "a", fd, "b");
-    try testing.expectError(error.PathAlreadyExists, linkAt(fd, "a", fd, "b"));
     try testing.expectEqual(n.ino, (try statAt(fd, "b")).ino);
     try tmp.dir.symLink(testing.io, "a", "l", .{});
     var buf: [16]u8 = undefined;
