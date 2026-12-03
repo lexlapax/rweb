@@ -36,6 +36,8 @@ const state = {
   alertLastFire: new Map(),               // alertKey(session, block) -> {kind, at} for client cooldown
   alertSound: LS.get('alertSound', true) !== false,
   alertNotify: LS.get('alertNotify', false) === true,
+  themeMode: K.normalizeThemeMode(LS.get('themeMode', 'rex')),
+  rexTheme: null,                         // latest live `theme` frame from Rex
 };
 const link = {lastRx: performance.now(), healthy: false};
 
@@ -92,9 +94,6 @@ if (kind === 'wterm') {
     ta.addEventListener('compositionend', inp._onCompositionEnd); ta.addEventListener('input', inp._onInput);
     fitAddon = {proposeDimensions: () => term.proposeDimensions($('stage').clientWidth, $('stage').clientHeight)};
     termKind = 'wterm';
-    // The page behind the grid matches wterm's own background until Rex sends a theme.
-    const own = getComputedStyle($('term')).getPropertyValue('--term-bg').trim();
-    if (own) document.documentElement.style.setProperty('--term-bg', own);
   } catch (e) { console.warn('wterm did not start; using xterm.js', e); startupNote = 'wterm did not start: using the standard terminal'; term = null; }
 }
 if (!term) {
@@ -119,12 +118,17 @@ if (!term) {
 let lastOutputAt = 0;
 function logoTurns() {
   lastOutputAt = Date.now();
-  const logo = $('crumb-logo');
-  if (logo && !logo.classList.contains('turning')) logo.classList.add('turning');
+  for (const id of ['crumb-logo', 'list-logo']) {
+    const logo = $(id);
+    if (logo && !logo.classList.contains('turning')) logo.classList.add('turning');
+  }
 }
-$('crumb-logo').addEventListener('animationiteration', e => {
-  if (!K.keepTurning(Date.now(), lastOutputAt)) e.target.classList.remove('turning');
-});
+for (const id of ['crumb-logo', 'list-logo']) {
+  const logo = $(id);
+  if (logo) logo.addEventListener('animationiteration', e => {
+    if (!K.keepTurning(Date.now(), lastOutputAt)) e.target.classList.remove('turning');
+  });
+}
 
 // Nothing goes out on a token-mode connection before its first message showed it is rweb (`connect`).
 function send(obj) { if (state.ws && state.ws.readyState === 1 && state.linkChecked) state.ws.send(JSON.stringify(obj)); }
@@ -304,7 +308,7 @@ function scheduleFit() {
   clearTimeout(fitTimer);
   fitTimer = setTimeout(() => {
     if (!autoFitOn() || !ready() || state.observe || !state.rexUp || document.visibilityState !== 'visible') return;
-    const stage = $('stage'); if (stage.hidden) return;
+    const stage = $('stage'); if ($('pane').hidden) return;
     const d = term.proposeDimensions(stage.clientWidth - 2, stage.clientHeight);
     if (!d || (d.cols === state.cols && d.rows === state.rows)) return;
     const key = d.cols + 'x' + d.rows; if (key === lastFit) return;     // asked already; do not repeat
@@ -313,7 +317,7 @@ function scheduleFit() {
 }
 function layout() {
   const stage = $('stage');
-  if (stage.hidden) return;
+  if ($('pane').hidden) return;
   if (autoFitOn()) { $('term').style.transform = ''; term.setFontPx(state.fontSize); scheduleFit(); return; }
   if (termKind === 'wterm') {
     // No CSS scaling for wterm (it would break its cell measuring and typing overlay): the font shrinks instead.
@@ -337,20 +341,49 @@ function followViewport() {
 if (window.visualViewport) { visualViewport.addEventListener('resize', followViewport); visualViewport.addEventListener('scroll', followViewport); }
 followViewport();
 
-function hex(c) { return c && !c.startsWith('#') ? '#' + c : c; }
-function applyTheme(t) {
-  if (termKind === 'wterm' && !LS.get('rextheme', false)) return;   // Ovis's colours, not Rex's
-  const theme = {};
-  if (t.foreground) theme.foreground = hex(t.foreground);
-  if (t.background) {
-    theme.background = hex(t.background);
-    document.documentElement.style.setProperty('--term-bg', theme.background);
-    $('theme-color').setAttribute('content', theme.background);
+const PREFERS_LIGHT = matchMedia('(prefers-color-scheme: light)');
+const XTERM_ANSI = ['black','red','green','yellow','blue','magenta','cyan','white','brightBlack','brightRed','brightGreen','brightYellow','brightBlue','brightMagenta','brightCyan','brightWhite'];
+function applyChromePalette(p) {
+  const r = document.documentElement;
+  r.setAttribute('data-scheme', p.scheme);
+  const vars = {
+    '--canvas': p.canvas, '--panel': p.panel, '--panel-subtle': p.panelSubtle, '--raised': p.raised,
+    '--term-bg': p.termBg, '--term-fg': p.termFg, '--term-cursor': p.termCursor,
+    '--line-subtle': p.lineSubtle, '--line': p.line,
+    '--control': p.control, '--control-hover': p.controlHover, '--control-active': p.controlActive,
+    '--fg': p.fg, '--dim': p.dim, '--dim-2': p.dim2,
+    '--accent': p.accent, '--accent-solid': p.accentSolid, '--accent-on-solid': p.accentOnSolid, '--accent-container': p.accentContainer,
+    '--good': p.good, '--warn': p.warn, '--bad': p.bad,
+    '--banner-bg': p.bannerBg, '--banner-fg': p.bannerFg, '--banner-line': p.bannerLine,
+    '--bad-banner-bg': p.badBannerBg, '--bad-banner-fg': p.badBannerFg, '--bad-banner-line': p.badBannerLine,
+    '--selection-bg': p.selectionBg,
+  };
+  for (const [k, v] of Object.entries(vars)) r.style.setProperty(k, v);
+  $('theme-color').setAttribute('content', p.panelSubtle);
+  if (termKind === 'wterm') {
+    term.options.theme = {
+      foreground: p.termFg, background: p.termBg, cursor: p.termCursor,
+      palette: p.palette.map((c, i) => `${i}=${String(c).replace(/^#/, '')}`),
+    };
+  } else {
+    const xt = {foreground: p.termFg, background: p.termBg, cursor: p.termCursor, selectionBackground: p.selectionBg};
+    p.palette.forEach((c, i) => { if (XTERM_ANSI[i]) xt[XTERM_ANSI[i]] = c; });
+    term.options.theme = xt;
   }
-  if (t.cursor) theme.cursor = hex(t.cursor);
-  if (t.palette) theme.palette = t.palette;      // wterm uses it; xterm.js ignores it
-  term.options.theme = theme;
 }
+function applyActiveTheme() {
+  const fallback = PREFERS_LIGHT.matches ? 'merino-light' : 'merino-dark';
+  const p = state.themeMode === 'rex'
+    ? K.deriveRexChrome(state.rexTheme, fallback)
+    : K.REX_THEMES[state.themeMode] || K.REX_THEMES[fallback];
+  applyChromePalette(p);
+}
+function applyTheme(t) {
+  state.rexTheme = t;
+  if (state.themeMode === 'rex') applyActiveTheme();
+}
+if (PREFERS_LIGHT.addEventListener) PREFERS_LIGHT.addEventListener('change', () => { if (state.themeMode === 'rex' && !state.rexTheme) applyActiveTheme(); });
+applyActiveTheme();
 
 function setFontSize(n) {
   state.fontSize = K.clampFont(n); LS.set('fontSize', state.fontSize);
@@ -629,7 +662,7 @@ function handleMessage(m) {
       state.info = null; renderInfo(); pollInfo();
       state.cols = m.cols; state.rows = m.rows; state.historyRows = m.history_rows;
       state.exited = (m.exited !== undefined && m.exited !== null) ? m.exited : null;
-      $('empty').hidden = true; $('stage').hidden = false; $('keys').hidden = false;
+      $('empty').hidden = true; $('pane').hidden = false; $('keys').hidden = false;
       term.resize(m.cols, m.rows); layout(); updateControls(); renderStatus();
       if (!NARROW.matches) term.focus();
       pumpUploads();
@@ -721,7 +754,7 @@ function openRetry(m) {
   const r = state.restore; clearTimeout(r.timer);
   const text = m.transient !== true && m.rate === true ? 'Too many requests; retrying…' : 'Rex is not answering; retrying…';
   notice(text);
-  if ($('stage').hidden) $('empty').textContent = text;
+  if ($('pane').hidden) $('empty').textContent = text;
   r.timer = setTimeout(() => { r.timer = 0; retryOpen(r); }, K.openRetryDelay(r.attempt++));
 }
 function retryOpen(r) {
@@ -740,7 +773,7 @@ function clearView(text) {
   state.info = null; renderInfo(); forgetPaste(); stopRestore(); copyPendingView = null;
   state.current = null; state.opened = false; state.exited = null; state.viewGen++;
   dropForeignUploads();
-  $('stage').hidden = true; $('keys').hidden = true; $('empty').hidden = false; $('empty').textContent = text;
+  $('pane').hidden = true; $('keys').hidden = true; $('empty').hidden = false; $('empty').textContent = text;
   renderAll(); updateControls(); renderStatus();
 }
 
@@ -978,7 +1011,16 @@ $('more').onclick = () => openPop($('more'), pop => {
     ntf.setAttribute('role', 'menuitemcheckbox'); ntf.setAttribute('aria-pressed', String(state.alertNotify));
   }
   if (termKind === 'wterm') { const af = item(pop, autoFitOn() ? 'Fit Rex to this screen: on' : 'Fit Rex to this screen: off', () => { LS.set('autofit', !autoFitOn()); lastFit = ''; closePop(); layout(); }); af.setAttribute('role', 'menuitemcheckbox'); af.setAttribute('aria-pressed', String(autoFitOn())); }
-  if (termKind === 'wterm') { const rt = item(pop, LS.get('rextheme', false) ? 'Use Rex colours: on' : 'Use Rex colours: off', () => { LS.set('rextheme', !LS.get('rextheme', false)); location.reload(); }); rt.setAttribute('role', 'menuitemcheckbox'); }
+  {
+    const tm = item(pop, `Theme: ${K.THEME_LABELS[state.themeMode] || 'Follow Rex'}`, () => {
+      state.themeMode = K.nextThemeMode(state.themeMode);
+      LS.set('themeMode', state.themeMode);
+      applyActiveTheme();
+      closePop();
+      notice(`Theme: ${K.THEME_LABELS[state.themeMode]}`);
+    }, 'pop-theme');
+    tm.title = 'Cycle between Rex’s live theme and built-in Rex presets';
+  }
   item(pop, 'Fit terminal to this window…', async () => {
     closePop();
     const d = fitAddon.proposeDimensions(), held = holdView();

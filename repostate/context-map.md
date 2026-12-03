@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Waiting-for-input alerts and sound notifications implemented in wt/input-notify; next: live Rex verification, merge to main, then Rex-matching UI and color scheme for 0.4.0).
+Last updated: 2026-12-03 (Rex-matching UI layout and live color scheme implemented in wt/rex-ui-theme; ready to test, merge into main, and review 0.4.0 readiness with owner).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,28 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-03: Rex-matching UI layout and live color scheme
+
+Aligned `rweb`'s web UI and color scheme with Rex desktop on `wt/rex-ui-theme`:
+- **Color scheme ([src/bridge/web/keys.js](../src/bridge/web/keys.js), [app.js](../src/bridge/web/app.js), [app.css](../src/bridge/web/app.css), [login.css](../src/bridge/web/login.css), [manifest.webmanifest](../src/bridge/web/manifest.webmanifest)):**
+  - Defaults to Rex's Merino Dark (`#0c0e11` canvas, `#101319` sidebar, `#131519` top chrome,
+    `#1e2023` raised tabs/popovers, `#0e1117` terminal, `#4582f9` accent) and Merino Light
+    (`prefers-color-scheme: light`) across the workspace and sign-in page.
+  - Live Rex theme sync (`Theme: Follow Rex`, default): `deriveRexChrome` derives the full dark or
+    light UI surface ladder, semantic status colors, banners, and 16-color ANSI palette for both
+    `wterm` and `xterm.js` from Rex's live `theme` frame, with instant switching in the ⋯ menu
+    between Follow Rex, Merino Dark, Merino Light, and Charcoal Atelier.
+- **UI layout ([src/bridge/web/index.html](../src/bridge/web/index.html), [app.css](../src/bridge/web/app.css)):**
+  - Full-height left sidebar beside the main workspace column (`#bar`, elevated pill `#tabrow`,
+    framed `#stage` terminal pane), hover-revealed sidebar row actions on desktop (always visible on
+    coarse touch pointers), and responsive slide-over drawer + keybar on phones.
+- **Verified:** `zig build web-test` (50/50), `zig fmt --check src build.zig tools`,
+  `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`, live headless Chrome screenshot check
+  (dark & light themes, zero console errors, throwaway `rweb-test-ui` session destroyed), and
+  `repostate verify`.
+- **Next:** merge `wt/rex-ui-theme` into `main` and check with owner before bumping to `0.4.0` and
+  pushing/releasing.
 
 ## 2026-12-03: Waiting-for-input alerts and sound notifications
 

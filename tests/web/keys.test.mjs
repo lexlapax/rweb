@@ -661,3 +661,58 @@ test('terminal alerts: sanitization, summaries, cooldown, title and preferences'
   assert.deepEqual(K.shouldFireAlert('bell', {sound: true, notify: false}), {visual: true, sound: true, notify: false});
   assert.deepEqual(K.shouldFireAlert('clear', {sound: true, notify: true}), {visual: false, sound: false, notify: false});
 });
+
+test('Rex theme presets and live chrome derivation', () => {
+  assert.equal(K.normalizeThemeMode('rex'), 'rex');
+  assert.equal(K.normalizeThemeMode('merino-light'), 'merino-light');
+  assert.equal(K.normalizeThemeMode('garbage'), 'rex');
+  assert.equal(K.nextThemeMode('rex'), 'merino-dark');
+  assert.equal(K.nextThemeMode('merino-dark'), 'merino-light');
+  assert.equal(K.nextThemeMode('merino-light'), 'charcoal-atelier');
+  assert.equal(K.nextThemeMode('charcoal-atelier'), 'rex');
+
+  // Fallback when no live theme has arrived yet.
+  const fb = K.deriveRexChrome(null, 'merino-dark');
+  assert.equal(fb.scheme, 'dark');
+  assert.equal(fb.termBg, '#0e1117');
+  assert.equal(fb.palette.length, 16);
+
+  // Dark live Rex theme with chromatic cursor accent & custom ANSI colors.
+  const dark = K.deriveRexChrome({
+    scheme: 'dark',
+    background: '161616',
+    foreground: 'd5d2cd',
+    cursor: 'dc6845',
+    palette: ['1=d27053', '2=9dab86', '3=cbaf7c', '4=8ea0b2'],
+  });
+  assert.equal(dark.scheme, 'dark');
+  assert.equal(dark.termBg, '#161616');
+  assert.equal(dark.fg, '#d5d2cd');
+  assert.equal(dark.accent, '#dc6845');
+  assert.equal(dark.bad, '#d27053');
+  assert.equal(dark.good, '#9dab86');
+  assert.equal(dark.warn, '#cbaf7c');
+  assert.equal(dark.palette[1], '#d27053');
+
+  // Neutral gray cursor falls back to palette[4] (ANSI blue) for accent.
+  const neutralCur = K.deriveRexChrome({
+    background: '#0e1117',
+    foreground: '#e7edf3',
+    cursor: '#e7edf3',
+    palette: ['4=66a4ff'],
+  });
+  assert.equal(neutralCur.scheme, 'dark');
+  assert.equal(neutralCur.accent, '#66a4ff');
+
+  // Light theme auto-detected from luminance even without explicit `scheme`.
+  const light = K.deriveRexChrome({
+    background: '#ffffff',
+    foreground: '#202328',
+    cursor: '#0b60ed',
+    palette: ['1=c6242c', '2=14661e', '3=995c00', '4=0b60ed'],
+  });
+  assert.equal(light.scheme, 'light');
+  assert.equal(light.termBg, '#ffffff');
+  assert.equal(light.accent, '#0b60ed');
+  assert.equal(light.accentOnSolid, '#ffffff');
+});

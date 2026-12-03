@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#181818" id="theme-color">
+<meta name="theme-color" content="#0c0e11" id="theme-color">
 <title>rweb</title>
 <link rel="icon" href="icons/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="icons/favicon.ico" sizes="16x16 32x32 48x48">
@@ -14,30 +14,36 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header id="bar">
-  <button id="menu" class="icon" aria-label="Sessions and terminals" aria-controls="list" aria-expanded="true">&#9776;</button>
-  <div id="crumb" aria-live="polite"><div id="crumb-main"><a id="crumb-home" href="https://github.com/lexlapax/rweb" target="_blank" rel="noopener noreferrer" title="About rweb (opens its page on GitHub)" aria-label="About rweb (opens its page on GitHub)"><img id="crumb-logo" src="icons/favicon.svg" alt="" width="22" height="22"></a><span id="crumb-session"></span><span id="crumb-sep" aria-hidden="true"> &rsaquo; </span><span id="crumb-term"></span><span id="crumb-count" class="dim"></span></div><div id="crumb-sub" class="dim"></div></div>
-  <button id="tabsel" hidden aria-haspopup="menu" aria-expanded="false" aria-label="Switch terminal"></button>
-  <span class="spacer"></span>
-  <span id="dot" class="dot" role="status" aria-label="connecting" title="connecting"></span>
-  <button id="more" class="icon" aria-label="More" aria-haspopup="menu" aria-expanded="false">&#8943;</button>
-</header>
-<div id="tabrow" hidden><nav id="tabs" aria-label="Terminals in this session"></nav><span id="ports" aria-label="Listening ports"></span><button id="tab-menu" aria-label="This terminal" aria-haspopup="menu" aria-expanded="false" title="This terminal">&#8943;</button><button id="tab-add" aria-label="New terminal in this session" title="New terminal">+</button></div>
-<div id="banner" hidden role="status"><span id="banner-text"></span><button id="banner-act" type="button" hidden>Reconnect</button></div>
-<main>
+<main id="shell">
   <nav id="list" aria-label="Sessions and terminals" class="open">
-    <div class="row"><button id="new-session">New session</button></div>
+    <div id="list-head">
+      <div id="list-brand"><img id="list-logo" src="icons/favicon.svg" alt="" width="18" height="18"><span>Sessions</span></div>
+      <button id="new-session" title="New session" aria-label="New session">+</button>
+    </div>
     <div id="tree"></div>
   </nav>
   <div id="scrim"></div>
-  <section id="view">
-    <div id="empty" class="dim">Pick a terminal from the list.</div>
-    <div id="stage" hidden><div id="term"></div></div>
-    <div id="keys" hidden aria-label="Extra keys">
-      <div id="keys-more" hidden></div>
-      <div id="keys-main"></div>
-    </div>
-  </section>
+  <div id="workspace">
+    <header id="bar">
+      <button id="menu" class="icon" aria-label="Sessions and terminals" aria-controls="list" aria-expanded="true">&#9776;</button>
+      <div id="crumb" aria-live="polite"><div id="crumb-main"><a id="crumb-home" href="https://github.com/lexlapax/rweb" target="_blank" rel="noopener noreferrer" title="About rweb (opens its page on GitHub)" aria-label="About rweb (opens its page on GitHub)"><img id="crumb-logo" src="icons/favicon.svg" alt="" width="20" height="20"></a><span id="crumb-session"></span><span id="crumb-sep" aria-hidden="true"> &rsaquo; </span><span id="crumb-term"></span><span id="crumb-count" class="dim"></span></div><div id="crumb-sub" class="dim"></div></div>
+      <button id="tabsel" hidden aria-haspopup="menu" aria-expanded="false" aria-label="Switch terminal"></button>
+      <span class="spacer"></span>
+      <span id="ports" aria-label="Listening ports"></span>
+      <span id="dot" class="dot" role="status" aria-label="connecting" title="connecting"></span>
+      <button id="more" class="icon" aria-label="More" aria-haspopup="menu" aria-expanded="false">&#8943;</button>
+    </header>
+    <div id="tabrow" hidden><nav id="tabs" aria-label="Terminals in this session"></nav><button id="tab-add" aria-label="New terminal in this session" title="New terminal">+</button><span class="spacer"></span><button id="tab-menu" aria-label="This terminal" aria-haspopup="menu" aria-expanded="false" title="This terminal">&#8943;</button></div>
+    <div id="banner" hidden role="status"><span id="banner-text"></span><button id="banner-act" type="button" hidden>Reconnect</button></div>
+    <section id="view">
+      <div id="empty" class="dim">Pick a terminal from the list.</div>
+      <div id="pane" hidden><div id="stage"><div id="term"></div></div></div>
+      <div id="keys" hidden aria-label="Extra keys">
+        <div id="keys-more" hidden></div>
+        <div id="keys-main"></div>
+      </div>
+    </section>
+  </div>
 </main>
 
 <div id="pop" class="pop" role="menu" hidden></div>

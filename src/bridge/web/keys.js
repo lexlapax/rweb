@@ -517,7 +517,147 @@
     };
   }
 
-  const api = {ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
+  // ---- Rex-matching themes and live chrome derivation ----
+  // Built-in presets mirror Rex's default dark/light themes (Merino Dark, Merino Light) and
+  // Charcoal Atelier. When Rex sends a live `theme` frame, `deriveRexChrome` builds the full
+  // semantic UI surface ladder (canvas, sidebar, top chrome, raised tabs/popovers, borders, text,
+  // accents and banners) directly from Rex's live colours so dark and light themes stay cohesive.
+  const REX_THEMES = {
+    'merino-dark': {
+      scheme: 'dark',
+      canvas: '#0c0e11', panel: '#101319', panelSubtle: '#131519', raised: '#1e2023',
+      termBg: '#0e1117', termFg: '#e7edf3', termCursor: '#4582f9',
+      lineSubtle: '#2f3135', line: '#424549',
+      control: 'rgba(231, 237, 243, 0.025)', controlHover: 'rgba(231, 237, 243, 0.055)', controlActive: 'rgba(231, 237, 243, 0.095)',
+      fg: '#e7edf3', dim: '#83878b', dim2: '#676a6e',
+      accent: '#4582f9', accentSolid: '#417ef6', accentOnSolid: '#0e1117', accentContainer: '#162033',
+      good: '#46bd3f', warn: '#ce9923', bad: '#ff7368',
+      bannerBg: '#241e12', bannerFg: '#f0ce78', bannerLine: '#4a3d1c',
+      badBannerBg: '#2a1618', badBannerFg: '#ffaba4', badBannerLine: '#5a2b2f',
+      selectionBg: '#203658',
+      palette: ['#494f57','#ff7368','#46bd3f','#ce9923','#66a4ff','#b68bff','#3fc7d6','#b3bac3','#6f7680','#ff9d91','#5fd756','#e0b443','#84beff','#cda7ff','#5dd6e3','#ffffff'],
+    },
+    'merino-light': {
+      scheme: 'light',
+      canvas: '#f6f7f9', panel: '#f8f9fb', panelSubtle: '#eceef2', raised: '#ffffff',
+      termBg: '#ffffff', termFg: '#202328', termCursor: '#0b60ed',
+      lineSubtle: '#e2e4e8', line: '#cfd2d7',
+      control: 'rgba(32, 35, 40, 0.025)', controlHover: 'rgba(32, 35, 40, 0.055)', controlActive: 'rgba(32, 35, 40, 0.095)',
+      fg: '#202328', dim: '#6a6d71', dim2: '#878a8d',
+      accent: '#0b60ed', accentSolid: '#0b60ed', accentOnSolid: '#ffffff', accentContainer: '#e6efff',
+      good: '#14661e', warn: '#995c00', bad: '#c6242c',
+      bannerBg: '#fef6e0', bannerFg: '#7a4b00', bannerLine: '#ebd294',
+      badBannerBg: '#fdebec', badBannerFg: '#9f1c23', badBannerLine: '#f0b8bc',
+      selectionBg: '#cfe0ff',
+      palette: ['#25292f','#c6242c','#14661e','#995c00','#0b60ed','#7c4fdd','#1e7d88','#6f7780','#586069','#9d0f24','#1e832a','#c07a00','#3c88ff','#9e73f8','#3692b1','#8e959e'],
+    },
+    'charcoal-atelier': {
+      scheme: 'dark',
+      canvas: '#161616', panel: '#1a1a1a', panelSubtle: '#1d1d1d', raised: '#262626',
+      termBg: '#161616', termFg: '#d5d2cd', termCursor: '#dc6845',
+      lineSubtle: '#373635', line: '#4b4a48',
+      control: 'rgba(213, 210, 205, 0.025)', controlHover: 'rgba(213, 210, 205, 0.055)', controlActive: 'rgba(213, 210, 205, 0.095)',
+      fg: '#d5d2cd', dim: '#8e8c89', dim2: '#706f6c',
+      accent: '#dc6845', accentSolid: '#d65f3c', accentOnSolid: '#161616', accentContainer: '#30221e',
+      good: '#9dab86', warn: '#cbaf7c', bad: '#d27053',
+      bannerBg: '#272219', bannerFg: '#e2ca9e', bannerLine: '#4a402c',
+      badBannerBg: '#2b1c19', badBannerFg: '#e8a28e', badBannerLine: '#57332a',
+      selectionBg: '#3c2a24',
+      palette: ['#222222','#cf6d4f','#9dab86','#cbaf7c','#8ea0b2','#ad94a7','#93afa8','#b4b1ac','#4c4a48','#e08467','#b2bf9d','#dec394','#a5b6c7','#c2aabc','#aac4bd','#e6e3de'],
+    },
+  };
+  const THEME_MODES = ['rex', 'merino-dark', 'merino-light', 'charcoal-atelier'];
+  const THEME_LABELS = {rex: 'Follow Rex', 'merino-dark': 'Merino Dark', 'merino-light': 'Merino Light', 'charcoal-atelier': 'Charcoal Atelier'};
+  function normalizeThemeMode(v) { return THEME_MODES.includes(v) ? v : 'rex'; }
+  function nextThemeMode(v) { const i = THEME_MODES.indexOf(normalizeThemeMode(v)); return THEME_MODES[(i + 1) % THEME_MODES.length]; }
+
+  function parseHexRgb(s) {
+    const m = /^#?([0-9a-fA-F]{6})$/.exec(String(s || '').trim());
+    if (!m) return null;
+    const n = parseInt(m[1], 16);
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  function rgbHex(c) {
+    return '#' + c.map(x => Math.max(0, Math.min(255, Math.round(x))).toString(16).padStart(2, '0')).join('');
+  }
+  function mixRgb(a, b, t) {
+    return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+  }
+  function relLuminance(c) {
+    const ch = x => { const v = x / 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return 0.2126 * ch(c[0]) + 0.7152 * ch(c[1]) + 0.0722 * ch(c[2]);
+  }
+  function rgbSaturation(c) {
+    const mx = Math.max(c[0], c[1], c[2]), mn = Math.min(c[0], c[1], c[2]);
+    return mx === 0 ? 0 : (mx - mn) / mx;
+  }
+  function deriveRexChrome(live, fallbackId) {
+    const fbKey = REX_THEMES[fallbackId] ? fallbackId : 'merino-dark';
+    if (!live || typeof live !== 'object') return {...REX_THEMES[fbKey], palette: REX_THEMES[fbKey].palette.slice()};
+    const bg = parseHexRgb(live.background);
+    const fg = parseHexRgb(live.foreground);
+    if (!bg || !fg) return {...REX_THEMES[fbKey], palette: REX_THEMES[fbKey].palette.slice()};
+    const isLight = live.scheme === 'light' ? true : live.scheme === 'dark' ? false : relLuminance(bg) > 0.45;
+    const base = REX_THEMES[isLight ? 'merino-light' : 'merino-dark'];
+    const pal = base.palette.slice();
+    for (const entry of live.palette || []) {
+      const m = /^(\d+)=#?([0-9a-fA-F]{6})$/.exec(String(entry || ''));
+      if (m && Number(m[1]) < 16) pal[Number(m[1])] = '#' + m[2].toLowerCase();
+    }
+    const cur = parseHexRgb(live.cursor);
+    const palBlue = parseHexRgb(pal[4]);
+    const useCurAccent = cur && rgbSaturation(cur) >= 0.25 && Math.abs(relLuminance(cur) - relLuminance(bg)) >= 0.12;
+    const accentRgb = useCurAccent ? cur : (palBlue || parseHexRgb(base.accent));
+    const accentHex = rgbHex(accentRgb);
+    const accentOnSolid = relLuminance(accentRgb) > 0.36 ? '#0e1117' : '#ffffff';
+    const goodRgb = parseHexRgb(pal[2]) || parseHexRgb(base.good);
+    const warnRgb = parseHexRgb(pal[3]) || parseHexRgb(base.warn);
+    const badRgb = parseHexRgb(pal[1]) || parseHexRgb(base.bad);
+    const canvas = isLight ? mixRgb(bg, fg, 0.032) : mixRgb(bg, [0, 0, 0], 0.16);
+    const panel = isLight ? mixRgb(bg, fg, 0.022) : mixRgb(bg, fg, 0.018);
+    const panelSubtle = isLight ? mixRgb(bg, fg, 0.065) : mixRgb(bg, fg, 0.032);
+    const raised = isLight ? mixRgb(bg, [255, 255, 255], 0.6) : mixRgb(bg, fg, 0.075);
+    const lineSubtle = mixRgb(bg, fg, isLight ? 0.11 : 0.145);
+    const line = mixRgb(bg, fg, isLight ? 0.20 : 0.235);
+    const dim = mixRgb(bg, fg, isLight ? 0.64 : 0.54);
+    const dim2 = mixRgb(bg, fg, isLight ? 0.48 : 0.42);
+    const rgba = (c, a) => `rgba(${Math.round(c[0])}, ${Math.round(c[1])}, ${Math.round(c[2])}, ${a})`;
+    return {
+      scheme: isLight ? 'light' : 'dark',
+      canvas: rgbHex(canvas),
+      panel: rgbHex(panel),
+      panelSubtle: rgbHex(panelSubtle),
+      raised: rgbHex(raised),
+      termBg: rgbHex(bg),
+      termFg: rgbHex(fg),
+      termCursor: cur ? rgbHex(cur) : accentHex,
+      lineSubtle: rgbHex(lineSubtle),
+      line: rgbHex(line),
+      control: rgba(fg, 0.025),
+      controlHover: rgba(fg, 0.055),
+      controlActive: rgba(fg, 0.095),
+      fg: rgbHex(fg),
+      dim: rgbHex(dim),
+      dim2: rgbHex(dim2),
+      accent: accentHex,
+      accentSolid: accentHex,
+      accentOnSolid,
+      accentContainer: rgbHex(mixRgb(bg, accentRgb, isLight ? 0.12 : 0.18)),
+      good: rgbHex(goodRgb),
+      warn: rgbHex(warnRgb),
+      bad: rgbHex(badRgb),
+      bannerBg: rgbHex(mixRgb(bg, warnRgb, isLight ? 0.14 : 0.16)),
+      bannerFg: rgbHex(mixRgb(fg, warnRgb, isLight ? 0.55 : 0.45)),
+      bannerLine: rgbHex(mixRgb(bg, warnRgb, isLight ? 0.34 : 0.36)),
+      badBannerBg: rgbHex(mixRgb(bg, badRgb, isLight ? 0.12 : 0.16)),
+      badBannerFg: rgbHex(mixRgb(fg, badRgb, isLight ? 0.60 : 0.45)),
+      badBannerLine: rgbHex(mixRgb(bg, badRgb, isLight ? 0.32 : 0.36)),
+      selectionBg: rgbHex(mixRgb(bg, accentRgb, isLight ? 0.22 : 0.30)),
+      palette: pal,
+    };
+  }
+
+  const api = {REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

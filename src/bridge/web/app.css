@@ -1,247 +1,477 @@
 :root {
   color-scheme: dark;
-  --bg: #181818; --panel: #1f1f1f; --fg: #ececec; --dim: #9a9a9a; --line: #2e2e2e; --btn: #232323;
-  --accent: #5aa2ff; --warn: #e5a50a; --bad: #e5484d; --good: #3fb950;
-  --term-bg: #181818; --vh: 100vh; --bar: 48px;
+  /* Rex Merino Dark semantic tokens (live-updated from Rex's theme frame when Theme = Follow Rex). */
+  --canvas: #0c0e11;
+  --panel: #101319;
+  --panel-subtle: #131519;
+  --raised: #1e2023;
+  --term-bg: #0e1117;
+  --term-fg: #e7edf3;
+  --term-cursor: #4582f9;
+  --line-subtle: #2f3135;
+  --line: #424549;
+  --control: rgba(231, 237, 243, 0.025);
+  --control-hover: rgba(231, 237, 243, 0.055);
+  --control-active: rgba(231, 237, 243, 0.095);
+  --fg: #e7edf3;
+  --dim: #83878b;
+  --dim-2: #676a6e;
+  --accent: #4582f9;
+  --accent-solid: #417ef6;
+  --accent-on-solid: #0e1117;
+  --accent-container: #162033;
+  --good: #46bd3f;
+  --warn: #ce9923;
+  --bad: #ff7368;
+  --banner-bg: #241e12;
+  --banner-fg: #f0ce78;
+  --banner-line: #4a3d1c;
+  --bad-banner-bg: #2a1618;
+  --bad-banner-fg: #ffaba4;
+  --bad-banner-line: #5a2b2f;
+  --selection-bg: #203658;
+  --shadow: rgba(0, 0, 0, 0.48);
+  --shadow-sm: rgba(0, 0, 0, 0.28);
+  --scrim: rgba(0, 0, 0, 0.48);
+  --vh: 100vh;
+  --bar: 44px;
 }
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-scheme]) {
+    color-scheme: light;
+    --canvas: #f6f7f9;
+    --panel: #f8f9fb;
+    --panel-subtle: #eceef2;
+    --raised: #ffffff;
+    --term-bg: #ffffff;
+    --term-fg: #202328;
+    --term-cursor: #0b60ed;
+    --line-subtle: #e2e4e8;
+    --line: #cfd2d7;
+    --control: rgba(32, 35, 40, 0.025);
+    --control-hover: rgba(32, 35, 40, 0.055);
+    --control-active: rgba(32, 35, 40, 0.095);
+    --fg: #202328;
+    --dim: #6a6d71;
+    --dim-2: #878a8d;
+    --accent: #0b60ed;
+    --accent-solid: #0b60ed;
+    --accent-on-solid: #ffffff;
+    --accent-container: #e6efff;
+    --good: #14661e;
+    --warn: #995c00;
+    --bad: #c6242c;
+    --banner-bg: #fef6e0;
+    --banner-fg: #7a4b00;
+    --banner-line: #ebd294;
+    --bad-banner-bg: #fdebec;
+    --bad-banner-fg: #9f1c23;
+    --bad-banner-line: #f0b8bc;
+    --selection-bg: #cfe0ff;
+    --shadow: rgba(15, 23, 42, 0.16);
+    --shadow-sm: rgba(15, 23, 42, 0.08);
+    --scrim: rgba(15, 23, 42, 0.28);
+  }
+}
+
+:root[data-scheme="light"] {
+  color-scheme: light;
+  --shadow: rgba(15, 23, 42, 0.16);
+  --shadow-sm: rgba(15, 23, 42, 0.08);
+  --scrim: rgba(15, 23, 42, 0.28);
+}
+
+:root[data-scheme="dark"] {
+  color-scheme: dark;
+  --shadow: rgba(0, 0, 0, 0.48);
+  --shadow-sm: rgba(0, 0, 0, 0.28);
+  --scrim: rgba(0, 0, 0, 0.48);
+}
+
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.4 system-ui, sans-serif; overscroll-behavior: none; }
+html, body {
+  margin: 0;
+  height: 100%;
+  background: var(--canvas);
+  color: var(--fg);
+  font: 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+  overscroll-behavior: none;
+  -webkit-font-smoothing: antialiased;
+}
 /* Only terminal text, the Copy view's text and fields can be selected: a long press and the phone's
    "Select all" then copy terminal text, not the page's buttons, labels and hidden dialogs. */
-body { -webkit-user-select: none; user-select: none; }
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  display: flex;
+  flex-direction: column;
+  height: var(--vh);
+  padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
 #term, #term *, #copytext, #copytext *, input, textarea, pre { -webkit-user-select: text; user-select: text; }
-body { display: flex; flex-direction: column; height: var(--vh); padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }
+
 button, input, textarea { font: inherit; color: var(--fg); }
-button { background: var(--btn); border: 1px solid var(--line); border-radius: 6px; padding: 7px 12px; min-height: 40px; cursor: pointer; }
-button:hover { border-color: #3a414d; }
+button {
+  background: var(--control);
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  padding: 0 10px;
+  min-height: 30px;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--control-hover); border-color: var(--line); }
+button:active:not(:disabled) { background: var(--control-active); }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 button:disabled { opacity: .4; cursor: default; }
-button[aria-pressed="true"], button.on { background: var(--warn); border-color: var(--warn); color: #000; }
-button.icon { min-width: 40px; padding: 4px 8px; font-size: 18px; line-height: 1; }
-button.small { min-height: 32px; min-width: 32px; padding: 3px 8px; }
+button[aria-pressed="true"], button.on { background: var(--accent-container); border-color: var(--accent); color: var(--accent); }
+button.icon { width: 32px; height: 32px; min-width: 32px; padding: 0; border: 1px solid transparent; background: transparent; border-radius: 6px; font-size: 15px; line-height: 1; color: var(--dim); }
+button.icon:hover:not(:disabled) { color: var(--fg); background: var(--control-hover); border-color: transparent; }
+button.small { min-height: 26px; min-width: 26px; padding: 0; }
 .dim { color: var(--dim); }
 .spacer { flex: 1; }
 
-/* top bar */
-#bar { display: flex; align-items: center; gap: 6px; padding: 4px 6px; height: var(--bar); border-bottom: 1px solid var(--line); flex: none; background: var(--panel); }
-#crumb { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; max-width: 34vw; font-weight: 600; }
-#crumb-sep, #crumb-term { color: var(--dim); font-weight: 400; }
-#tabs { display: flex; gap: 4px; overflow-x: auto; min-width: 0; scrollbar-width: none; }
-#tabs button { min-height: 32px; padding: 3px 10px; white-space: nowrap; }
-#tabs button[aria-current="true"] { border-color: var(--accent); color: var(--accent); }
-.dot { width: 11px; height: 11px; border-radius: 50%; background: var(--dim); flex: none; margin: 0 4px; }
-.dot.good { background: var(--good); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+/* ---- full-height split shell matching Rex desktop ---- */
+#shell { flex: 1; display: flex; min-height: 0; position: relative; background: var(--canvas); }
+#workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--canvas); }
 
-#banner { padding: 5px 10px; background: #2a2412; color: #f2d98a; border-bottom: 1px solid #4a3f1a; font-size: 13px; flex: none; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
-#banner.bad { background: #2b1618; color: #f3b1b4; border-color: #5a2a2d; }
-#banner-act { font: inherit; font-weight: 600; padding: 6px 16px; min-height: 36px; border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
-
-/* layout */
-main { flex: 1; display: flex; min-height: 0; position: relative; }
-#list { flex: none; width: 270px; overflow: auto; border-right: 1px solid var(--line); padding: 8px; background: var(--panel); }
+/* ---- left sidebar (Sessions & terminals) ---- */
+#list {
+  flex: none;
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--line-subtle);
+  background: var(--panel);
+  min-height: 0;
+}
 #list:not(.open) { display: none; }
-#list .row { display: flex; gap: 6px; margin-bottom: 8px; }
+#list-head {
+  flex: none;
+  height: var(--bar);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 10px 0 12px;
+  border-bottom: 1px solid var(--line-subtle);
+}
+#list-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+  font-weight: 600;
+  font-size: 13px;
+  letter-spacing: -.01em;
+}
+#list-logo { display: block; width: 18px; height: 18px; flex: none; }
+#new-session {
+  width: 28px;
+  height: 28px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid var(--line-subtle);
+  background: var(--control);
+  color: var(--fg);
+  border-radius: 6px;
+  font-size: 16px;
+  line-height: 1;
+}
+#new-session:hover:not(:disabled) { background: var(--raised); border-color: var(--line); }
+
+#tree { flex: 1; overflow-y: auto; padding: 8px 6px 12px; }
+.session { margin-bottom: 10px; }
+.session > .name {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  padding: 0 4px 0 8px;
+  border-radius: 6px;
+}
+.session > .name .label {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  font-size: 11px;
+  letter-spacing: .03em;
+  text-transform: uppercase;
+  color: var(--dim);
+}
+.block {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 6px;
+  min-height: 30px;
+  padding: 0 4px 0 10px;
+  margin: 1px 0;
+  position: relative;
+}
+.block:hover { background: var(--control-hover); }
+.block > button.label {
+  flex: 1;
+  text-align: left;
+  border: 0;
+  background: none;
+  height: 30px;
+  min-height: 0;
+  padding: 0;
+  color: var(--dim);
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+}
+.block > button.label:hover { background: none; border-color: transparent; color: var(--fg); }
+.block.current {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-subtle);
+}
+.block.current::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  bottom: 6px;
+  width: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.block.current > button.label { color: var(--fg); font-weight: 500; }
+.block.needs-input > button.label { color: var(--fg); }
+
+#list button.small {
+  width: 24px;
+  height: 24px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--dim);
+  border-radius: 5px;
+  font-size: 12px;
+  opacity: 0;
+  transition: opacity .12s;
+}
+#list .session > .name:hover button.small,
+#list .session > .name:focus-within button.small,
+#list .block:hover button.small,
+#list .block:focus-within button.small { opacity: 1; }
+#list button.small:hover:not(:disabled) { background: var(--control-active); color: var(--fg); }
+#list .session > .name button.small:first-of-type { color: var(--fg); }
 #scrim { display: none; }
-.session { margin-bottom: 12px; }
-.session > .name { display: flex; align-items: center; gap: 4px; font-weight: 600; padding: 2px 0; }
-.session > .name .label { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.block { display: flex; align-items: center; gap: 4px; padding-left: 10px; }
-.block .label { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: none; border: 0; padding: 6px 4px; }
-.block.current .label { color: var(--accent); }
-#view { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-#empty { margin: auto; padding: 20px; text-align: center; }
-#stage { flex: 1; min-height: 0; overflow: auto; background: var(--term-bg); }
-#term { transform-origin: top left; width: max-content; }
 
-/* key row (touch screens and narrow windows) */
-#keys { flex: none; display: none; flex-direction: column; border-top: 1px solid var(--line); background: var(--panel); padding: 5px; gap: 5px; touch-action: manipulation; }
-#keys-main, #keys-more { display: flex; gap: 5px; }
-#keys-more { flex-wrap: wrap; }
-#keys button { flex: 1; min-width: 38px; padding: 6px 4px; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
-#keys-more button { flex: 1 0 14%; }
-@media (pointer: coarse), (max-width: 900px) { #keys:not([hidden]) { display: flex; } }
-
-/* menus, dialogs */
-.pop { position: fixed; z-index: 30; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 6px; min-width: 220px; max-width: 92vw; box-shadow: 0 8px 28px rgba(0,0,0,.55); display: flex; flex-direction: column; gap: 4px; }
-.pop button { text-align: left; border: 0; background: none; min-height: 42px; }
-.pop button:hover { background: var(--btn); }
-.pop .sizer { display: flex; align-items: center; gap: 6px; padding: 2px 6px; }
-.pop .sizer span { flex: 1; }
-.pop .sizer button { border: 1px solid var(--line); text-align: center; min-width: 44px; }
-dialog { background: var(--panel); color: var(--fg); border: 1px solid var(--line); border-radius: 12px; padding: 16px; width: min(440px, 92vw); }
-dialog::backdrop { background: rgba(0,0,0,.6); }
-dialog h2 { margin: 0 0 6px; font-size: 17px; }
-dialog p { margin: 0 0 12px; }
-dialog label { display: block; margin-bottom: 4px; }
-dialog input, dialog textarea { width: 100%; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 9px 10px; }
-.buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
-#dlg-ok.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
-#ml-ok.danger { background: var(--bad); border-color: var(--bad); color: #fff; }
-#ml-text { margin: 0 0 12px; max-height: 40vh; overflow: auto; white-space: pre; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; padding: 9px 10px; font: 12px/1.35 ui-monospace, Menlo, Consolas, monospace; }
-#copydlg { width: 100vw; height: 100%; max-width: none; max-height: none; margin: 0; border-radius: 0; padding: 8px; flex-direction: column; border: 0; }
-#copydlg[open] { display: flex; }
-.copy-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex: none; }
-.copy-head h2 { margin: 0; }
-#copytext { flex: 1; margin: 0; padding: 4px 0; background: var(--bg); border: 1px solid var(--line); border-radius: 7px; font: 13px/1.35 ui-monospace, Menlo, Consolas, monospace; overflow: auto; -webkit-user-select: text; user-select: text; touch-action: pan-x pan-y; }
-#copytext .ln { white-space: pre; padding: 1px 8px; min-height: 1.35em; cursor: pointer; }
-#copytext.native { -webkit-user-select: text; user-select: text; caret-color: transparent; outline: none; }
-#copytext.native .ln { cursor: text; }
-#copytext .ln.sel { background: #24456e; }
-#copytext .ln.mark { box-shadow: inset 3px 0 0 var(--accent); }
-#copy-help { margin: 0 0 6px; font-size: 13px; flex: none; }
-.copy-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; flex: none; }
-.copy-actions button { flex: 1 1 auto; }
-/* The page forwards soft-keyboard edits itself, so xterm's composition overlay is never wanted. */
-.xterm .composition-view { display: none !important; }
-#notice { position: fixed; left: 50%; bottom: 76px; transform: translateX(-50%); background: #2d3340; border: 1px solid var(--line); border-radius: 8px; padding: 8px 14px; max-width: 90vw; z-index: 40; }
-
-/* narrow: the list slides over the terminal and the bar is compact */
-@media (max-width: 900px) {
-  html, body { font-size: 14px; }
-  button { min-height: 38px; }
-  :root { --bar: 46px; }
-  #crumb { max-width: 52vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #crumb-sep, #crumb-term { display: none; }
-  #crumb-session { font-weight: 600; }
-  #tabs { display: none; }
-  #list { position: absolute; z-index: 6; top: 0; bottom: 0; left: 0; width: min(300px, 80vw); box-shadow: 4px 0 18px rgba(0,0,0,.6); }
-  main:has(#list.open) #scrim { display: block; position: absolute; inset: 0; z-index: 5; background: rgba(0,0,0,.45); }
+/* ---- top chrome & Rex-style tab strip ---- */
+#bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  height: var(--bar);
+  border-bottom: 1px solid var(--line-subtle);
+  flex: none;
+  background: var(--panel-subtle);
 }
-@media (min-width: 901px) { #tabsel { display: none !important; } }
-@media (prefers-reduced-motion: no-preference) { .dot { transition: background .2s; } }
-
-/* xterm.js turns text selection off for the whole terminal and does its own mouse selection, which
-   has no touch equivalent. Its DOM renderer draws ordinary text rows, so on touch screens the
-   browser's own long-press selection (with handles and a Copy button) can be used on them. */
-@media (pointer: coarse) {
-  .xterm .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
-  .xterm .xterm-rows > div { cursor: text; }
+#crumb {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  line-height: 1.22;
+  min-width: 0;
+  flex: 1 1 auto;
 }
-
-/* wterm draws its own grid box; make it fill the stage seamlessly. */
-#term.rweb-wterm { border-radius: 0; box-shadow: none; padding: 0; width: 100%; height: 100% !important; max-height: none; }
-#stage:has(#term.rweb-wterm) { overflow: hidden; }
-
-/* On a narrow screen menus rise from the bottom as a sheet, as in Ovis. */
-.pop.sheet { left: 0 !important; right: 0; top: auto !important; bottom: 0; max-width: none; border-radius: 16px 16px 0 0; padding: 8px 10px calc(10px + env(safe-area-inset-bottom)); gap: 2px; max-height: 80vh; overflow-y: auto; }
-.pop.sheet::before { content: ""; align-self: center; width: 36px; height: 4px; border-radius: 2px; background: var(--line); margin: 2px 0 6px; }
-.pop.sheet button { min-height: 48px; font-size: 15px; }
-.pop .sheet-title { padding: 4px 10px 8px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
-.pop .sheet-title b { display: block; }
-.pop .sheet-title small { color: var(--dim, #8b949e); }
-.pop.sheet .sheet-cancel { text-align: center; background: var(--btn); border: 1px solid var(--line); margin-top: 6px; border-radius: 10px; }
-
-/* The terminal uses the same neutral dark colours as Ovis; Rex's own theme is used only if turned on in the menu. */
-#term.rweb-wterm { --term-bg: #181818; --term-fg: #ececec; --term-cursor: #ececec; }
-
-/* Ovis's measurements (read from its phone layout): 14px text, 44px borderless icon buttons in the
-   top bar, a 36px-high key bar with 44px-wide transparent keys, 4px gaps, left-aligned. */
-html, body { font-size: 14px; }
-button { min-height: 0; padding: 0 8px; font-size: 14px; }
-#bar { height: 52px; padding: 4px 8px; gap: 8px; }
-#bar button.icon { width: 44px; height: 44px; min-width: 44px; padding: 0; border: 1px solid transparent; background: none; border-radius: 8px; font-size: 18px; }
-#bar button#tabsel { border: 0; background: none; color: #a3a3a3; font-weight: 600; height: 44px; padding: 0 4px; }
-#crumb { font-size: 14px; font-weight: 600; }
-#keys { padding: 2px 8px; gap: 4px; border-top: 1px solid var(--line); }
-#keys-main, #keys-more { gap: 4px; flex-wrap: wrap; justify-content: flex-start; }
-#keys button { flex: none; width: 44px; height: 36px; min-width: 0; padding: 0 4px; background: none; border: 1px solid var(--line); border-radius: 6px; font: 13px ui-monospace, "JetBrains Mono", Menlo, monospace; }
-#keys button[data-w="wide"] { width: 49px; }
-#keys button[aria-pressed="true"] { background: var(--warn); color: #000; }
-#keys-more button { flex: none; }
-.pop.sheet button { min-height: 44px; font-size: 14px; padding: 0 12px; }
-.pop .sheet-title { font-size: 14px; }
-.pop .sheet-title small { font-size: 12px; }
-
-/* The arrows: one line when collapsed, an inverted T beside the key rows when expanded, as in Ovis. */
-#keys-pad { display: contents; }
-#keys-pad [data-pos="up"] { order: 1; } #keys-pad [data-pos="down"] { order: 2; } #keys-pad [data-pos="left"] { order: 3; }
-#keys-pad [data-pos="right"] { order: 4; } #keys-pad [data-pos="toggle"] { order: 5; }
-
-/* The menus drop down from their button (top right for the ⋯ menu). */
-.pop { max-height: calc(var(--vh) - 64px); overflow-y: auto; min-width: 240px; padding: 4px; }
-.pop button { min-height: 40px; font-size: 14px; padding: 0 12px; border-radius: 6px; }
-
-/* Text in menus and the top-bar icons is the same size as the keys below (13px). */
-.pop button, .pop .sizer, .pop .sizer span, .pop .sizer button { font-size: 13px; }
-.pop button { min-height: 36px; padding: 0 10px; }
-.pop { min-width: 220px; }
-#bar button.icon { font-size: 16px; }
-#list, #list button, #list .name, #list .label { font-size: 13px; }
-.pop .sizer { padding: 0 10px; }
-
-/* Terminal tabs under the top bar, as in Ovis: one tab per terminal in the workspace, and a + to add one. */
-#tabrow { display: flex; align-items: center; gap: 4px; padding: 2px 8px; height: 40px; flex: none; background: var(--panel); border-bottom: 1px solid var(--line); }
-#tabrow:not([hidden]) { display: flex; }
-#tabs { display: flex !important; gap: 2px; flex: 0 1 auto; overflow-x: auto; min-width: 0; scrollbar-width: none; }
-#tabs button, #tab-add { height: 32px; min-height: 0; border: 0; background: none; color: var(--dim); font-size: 13px; padding: 0 12px; border-radius: 6px; white-space: nowrap; }
-#tabs button[aria-current="true"] { background: #2a2a2a; color: var(--fg); border: 0; }
-#tab-add { width: 32px; padding: 0; font-size: 16px; color: var(--fg); }
-#crumb-count { font-weight: 400; font-size: 12px; margin-left: 4px; }
+#crumb-main { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; font-weight: 600; color: var(--fg); }
 #crumb-sep, #crumb-term { display: none !important; }
-#crumb { max-width: none; flex: 1 1 auto; }
-#tab-menu { height: 32px; width: 32px; min-height: 0; padding: 0; border: 0; background: none; font-size: 16px; border-radius: 6px; margin-left: auto; }
-#tabs { flex: 0 1 auto; }
-
-/* Two-line title: workspace and count, then what the terminal is doing and where. */
-#crumb { display: flex; flex-direction: column; justify-content: center; line-height: 1.25; }
-#crumb-main { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-#crumb-sub { font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400; }
+#crumb-count { font-weight: 400; font-size: 12px; margin-left: 4px; color: var(--dim); }
+#crumb-sub {
+  font-size: 11px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 400;
+  color: var(--dim);
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
 #crumb-sub:empty { display: none; }
 #crumb-sub .bad { color: var(--bad); }
-/* The logo before the title "rweb", shown only while no terminal is open (the separator is hidden then). */
-#crumb-home { border-radius: 4px; }
-#crumb-home:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-/* Turns while the terminal prints (app.js `logoTurns`); still for anyone who asked for reduced motion. */
+#crumb-home { border-radius: 4px; display: inline-flex; vertical-align: middle; }
+#crumb-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#crumb-logo { display: inline-block; flex: none; width: 18px; height: 18px; margin-right: 7px; vertical-align: -4px; }
+/* Hide duplicate brand icon in top bar on desktop when sidebar is open. */
+@media (min-width: 901px) {
+  #shell:has(#list.open) #crumb-home { display: none; }
+}
 @media (prefers-reduced-motion: no-preference) {
-  #crumb-logo.turning { animation: logo-turn 2.4s linear infinite; }
+  #crumb-logo.turning, #list-logo.turning { animation: logo-turn 2.4s linear infinite; }
   @keyframes logo-turn { to { transform: rotate(360deg); } }
 }
-#crumb-logo { display: inline-block; flex: none; width: 22px; height: 22px; margin-right: 8px; vertical-align: -6px; }
-#ports { display: flex; gap: 4px; margin-left: auto; }
-.chip { font: 11px ui-monospace, Menlo, monospace; color: var(--good); border: 1px solid #2c4a33; background: #1d2a21; border-radius: 10px; padding: 2px 7px; }
-#tab-menu { margin-left: 0; }
+
+#ports { display: flex; gap: 4px; align-items: center; flex: none; }
 #ports:empty { display: none; }
-#ports:empty + #tab-menu { margin-left: auto; }
-.sdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; background: var(--dim); }
-.sdot.working { background: var(--accent); } .sdot.blocked { background: var(--warn); } .sdot.error { background: var(--bad); } .sdot.done { background: var(--good); }
-@media (prefers-reduced-motion: no-preference) { .sdot.working { animation: pulse 1.2s ease-in-out infinite; } @keyframes pulse { 50% { opacity: .35; } } }
-#tabs button.newwin { margin-left: 6px; position: relative; }
-#tabs button.newwin::before { content: ""; position: absolute; left: -4px; top: 8px; bottom: 8px; width: 1px; background: var(--line); }
+.chip {
+  font: 11px ui-monospace, "SF Mono", Menlo, monospace;
+  color: var(--good);
+  border: 1px solid var(--line-subtle);
+  background: var(--raised);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
 
-/* Drawer: flat rows, quiet icon buttons, a clear current terminal. */
-#list { background: var(--panel); border-right: 1px solid var(--line); }
-#list .row { padding: 10px 10px 4px; }
-#list #new-session { width: 100%; height: 36px; background: var(--accent); border-color: var(--accent); color: #0b0b0b; font-weight: 600; border-radius: 8px; }
-#list #new-session:disabled { background: var(--btn); border-color: var(--line); color: var(--dim); }
-#list .session { padding: 6px 6px 2px; }
-#list .session > .name { display: flex; align-items: center; gap: 2px; min-height: 36px; padding: 0 4px; }
-#list .session > .name .label { font-weight: 600; font-size: 13px; letter-spacing: .01em; }
-#list .block { display: flex; align-items: center; gap: 2px; border-radius: 8px; min-height: 36px; padding: 0 4px 0 10px; position: relative; }
-#list .block > button.label { flex: 1; text-align: left; border: 0; background: none; height: 36px; padding: 0; color: var(--dim); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#list .block.current { background: #262626; }
-#list .block.current::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--accent); }
-#list .block.current > button.label { color: var(--fg); font-weight: 600; }
-#list button.small { width: 28px; height: 28px; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; color: var(--dim); border-radius: 6px; font-size: 13px; }
-#list button.small:hover { background: #2c2c2c; color: var(--fg); }
-#list .session > .name button.small:first-of-type { color: var(--fg); }
-#scrim { background: rgba(0,0,0,.45); }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); flex: none; margin: 0 2px; }
+.dot.good { background: var(--good); }
+.dot.warn { background: var(--warn); }
+.dot.bad { background: var(--bad); }
+@media (prefers-reduced-motion: no-preference) { .dot { transition: background .2s; } }
 
-.pop button .hint { display: block; color: var(--dim); font-size: 11px; margin-top: 1px; }
-.pop button:has(.hint) { height: auto; padding-top: 6px; padding-bottom: 6px; }
+/* Rex-style tab container & elevated active tab pill */
+#tabrow {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  height: 36px;
+  flex: none;
+  background: var(--panel-subtle);
+  border-bottom: 1px solid var(--line-subtle);
+}
+#tabrow:not([hidden]) { display: flex; }
+#tabs { display: flex; gap: 3px; flex: 0 1 auto; overflow-x: auto; min-width: 0; scrollbar-width: none; align-items: center; }
+#tabs::-webkit-scrollbar { display: none; }
+#tabs button {
+  height: 26px;
+  min-height: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  font-size: 12px;
+  font-weight: 450;
+  padding: 0 10px;
+  border-radius: 6px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+}
+#tabs button:hover:not([aria-current="true"]) { background: var(--control-hover); color: var(--fg); border-color: transparent; }
+#tabs button[aria-current="true"] {
+  background: var(--raised);
+  color: var(--fg);
+  font-weight: 500;
+  border-color: var(--line-subtle);
+  box-shadow: 0 1px 2px var(--shadow-sm);
+}
+#tabs button.needs-input { color: var(--fg); }
+#tabs button.newwin { margin-left: 8px; position: relative; }
+#tabs button.newwin::before { content: ""; position: absolute; left: -5px; top: 5px; bottom: 5px; width: 1px; background: var(--line); }
+#tab-add, #tab-menu {
+  height: 26px;
+  width: 26px;
+  min-height: 0;
+  padding: 0;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dim);
+  border-radius: 6px;
+  font-size: 15px;
+  line-height: 1;
+}
+#tab-add:hover:not(:disabled), #tab-menu:hover:not(:disabled) { color: var(--fg); background: var(--control-hover); border-color: transparent; }
 
-/* Collapsed key bar: one line that scrolls sideways; the ^ button stays at the right edge. */
+.sdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 6px; vertical-align: middle; background: var(--dim); flex: none; }
+.sdot.working { background: var(--accent); }
+.sdot.blocked { background: var(--warn); }
+.sdot.error { background: var(--bad); }
+.sdot.done { background: var(--good); }
+@media (prefers-reduced-motion: no-preference) {
+  .sdot.working { animation: pulse 1.2s ease-in-out infinite; }
+  .sdot.blocked { animation: pulse 1.6s ease-in-out infinite; }
+  @keyframes pulse { 50% { opacity: .35; } }
+}
+
+#banner {
+  padding: 6px 12px;
+  background: var(--banner-bg);
+  color: var(--banner-fg);
+  border-bottom: 1px solid var(--banner-line);
+  font-size: 12px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+#banner.bad { background: var(--bad-banner-bg); color: var(--bad-banner-fg); border-color: var(--bad-banner-line); }
+#banner-act { font: inherit; font-weight: 600; padding: 4px 12px; min-height: 28px; border-radius: 6px; border: 1px solid currentColor; background: transparent; color: inherit; cursor: pointer; }
+
+/* ---- framed terminal viewport (activePane) ---- */
+#view { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; background: var(--canvas); }
+#empty { margin: auto; padding: 24px; text-align: center; color: var(--dim); font-size: 13px; }
+#pane {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--term-bg);
+  margin: 6px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--line-subtle);
+}
+#stage { flex: 1; min-height: 0; overflow: auto; background: var(--term-bg); }
+#term { transform-origin: top left; width: max-content; }
+#term.rweb-wterm { border-radius: 0; box-shadow: none; padding: 0; width: 100%; height: 100% !important; max-height: none; }
+#stage:has(#term.rweb-wterm) { overflow: hidden; }
+.xterm .composition-view { display: none !important; }
+
+/* ---- key bar (touch screens and narrow windows) ---- */
+#keys {
+  flex: none;
+  display: none;
+  flex-direction: column;
+  border-top: 1px solid var(--line-subtle);
+  background: var(--panel);
+  padding: 3px 8px;
+  gap: 4px;
+  touch-action: manipulation;
+}
+#keys-main, #keys-more { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-start; }
+#keys button {
+  flex: none;
+  width: 44px;
+  height: 36px;
+  min-width: 0;
+  min-height: 0;
+  padding: 0 4px;
+  background: var(--control);
+  border: 1px solid var(--line-subtle);
+  border-radius: 6px;
+  font: 13px ui-monospace, "SF Mono", Menlo, monospace;
+  user-select: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+#keys button[data-w="wide"] { width: 49px; }
+#keys button[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-on-solid); }
+#keys-more button { flex: none; }
+@media (pointer: coarse), (max-width: 900px) { #keys:not([hidden]) { display: flex; } }
+
+#keys-pad { display: contents; }
+#keys-pad [data-pos="up"] { order: 1; }
+#keys-pad [data-pos="down"] { order: 2; }
+#keys-pad [data-pos="left"] { order: 3; }
+#keys-pad [data-pos="right"] { order: 4; }
+#keys-pad [data-pos="toggle"] { order: 5; }
 #keys:not(.expanded) #keys-main { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
 #keys:not(.expanded) #keys-main::-webkit-scrollbar { display: none; }
 #keys:not(.expanded) #keys-main button { flex: none; }
 #keys:not(.expanded) [data-pos="toggle"] { position: sticky; right: 0; background: var(--panel); box-shadow: -8px 0 8px var(--panel); }
 
-
-/* Expanded key bar, three rows in all:
-     extras .......................... (one line, scrolls sideways)
-     Esc Tab ^C Ctrl Alt         [ ]  ↑  [^]
-     Shift Enter                  ←  ↓  →
-   The arrows form an inverted T and the collapse button sits in the corner above →. */
 #keys-mods { display: contents; }
 #keys.expanded #keys-more { display: flex !important; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0; }
 #keys.expanded #keys-more::-webkit-scrollbar { display: none; }
@@ -249,7 +479,6 @@ button { min-height: 0; padding: 0 8px; font-size: 14px; }
 #keys.expanded #keys-main { display: grid; grid-template-columns: 1fr 140px; column-gap: 4px; align-items: start; margin: 0; }
 #keys.expanded #keys-mods { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 #keys.expanded #keys-mods button { width: auto; min-width: 0; padding: 0 2px; font-size: 12px; }
-/* Enter starts the bottom row when expanded too (feedback 1); the other keys flow around it. */
 #keys.expanded #keys-mods [data-enter] { grid-row: 2; grid-column: 1; }
 #keys.expanded #keys-pad { display: grid; grid-template-columns: repeat(3, 44px); grid-template-rows: 36px 36px; gap: 4px; justify-self: end; }
 #keys.expanded #keys-pad button { order: 0; }
@@ -259,36 +488,173 @@ button { min-height: 0; padding: 0 8px; font-size: 14px; }
 #keys.expanded [data-pos="down"] { grid-column: 2; grid-row: 2; }
 #keys.expanded [data-pos="right"] { grid-column: 3; grid-row: 2; }
 
-/* File picker (downloads) */
+/* ---- popovers & dialogs ---- */
+.pop {
+  position: fixed;
+  z-index: 30;
+  background: var(--raised);
+  border: 1px solid var(--line-subtle);
+  border-radius: 10px;
+  padding: 4px;
+  min-width: 230px;
+  max-width: 92vw;
+  max-height: calc(var(--vh) - 64px);
+  overflow-y: auto;
+  box-shadow: 0 12px 32px var(--shadow);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pop button {
+  text-align: left;
+  border: 0;
+  background: transparent;
+  min-height: 30px;
+  font-size: 13px;
+  padding: 0 10px;
+  border-radius: 6px;
+}
+.pop button:hover:not(:disabled) { background: var(--control-hover); }
+.pop button .hint { display: block; color: var(--dim); font-size: 11px; margin-top: 1px; }
+.pop button:has(.hint) { height: auto; padding-top: 6px; padding-bottom: 6px; }
+.pop .sizer { display: flex; align-items: center; gap: 6px; padding: 3px 10px; font-size: 13px; }
+.pop .sizer span { flex: 1; }
+.pop .sizer button { border: 1px solid var(--line-subtle); text-align: center; min-width: 36px; min-height: 28px; }
+
+dialog {
+  background: var(--raised);
+  color: var(--fg);
+  border: 1px solid var(--line-subtle);
+  border-radius: 12px;
+  padding: 16px;
+  width: min(440px, 92vw);
+  box-shadow: 0 16px 40px var(--shadow);
+}
+dialog::backdrop { background: var(--scrim); }
+dialog h2 { margin: 0 0 6px; font-size: 16px; font-weight: 600; }
+dialog p { margin: 0 0 12px; }
+dialog label { display: block; margin-bottom: 4px; font-size: 12px; color: var(--dim); }
+dialog input, dialog textarea {
+  width: 100%;
+  background: var(--term-bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 8px 10px;
+}
+.buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
+#dlg-ok, #paste-send { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-on-solid); font-weight: 600; }
+#dlg-ok.danger, #ml-ok.danger { background: var(--bad); border-color: var(--bad); color: #fff; font-weight: 600; }
+#ml-text {
+  margin: 0 0 12px;
+  max-height: 40vh;
+  overflow: auto;
+  white-space: pre;
+  background: var(--term-bg);
+  border: 1px solid var(--line-subtle);
+  border-radius: 7px;
+  padding: 9px 10px;
+  font: 12px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+/* Copy view */
+#copydlg { width: 100vw; height: 100%; max-width: none; max-height: none; margin: 0; border-radius: 0; padding: 10px; flex-direction: column; border: 0; background: var(--panel); }
+#copydlg[open] { display: flex; }
+.copy-head { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; flex: none; }
+.copy-head h2 { margin: 0; }
+#copytext {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+  background: var(--term-bg);
+  border: 1px solid var(--line-subtle);
+  border-radius: 7px;
+  font: 13px/1.35 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  overflow: auto;
+  -webkit-user-select: text;
+  user-select: text;
+  touch-action: pan-x pan-y;
+}
+#copytext .ln { white-space: pre; padding: 1px 8px; min-height: 1.35em; cursor: pointer; }
+#copytext.native { -webkit-user-select: text; user-select: text; caret-color: transparent; outline: none; }
+#copytext.native .ln { cursor: text; }
+#copytext .ln.sel { background: var(--selection-bg); }
+#copytext .ln.mark { box-shadow: inset 3px 0 0 var(--accent); }
+#copy-help { margin: 0 0 6px; font-size: 12px; flex: none; }
+.copy-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; flex: none; }
+.copy-actions button { flex: 1 1 auto; }
+
+/* File picker */
 #xferdlg { width: min(560px, 100vw); height: min(640px, 100%); max-width: 100vw; max-height: 100%; padding: 0; display: none; flex-direction: column; margin: auto; }
 #xferdlg[open] { display: flex; }
 #xf-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 12px 6px; }
 #xf-head h2 { margin: 0; font-size: 15px; }
-#xf-head button, #xf-bar button { height: 32px; min-height: 0; padding: 0 12px; font-size: 13px; }
+#xf-head button, #xf-bar button { height: 30px; min-height: 0; padding: 0 12px; font-size: 13px; }
 #xf-bar { display: flex; align-items: center; gap: 6px; padding: 0 12px 8px; }
-#xf-bar button { width: 36px; padding: 0; flex: none; }
-#xf-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, Menlo, monospace; }
+#xf-bar button { width: 34px; padding: 0; flex: none; }
+#xf-path { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 12px ui-monospace, "SF Mono", Menlo, monospace; }
 #xf-tools { display: flex; align-items: center; gap: 10px; padding: 0 12px 8px; }
 #xf-tools input[type="search"] { flex: 1; height: 34px; padding: 0 10px; font-size: 13px; }
 #xf-hidden-l { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; color: var(--dim); white-space: nowrap; }
 #xf-hidden-l input { width: auto; }
-#xf-list { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); padding: 4px 6px; }
+#xf-list { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line-subtle); padding: 4px 6px; }
 #xf-list[aria-busy="true"] { opacity: .5; }
-.xf-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 42px; border: 0; background: none; text-align: left; padding: 0 10px; font-size: 13px; border-radius: 8px; }
-.xf-row:hover, .xf-row:active { background: #262626; }
+.xf-row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 38px; border: 0; background: none; text-align: left; padding: 0 10px; font-size: 13px; border-radius: 7px; }
+.xf-row:hover, .xf-row:active { background: var(--control-hover); }
 .xf-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .xf-row.dir .xf-name { font-weight: 600; }
 .xf-ico { flex: none; width: 20px; text-align: center; }
 .xf-empty { padding: 20px 10px; }
-#xf-note { margin: 0; padding: 8px 12px; min-height: 18px; font-size: 12px; border-top: 1px solid var(--line); }
-/* A newer rweb is out: a small dot on the ⋯ button. */
+#xf-note { margin: 0; padding: 8px 12px; min-height: 18px; font-size: 12px; border-top: 1px solid var(--line-subtle); }
+
+/* Toast notice and status dots on icon buttons */
+#notice {
+  position: fixed;
+  left: 50%;
+  bottom: 72px;
+  transform: translateX(-50%);
+  background: var(--raised);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 14px;
+  max-width: 90vw;
+  z-index: 40;
+  box-shadow: 0 8px 24px var(--shadow);
+  font-size: 13px;
+}
+#notice.clickable { cursor: pointer; border-color: var(--warn); }
 #more, #menu { position: relative; }
-#more.has-update::after { content: ""; position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+#more.has-update::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 #menu.has-alert::after { content: ""; position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; background: var(--warn); }
 .pop-update { color: var(--accent); }
-#notice.clickable { cursor: pointer; border-color: var(--warn); }
-#tabs button.needs-input { color: var(--fg); }
-#list .block.needs-input > button.label { color: var(--fg); }
-@media (prefers-reduced-motion: no-preference) {
-  .sdot.blocked { animation: pulse 1.6s ease-in-out infinite; }
+
+/* ---- touch & narrow screens ---- */
+@media (pointer: coarse) {
+  #list button.small { opacity: 1; width: 28px; height: 28px; }
+  .block { min-height: 38px; }
+  .block > button.label { height: 38px; }
+  .xterm .xterm-rows { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
+  .xterm .xterm-rows > div { cursor: text; }
 }
+
+@media (max-width: 900px) {
+  :root { --bar: 48px; }
+  button.icon { width: 40px; height: 40px; min-width: 40px; font-size: 17px; }
+  #list {
+    position: absolute;
+    z-index: 6;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: min(300px, 82vw);
+    box-shadow: 6px 0 24px var(--shadow);
+  }
+  #shell:has(#list.open) #scrim { display: block; position: absolute; inset: 0; z-index: 5; background: var(--scrim); }
+  #pane { margin: 0; padding: 2px 4px; border-radius: 0; border: 0; }
+  .pop button { min-height: 36px; }
+  #tabrow { height: 40px; }
+  #tabs button { height: 30px; padding: 0 11px; font-size: 13px; }
+  #tab-add, #tab-menu { width: 32px; height: 32px; }
+}
+@media (min-width: 901px) { #tabsel { display: none !important; } }

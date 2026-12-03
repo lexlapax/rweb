@@ -370,7 +370,9 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
   terminal (what a program put on the clipboard); Paste; Download a file and Upload files (when enabled);
   Clear screen; Reset terminal; text size **−/+**; View only (no typing from this browser); Alert sound
   and Browser notifications; Fit Rex to this
-  screen; Use Rex colours (with wterm, Rex's colour theme in place of the page's own; xterm.js always uses Rex's); Fit terminal to this window;
+  screen; Theme (defaults to **Follow Rex**, skinning the entire page and terminal from Rex's live
+  theme with Merino Dark/Light fallback, or switch directly between Merino Dark, Merino Light and
+  Charcoal Atelier); Fit terminal to this window;
   Load all scrollback; Touch diagnostics; the terminal engine (wterm, or the older xterm.js); Reconnect;
   "rweb X.Y.Z is available" when a newer release is out (the ⋯ button then has a dot; the item opens the
   release notes, section 11); About rweb, with this rweb's version under it (it opens rweb's page on

@@ -38,6 +38,17 @@ Native Windows x64 support (`rweb.exe`):
     clickable background toasts, plays a synthesized Web Audio chime (toggleable in the ⋯ menu, zero
     audio files, strict CSP intact), and supports opt-in Browser Notifications whose click focuses
     and switches directly to the waiting terminal.
+- Rex-matching UI layout and color scheme:
+  - Full-height split workspace matching Rex desktop (left sessions sidebar with hover-revealed
+    actions, elevated active tab pills in a unified top chrome strip, framed terminal viewport, and
+    responsive slide-over drawer on narrow screens).
+  - Live Rex color scheme synchronization enabled by default (`Theme: Follow Rex` in the ⋯ menu):
+    derives the full dark or light UI surface hierarchy (sidebar, header, tabs, borders, accents,
+    banners, dialogs, and all 16 ANSI colors for both wterm and xterm.js) directly from Rex's live
+    `theme` frame, with Rex's Merino Dark / Merino Light defaults before the first theme arrives and
+    instant live switching between Follow Rex, Merino Dark, Merino Light, and Charcoal Atelier.
+  - Sign-in page (`login.css`) and web app manifest updated to match Rex's Merino Dark / Light
+    color tokens.
 
 ## 0.3.1 (2026-11-27)
 
