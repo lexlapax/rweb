@@ -51,7 +51,11 @@ test('latched modifiers apply to one soft-keyboard character, not to words', () 
 
 test('the key rows are what the owner asked for, and every entry is usable', () => {
   const main = K.ROW_MAIN.map(k => k.label);
-  assert.deepEqual(main, ['Enter', 'Esc', 'Tab', '^C', 'Ctrl', 'Alt', 'Shift', '↑', '↓', '←', '→']);
+  assert.deepEqual(main, ['Enter', '^C', 'Esc', 'Tab', 'Ctrl', 'Alt', 'Shift', '↑', '↓', '←', '→']);
+  assert.deepEqual(
+    K.ROW_MAIN.slice(0, 4).map(k => [k.label, k.tone || null]),
+    [['Enter', 'primary'], ['^C', 'danger'], ['Esc', 'warn'], ['Tab', null]],
+  );
   for (const k of [...K.ROW_MAIN, ...K.ROW_MORE]) {
     assert.ok(k.label && (k.latch || k.key), `entry ${k.label} does something`);
     if (k.latch) assert.ok(['ctrl', 'alt', 'shift'].includes(k.latch));

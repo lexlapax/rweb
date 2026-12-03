@@ -50,12 +50,12 @@
 
   // The bottom key row. `latch` keys toggle a modifier; `key` keys send a physical key; `text` keys
   // send text; `repeat` keys repeat while held.
-  // Enter comes first so it shows without scrolling the one-line bar (feedback 1).
+  // Enter, ^C and Esc come first (emphasized as primary action keys) so they show without scrolling.
   const ROW_MAIN = [
-    {label: 'Enter', key: 'enter'},
-    {label: 'Esc', key: 'escape'},
+    {label: 'Enter', key: 'enter', tone: 'primary'},
+    {label: '^C', key: 'key_c', mods: {ctrl: true}, title: 'Ctrl+C', tone: 'danger'},
+    {label: 'Esc', key: 'escape', tone: 'warn'},
     {label: 'Tab', key: 'tab'},
-    {label: '^C', key: 'key_c', mods: {ctrl: true}, title: 'Ctrl+C'},
     {label: 'Ctrl', latch: 'ctrl'},
     {label: 'Alt', latch: 'alt'},
     {label: 'Shift', latch: 'shift'},

@@ -4,7 +4,7 @@ Versions follow [semantic versioning](https://semver.org). Newest first. `rweb -
 version, the commit it was built from, the build mode and target, the Ghostty (libghostty-vt) tag and
 the Rex API revisions it speaks.
 
-## Unreleased
+## 0.4.0 (2026-12-03)
 
 Native Windows x64 support (`rweb.exe`):
 
@@ -49,6 +49,8 @@ Native Windows x64 support (`rweb.exe`):
     instant live switching between Follow Rex, Merino Dark, Merino Light, and Charcoal Atelier.
   - Sign-in page (`login.css`) and web app manifest updated to match Rex's Merino Dark / Light
     color tokens.
+  - Touch key bar puts `^C` next to `Enter` (`Enter`, `^C`, `Esc`, `Tab`, …) with subtle tonal
+    emphasis on `Enter`, `^C`, and `Esc` at the same button size.
 
 ## 0.3.1 (2026-11-27)
 

@@ -352,7 +352,7 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
   between the session's terminals, and **+** adds one. Create, rename and close sessions in the drawer and
   terminals in the tab's ⋯ menu.
 - **Typing on a phone.** Tap the terminal for the keyboard. The key bar adds the keys a phone keyboard
-  lacks: Enter, Esc, Tab, ^C, Ctrl, Alt and Shift (tap once to apply to the next key) and the arrows; **^**
+  lacks: Enter, ^C, Esc, Tab, Ctrl, Alt and Shift (tap once to apply to the next key) and the arrows; **^**
   expands it with PgUp/PgDn, Home/End, symbols and Paste.
 - **Scrolling.** Drag to scroll back through history. Over a full-screen program (an editor, a pager, a
   coding agent) a drag scrolls inside that program, as a mouse wheel would.

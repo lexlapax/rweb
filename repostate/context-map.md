@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Rex-matching UI layout and live color scheme implemented in wt/rex-ui-theme; ready to test, merge into main, and review 0.4.0 readiness with owner).
+Last updated: 2026-12-03 (0.4.0 preview feedback applied: version bumped to 0.4.0 in build.zig.zon/CHANGELOG.md, key bar reordered to Enter/^C/Esc/Tab with tonal emphasis on Enter/^C/Esc; ready to refresh live previews and cut 0.4.0 on owner approval).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,6 +9,21 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 
 
+
+## 2026-12-03: 0.4.0 preview feedback (version bump + key bar order and emphasis)
+
+Applied preview feedback on `wt/feedback-0.4.0`:
+- Bumped [build.zig.zon](../build.zig.zon) `.version` to `0.4.0` (reflected in `rweb --version` and
+  the ⋯ menu's About rweb version line) and dated `0.4.0` in [CHANGELOG.md](../CHANGELOG.md).
+- Reordered the touch key bar in [src/bridge/web/keys.js](../src/bridge/web/keys.js) to
+  `Enter`, `^C`, `Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, arrows, and added subtle, same-size tonal
+  emphasis (`primary` / `danger` / `warn`, using live dark/light theme tokens) on `Enter`, `^C`,
+  and `Esc` in [src/bridge/web/app.js](../src/bridge/web/app.js) and [src/bridge/web/app.css](../src/bridge/web/app.css).
+- Updated [tests/web/keys.test.mjs](../tests/web/keys.test.mjs) and [docs/user-guide.md](../docs/user-guide.md).
+- **Verified:** `zig fmt --check src build.zig tools`, `zig build web-test` (50/50),
+  `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`, and `repostate verify`.
+- **Next:** merge `wt/feedback-0.4.0` into `main`, refresh the live previews on `windows-box` and
+  `laptop-mac`, and wait for owner sign-off to cut/sign/push `v0.4.0`.
 
 ## 2026-12-03: Rex-matching UI layout and live color scheme
 

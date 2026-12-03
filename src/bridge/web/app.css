@@ -457,6 +457,10 @@ button.small { min-height: 26px; min-width: 26px; padding: 0; }
   touch-action: manipulation;
 }
 #keys button[data-w="wide"] { width: 49px; }
+#keys button[data-tone="primary"] { font-weight: 600; color: var(--accent); background: var(--accent-container); border-color: var(--accent); border-color: color-mix(in srgb, var(--accent) 48%, var(--line-subtle)); }
+#keys button[data-tone="danger"] { font-weight: 600; color: var(--bad); background: var(--bad-banner-bg); border-color: var(--bad-banner-line); }
+#keys button[data-tone="warn"] { font-weight: 600; color: var(--banner-fg); background: var(--banner-bg); border-color: var(--banner-line); }
+#keys button[data-tone]:hover:not(:disabled) { filter: brightness(1.08); }
 #keys button[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-on-solid); }
 #keys-more button { flex: none; }
 @media (pointer: coarse), (max-width: 900px) { #keys:not([hidden]) { display: flex; } }
