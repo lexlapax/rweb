@@ -1,9 +1,21 @@
 # Agent context map
 
-Last updated: 2026-12-04 (0.4.1 additions on `wt/041-extras`: Rex API revision 31, a native Windows build fix, sleep/wake check half done; the 0.5.0 split-layout plan written).
+Last updated: 2026-12-04 (0.5.0 split-layout plan revised to match Rex for iOS, from its App Store listing; the Discord iOS channels are still to be read).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
+
+## 2026-12-04: split-layout plan matched to Rex for iOS
+
+Owner (2026-12-04): match what Rex for iOS does for panes, tabs and windows. Read its App Store listing
+(1.0.0: text, release notes, five iPhone screenshots) and recorded it in
+[docs/split-layout.md](../docs/split-layout.md): an iPhone shows one pane full screen, a pill of pane
+marks at the bottom, swipe between panes, and a two-column grid of pane thumbnails as the switcher (not
+the split's geometry); the iPad draws the split. The plan's phone section now follows that and drops the
+first draft's geometric map. Docs only; checks: `repostate verify`, `zig fmt --check src build.zig tools`.
+**Not done:** the Rex Discord's iOS channels (the browser session was signed out of Discord); four
+"to confirm" items in the plan wait for it, and S0 starts with it. **Next:** owner signs in to Discord
+in Chrome, then read the channels and settle those items.
 
 ## 2026-12-04: 0.4.1 additions and the 0.5.0 plan
 

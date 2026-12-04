@@ -65,70 +65,90 @@ here before the next starts.
 - Floating layers: drawn above the split at their `bounds`; minimized ones as chips under the tab row.
   Non-terminal blocks: a labelled grey placeholder.
 
-## Phone: one pane, and the layout as a map
+## What Rex for iOS does (owner, 2026-12-04: match it)
+
+Source: the App Store listing of Rex for iOS 1.0.0 (text, release notes and the five iPhone screenshots),
+read 2026-12-04. Rex's documentation site says nothing about the iOS interface. **Not yet read:** the
+Rex Discord's iOS channels (the browser session was signed out); the items marked "to confirm" below wait
+for that.
+
+iPhone:
+
+- **Session list.** Grouped by host, then by session; under a session one row per terminal, with the
+  program's icon and name, its folder, a status line ("Adding Apple Pay to checkout", "Done") or a
+  `Blocked` badge with the question, and its age. Filter by host, search by name.
+- **Terminal view: one pane, full screen.** A header with back, the program's icon, name and folder, the
+  session's name under it, and a `⋯` menu. No split is drawn on an iPhone.
+- **A pill at the bottom centre** with one small program icon per pane of the tab, the current one
+  highlighted, and a `+` beside it.
+- **Swipe between panes.** Panes of minimized floating windows come after the others in the swipe order.
+- **Pane switcher.** A grid, two columns, of live thumbnails of the panes, each captioned with icon,
+  program and folder, the current one outlined. Below it a host chooser and the session's name with page
+  dots. The grid is **not** the split's geometry: panes are in order, all the same size.
+- **Sizes.** "Tabs open at the right size": a tab another computer left larger opens at this device's
+  size. That is rweb's auto-fit, on by default.
+- **The desktop is left alone.** "Your desktop layout stays exactly as you left it"; showing a pane from
+  a minimized floating window "doesn't restore its window on your other computers". What the phone
+  looks at is the phone's own state, which is principle 1 above.
+- A key row above the software keyboard (Escape, Tab, Ctrl-C, arrows), and Handoff of a pane to the Mac.
+
+iPad: the split **is** drawn. There is a Tab Overview in which a pane can be held and dragged to a new
+place with a preview, and a taskbar with buttons for floating windows.
+
+To confirm from Discord: where exactly the swipe is taken (the whole terminal, an edge, or the pill)
+and how it stays clear of scrolling and selection; what the page dots step through (tabs or sessions);
+what `+` creates (a pane or a tab); what long-press on the pill does.
+
+## Phone: one pane, the pane pill and the pane switcher
 
 A phone in portrait has about 393 × 350 CSS pixels of stage once the key bar and the soft keyboard are
-up. Two 80-column panes side by side would get under 2.5 px per column. A live split there can be neither
-read nor typed into, and shrinking it is not a design. So the question is what a split is *for* when only
-one pane fits, and the answer has four parts.
-
-**1. Know where you are.** The active window's tab carries a small drawing of its layout (about
-28 × 20 px, from the rects): the pane on screen filled, a dot on any pane waiting for input, a dashed
-outline for a floating layer. It is always visible and costs no stage space.
+up. Two 80-column panes side by side would get under 2.5 px per column, so a live split there can be
+neither read nor typed into. Rex for iOS reaches the same conclusion, and rweb follows its model rather
+than inventing another (this replaces the first draft's layout map, which arranged cards by the split's
+geometry).
 
 ```
  ┌───────────────────────────────────────┐
- │ ☰  build ▾   [▮▯│▯]  logs  +        ⋯ │   tab row: one tab per Rex window;
- ├───────────────────────────────────────┤   the active tab shows the layout glyph
+ │ ☰  ✳ Claude Code ~/code/app        ⋯ │   header: program, folder; session under it
+ │    storefront · tab 1 of 2            │
+ ├───────────────────────────────────────┤
  │ $ zig build test                      │
  │ ...                                   │   the stage: one pane, exactly today's view
  │                                       │
- ├───────────────────────────────────────┤
+ │            ( ✳  ◐  ▲ ) (+)            │   pane pill: one mark per pane of this tab,
+ ├───────────────────────────────────────┤   the current one lit, ◐ = waiting for input
  │ Enter  ^C  Esc  Tab  Ctrl  Alt  ...   │   key bar, unchanged
  └───────────────────────────────────────┘
 ```
 
-**2. Move between panes in two taps, by position.** Tapping the glyph opens the **map**: a sheet over the
-lower part of the screen showing the window's layout, stretched to the sheet (the rects are fractions,
-so left stays left and top stays top; only the proportions change). Each pane is a card of at least
-44 px with its label, program, status and the last two or three lines of its screen as plain text,
-refreshed about once a second while the sheet is open. Tap a card: the sheet closes and that pane fills
-the stage, growing from its card so the position reads. If a layout is so deep that a card would fall
-under 64 × 44 px, the sheet lists the panes in layout order instead, each with its small position glyph.
+1. **One pane fills the stage**: today's single-terminal view and code path, untouched.
+2. **The pane pill** sits over the bottom of the stage (it fades while output is arriving under it, and
+   hides when the tab has one pane). One mark per pane in Rex's layout order, panes of minimized floating
+   windows last. rweb has no program icons, so a mark is the program's initial in a dot, coloured by
+   0.4.0's alert state. Tap a mark to go to that pane. `+` opens a new terminal in the session, as today.
+3. **Swipe between panes.** A horizontal swipe **on the pill** steps to the next or previous pane. A swipe
+   on the terminal itself is not taken until Discord shows how Rex keeps it apart from scrolling and
+   selection: Feedback #3 was exactly a tap-and-swipe collision, and a web page has less control over
+   touch than a native app. If Rex takes it at the screen edges, rweb can do the same.
+4. **The pane switcher.** Tap and hold the pill, or tap the header: a sheet with a two-column grid of the
+   tab's panes, in the same order as the pill, each a card with a small text thumbnail of its screen
+   (`peek`, below), captioned with program and folder, the current one outlined, a dot on any that waits.
+   Tap a card to open it. Above the grid, the session's tabs (Rex windows) as a row to step through.
+5. **Keep typing.** If the soft keyboard was up, choosing a pane puts focus back in the terminal inside
+   the same tap, so the keyboard does not drop and return.
+6. **The drawer's session list** takes Rex's shape: host is this machine, so session, then one row per
+   terminal with program, folder, status line and waiting badge. Most of that is there since 0.4.0.
 
-```
- ┌───────────────────────────────────────┐
- │ ┌──────────────────┬────────────────┐ │
- │ │ editor   ● nvim  │ agent  ◐ wait  │ │   ◐ = waiting for input (0.4.0's alerts)
- │ │ src/hub.zig      │ Allow edit? y/n│ │
- │ ├──────────────────┴────────────────┤ │
- │ │ tests            zig build test   │ │
- │ │ 412 passed, 6 skipped             │ │
- │ └───────────────────────────────────┘ │
- │  ⧉ scratch (floating)   ▭ files       │   floating and non-terminal blocks
- └───────────────────────────────────────┘
-```
+Auto-fit stays as it is and now matches Rex for iOS: the pane on screen takes the phone's size, and Rex
+on the desktop sizes it back when it is used there. Turning auto-fit off keeps Rex's sizes and shrinks
+the font instead.
 
-**3. Keep typing.** If the soft keyboard was up when the map opened, choosing a pane puts focus back in
-the terminal inside the same tap, so the keyboard does not drop and come back (iOS only allows that
-inside the tap's own handler). No swipe on the terminal is taken for pane switching: the terminal's
-touch drags already scroll, select and feed full-screen programs, and Feedback #3 showed what happens
-when taps and swipes share a surface. A swipe on the **tab row** may step to the next or previous pane in
-layout order (decide in S4, after the map is in use).
+A phone in landscape or a tablet gets the live split when the legibility rule passes, as Rex's iPad app
+draws it; otherwise the pill and the switcher.
 
-**4. Watch one pane while working in another** (step S5, the owner decides after using the map). This is
-the one thing a split gives that tabs do not. On a phone it becomes a **watch strip**: pin one other pane
-as a read-only strip of three to five lines above the terminal, showing the tail of its screen as plain
-text. Tap the strip to swap the two panes. It costs about 50 px of stage, so it is opt-in per window.
-
-Things to state plainly in the user guide:
-
-- Auto-fit on a phone resizes the pane it shows, as today. In a split in Rex.app that pane's terminal
-  becomes phone-sized inside its desktop box until Rex.app sizes it again. The map marks a pane this
-  browser has sized. Turning auto-fit off keeps Rex's sizes and shrinks the font instead.
-- The map shows where panes are, not their true proportions.
-- A phone in landscape, or a tablet, gets the live split when the legibility rule passes, and the map
-  otherwise. The rule, not the device, decides.
+**Watch strip** (step S5; rweb's own idea, not in Rex for iOS; the owner decides after using the
+switcher): pin one other pane as a read-only strip of three to five lines above the terminal, to watch a
+build while typing elsewhere. Tap the strip to swap the two panes.
 
 ## Technical decisions to make at the start (S0)
 
@@ -142,7 +162,7 @@ Things to state plainly in the user guide:
      terminals. One connection, but the viewer queue, its budgets and every `stale` check change.
    Proposed: pane sockets, unless S0's measurement (memory per extra connection, time to open six panes
    through Serve on a phone connection) says otherwise.
-2. **The map's text.** A new `peek` request answered with the last lines of a terminal's screen as text,
+2. **The switcher's thumbnails.** A new `peek` request answered with the last lines of a terminal's screen as text,
    from the hub's mirror when the terminal is open and from `com.superlogical.terminal.format` when it is
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
@@ -151,10 +171,10 @@ Things to state plainly in the user guide:
 
 | Step | What | Exit condition |
 | --- | --- | --- |
-| **S0** | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
+| **S0** | Read the Rex Discord's iOS channels and settle the "to confirm" items. Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
 | **S1** | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
-| **S2** | Page, no live split yet: tabs are windows; layout glyph on the tab; pure layout functions in `keys.js` (glyph geometry, neighbour by direction, legibility rule, card-or-list choice) with web tests. | Desktop Chrome, iOS simulator, Android emulator: one-pane windows unchanged; a three-pane window shows the right glyph and follows changes made in Rex. |
-| **S3** | Phone map: the sheet, cards, `peek`, switching with keyboard kept, alert dots. | Both simulators, with the soft keyboard up and down; the owner's phone for what a simulator cannot show (real keyboards). |
+| **S2** | Page, no live split yet: tabs are windows; the pane pill; pure layout functions in `keys.js` (pane order with minimized floating panes last, neighbour by direction, legibility rule) with web tests. | Desktop Chrome, iOS simulator, Android emulator: one-pane windows unchanged; a three-pane window shows three marks in Rex's order and follows changes made in Rex. |
+| **S3** | Phone pane switcher: the sheet, the grid of cards, `peek`, swipe on the pill, switching with the keyboard kept, alert dots. | Both simulators, with the soft keyboard up and down; the owner's phone for what a simulator cannot show (real keyboards). |
 | **S4** | Live split where legible: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and a tablet-sized viewport: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after S3 is in use). | As decided. |
 | **S6** | Changing the layout from the browser: split right or down, drag a border (`session.new_split`, `session.resize_pane`). Owner decides whether 0.5.0 or later. | As decided. |
@@ -166,6 +186,7 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 ## Open questions for the owner
 
-1. Tabs as Rex windows (principle 4): agreed, or keep one tab per terminal as an option?
+1. Answered 2026-12-04: match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pill
+   and switcher.
 2. S6 (creating and resizing splits from the browser): in 0.5.0, or after?
-3. The watch strip (S5): decide after using the map.
+3. The watch strip (S5): decide after using the switcher.
