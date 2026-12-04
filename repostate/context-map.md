@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-04 (0.5.0 split-layout plan matched to Rex for iOS from its App Store listing and the Rex Discord; four questions for the owner at its end).
+Last updated: 2026-12-04 (owner's decisions on the 0.5.0 split-layout plan recorded; 0.4.1 waits for the real sleep test).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -17,8 +17,10 @@ Then read the Rex Discord's iOS channels in the owner's signed-in browser (same 
 swipe on the terminal area and the tab swipe on the header, moves Rex's focus to the pane the phone
 shows, keeps only the tab on screen and its neighbours connected, and draws the whole layout on large
 screens. The plan now takes the swipe on the terminal with guards and its own exit condition, and asks
-the owner whether rweb should move Rex's focus as Rex for iOS does. **Next:** the owner's answers to the
-plan's four questions, then S0.
+the owner whether rweb should move Rex's focus as Rex for iOS does. **Owner's decisions (2026-12-04):** focus is decided from a test of the real iOS app once the owner has
+an iOS device (page-local until then); creating and resizing splits from the browser is in 0.5.0, which
+may ship as 0.5.x point releases; **0.4.1 is not cut until the real sleep test is done** (the owner says
+when the Mac can sleep). **Next:** the sleep test, the 0.4.1 release, then S0.
 
 ## 2026-12-04: 0.4.1 additions and the 0.5.0 plan
 

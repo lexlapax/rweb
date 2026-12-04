@@ -36,9 +36,8 @@ here before the next starts.
 ## Principles
 
 1. **Draw, do not rearrange (0.5.0).** rweb shows the layout Rex has and does not zoom, move or resize
-   panes in Rex. Creating and resizing splits from the browser is a later step with its own decision
-   (S6). **Focus is an open question** (below): Rex for iOS moves Rex's focus to the pane it shows; the
-   first draft kept the page's pane as the page's own state.
+   panes in Rex. Creating and resizing splits from the browser is step S6, in the 0.5.x series. **Focus** waits for a test of the real iOS app (decisions, below): Rex for iOS moves Rex's
+   focus to the pane it shows; until the test, the pane on screen is the page's own state.
 2. **A split is drawn live only where it can be read.** One rule decides, on every device: the page
    works out the font size each pane would get at its real columns and rows inside its rect. If every
    pane reaches the legible minimum (proposed: 9 px), the split is drawn live. If not, the page shows one
@@ -197,20 +196,24 @@ build while typing elsewhere. Tap the strip to swap the two panes.
 | **S3** | Phone pane switcher: the sheet, the grid of cards, `peek`, swipe on the terminal and the pill, swipe on the header for tabs, switching with the keyboard kept, alert dots. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, with the soft keyboard up and down; the owner's phone for what a simulator cannot show (real keyboards). |
 | **S4** | Live split where legible: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and a tablet-sized viewport: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after S3 is in use). | As decided. |
-| **S6** | Changing the layout from the browser: split right or down, drag a border (`session.new_split`, `session.resize_pane`). Owner decides whether 0.5.0 or later. | As decided. |
+| **S6** | Changing the layout from the browser: split right or down, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
 | **S7** | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |
 
 ## Not in 0.5.0
 
 Moving blocks between splits, creating floating layers, and following Rex.app's focus live.
 
-## Open questions for the owner
+## Owner's decisions (2026-12-04)
 
-1. Answered 2026-12-04: match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane
-   switcher pill, swipe and switcher grid.
-2. **Focus.** Rex for iOS moves Rex's focus to the pane the phone shows, so Rex.app on a desktop follows
-   the phone. Should rweb do the same (`session.focus_block`; never in observe-only mode), or keep the
-   pane on screen as the page's own state? Matching Rex is the default reading of "match it"; the cost
-   is that a phone glance moves focus on the desktop.
-3. S6 (creating and resizing splits from the browser, as Rex's large-screen app does): in 0.5.0, or after?
-4. The watch strip (S5): decide after using the switcher.
+1. Match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane switcher pill, swipe
+   and switcher grid.
+2. **Focus: decided from a test of the real iOS app**, once the owner has an iOS device (the Simulator
+   cannot install App Store apps). Until then rweb keeps the pane on screen as the page's own state and
+   calls no `session.focus_block`; S1 to S3 do not depend on the answer. The same test settles what `+`
+   creates and what the page dots step through.
+3. **Creating and resizing splits from the browser (S6) is part of 0.5.0.** The work may ship as point
+   releases (0.5.0, 0.5.1, ...) as steps are finished.
+
+## Open
+
+- The watch strip (S5): decide after using the switcher.
