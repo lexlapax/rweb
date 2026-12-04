@@ -8,6 +8,7 @@ week of use). Newest last. Each item gets a number, a date, a status (`open`, `d
 | --- | --- | --- | --- | --- |
 | 1 | 2026-11-23 | Key bar | In the bottom pane's bottom row (the key bar), **Enter should be the first button**. | done 2026-11-25 (`web: Enter first in the key bar`) |
 | 2 | 2026-11-23 | Phone, terminal | On the phone, **the terminal cannot be scrolled up** (to see earlier output). | done 2026-11-25 (`web: touch drags scroll full-screen programs`), confirmed on the owner's phone |
+| 3 | 2026-12-03 | Key bar, phone | **Shift+Left (and modifier+arrow combos) on a phone** are hard or broken when swiping the collapsed key bar to reach arrows (e.g. answering Codex interactive prompts). | done 2026-12-03 (`web: separate keybar taps from horizontal swipes and add hold chords`) |
 
 ## Details
 
@@ -71,3 +72,32 @@ week of use). Newest last. Each item gets a number, a date, a status (`open`, `d
 - **Confirmed 2026-11-25 on the owner's phone** (same Serve test port, fixed build): dragging over the
   terminal running Claude Code scrolls its view. Test setup removed: Serve 11443 off, test bridge stopped,
   its secret deleted, `rweb-test-touch` killed. Deployed 2026-11-25 with items 1 and 2 (setup-repo pin `4b8dc92`) on laptop-mac, desktop-mac and linux-box.
+
+### 3. Modifier + arrow combinations (`Shift+←`) on a phone
+
+- Reported as: Codex prompts asking for `Shift+←` are hard or impossible to press on rweb's phone key bar.
+- Reproduced 2026-12-03 live against `linux-box` (`rweb 0.4.0`, throwaway `rweb-test-codex` session running
+  Codex `v0.173.0` + raw PTY byte probe, closed afterwards) in a 393 × 852 touch viewport:
+  - Underlying encoding already works: expanding `⌃` and tapping `Shift` then `←` delivers `\x1b[1;2D`
+    (`Shift+→` `\x1b[1;2C`, `Shift+Tab` `\x1b[Z`, `Shift+Enter` `\x1b[27;2;13~`).
+  - In the **collapsed** bar, arrows sit off-screen to the right and `#keys` fired every button on
+    `pointerdown` with `preventDefault()`. Latching `Shift` and swiping horizontally across `Alt`/`Tab` to
+    scroll `←` into view immediately latched `Alt` and fired an accidental `Shift+Alt+Up` (`\x1b[1;4A`),
+    clearing `Shift` before `←` could be tapped.
+- **Fix:**
+  - Added pure tap-vs-drag threshold (`KEY_TAP_SLOP = 10`, `isKeyTap`) and modifier merging (`mergeKeyMods`)
+    in `src/bridge/web/keys.js` with tests in `tests/web/keys.test.mjs`.
+  - Replaced `pointerdown` firing in `src/bridge/web/app.js` with per-pointer tracking (`activeKeyPointers`),
+    `touch-action: pan-x` on scrollable collapsed/more rows, and `touch-action: none` on the expanded
+    modifier/arrow grid (`src/bridge/web/app.css`): non-repeat keys and latches trigger only on a clean tap
+    (`pointerup` within 10 px, not canceled by scroll), repeat keys wait for a clean tap or stationary 420 ms
+    hold, and multi-touch hold-and-tap chords work natively without triggering pinch-zoom (hold `Shift` with
+    one thumb while tapping `←`/`→` with the other without leaving `Shift` latched).
+- **Verified (2026-12-03):** `zig build web-test` (51/51), `zig fmt --check src build.zig tools`,
+  `zig build -Doptimize=ReleaseSafe`, `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`, and live
+  393 × 852 mobile touch emulation (Chrome CDP, `pointer: coarse`, multi-touch) against the rebuilt
+  `ReleaseSafe` bridge and a throwaway `rweb-test-keybar` Rex session running a raw PTY probe (closed
+  afterwards): horizontal touch swipes over `Alt` and regular keys scrolled `#keys-main` (`scrollLeft = 205`)
+  with zero accidental frames while keeping `Shift` latched; tapping `←` delivered `\x1b[1;2D` and unlatched
+  `Shift`; expanded two-thumb hold `Shift` + tap `←`/`→` delivered `\x1b[1;2D` and `\x1b[1;2C` without
+  leaving `Shift` latched; stationary hold on `←` sent `press`, `repeat`, and `release` (`\x1b[D`).

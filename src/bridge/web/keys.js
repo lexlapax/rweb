@@ -48,6 +48,26 @@
     return {text: out, used};
   }
 
+  // Touch tap-vs-scroll threshold on the key bar (CSS px) and modifier merging across
+  // key-intrinsic mods, tap-to-latch modifiers, and multi-touch held modifiers.
+  const KEY_TAP_SLOP = 10;
+  function isKeyTap(startX, startY, endX, endY, slop) {
+    const limit = typeof slop === 'number' && Number.isFinite(slop) && slop >= 0 ? slop : KEY_TAP_SLOP;
+    const dx = (Number(endX) || 0) - (Number(startX) || 0);
+    const dy = (Number(endY) || 0) - (Number(startY) || 0);
+    return Math.hypot(dx, dy) < limit;
+  }
+  function mergeKeyMods(keyMods, latched, held) {
+    const mods = Object.assign({}, keyMods || {});
+    let usedLatched = false;
+    let usedHeld = false;
+    for (const m of ['shift', 'ctrl', 'alt', 'super']) {
+      if (latched && latched[m]) { mods[m] = true; usedLatched = true; }
+      if (held && held[m]) { mods[m] = true; usedHeld = true; }
+    }
+    return {mods, usedLatched, usedHeld};
+  }
+
   // The bottom key row. `latch` keys toggle a modifier; `key` keys send a physical key; `text` keys
   // send text; `repeat` keys repeat while held.
   // Enter, ^C and Esc come first (emphasized as primary action keys) so they show without scrolling.
@@ -687,7 +707,7 @@
     };
   }
 
-  const api = {REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

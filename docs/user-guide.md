@@ -396,8 +396,10 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
   Create, rename and close sessions in the sidebar/drawer and terminals there or in the tab's ⋯ menu.
 - **Typing on a phone.** Tap the terminal for the keyboard. The key bar adds the keys a phone keyboard
   lacks: **Enter**, **^C**, and **Esc** (subtly emphasized so the three most common actions stand out at a
-  glance), followed by Tab, Ctrl, Alt, and Shift (tap once to apply to the next key) and the arrows; **^**
-  expands it with PgUp/PgDn, Home/End, symbols and Paste.
+  glance), followed by Tab, Ctrl, Alt, and Shift (tap once to latch for the next key, even across a
+  horizontal swipe to reach the arrows, or hold with one thumb while tapping another key as a chord) and
+  the arrows; **^** expands it with PgUp/PgDn, Home/End, symbols, Paste, and the inverted-T arrow pad
+  beside the modifiers.
 - **Scrolling.** Drag to scroll back through history. Over a full-screen program (an editor, a pager, a
   coding agent) a drag scrolls inside that program, as a mouse wheel would.
 - **Size.** Rex owns the terminal's size, and every client shares it. On a touch screen the page asks Rex

@@ -471,16 +471,17 @@ button.small { min-height: 26px; min-width: 26px; padding: 0; }
 #keys-pad [data-pos="left"] { order: 3; }
 #keys-pad [data-pos="right"] { order: 4; }
 #keys-pad [data-pos="toggle"] { order: 5; }
-#keys:not(.expanded) #keys-main { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+#keys:not(.expanded) #keys-main { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; touch-action: pan-x; }
 #keys:not(.expanded) #keys-main::-webkit-scrollbar { display: none; }
-#keys:not(.expanded) #keys-main button { flex: none; }
-#keys:not(.expanded) [data-pos="toggle"] { position: sticky; right: 0; background: var(--panel); box-shadow: -8px 0 8px var(--panel); }
+#keys:not(.expanded) #keys-main button { flex: none; touch-action: pan-x; }
+#keys:not(.expanded) [data-pos="toggle"] { position: sticky; right: 0; background: var(--panel); box-shadow: -8px 0 8px var(--panel); touch-action: manipulation; }
 
 #keys-mods { display: contents; }
-#keys.expanded #keys-more { display: flex !important; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0; }
+#keys.expanded #keys-more { display: flex !important; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0; touch-action: pan-x; }
 #keys.expanded #keys-more::-webkit-scrollbar { display: none; }
-#keys.expanded #keys-more button { flex: 1 0 40px; width: auto; }
-#keys.expanded #keys-main { display: grid; grid-template-columns: 1fr 140px; column-gap: 4px; align-items: start; margin: 0; }
+#keys.expanded #keys-more button { flex: 1 0 40px; width: auto; touch-action: pan-x; }
+#keys.expanded #keys-main { display: grid; grid-template-columns: 1fr 140px; column-gap: 4px; align-items: start; margin: 0; touch-action: none; }
+#keys.expanded #keys-main button { touch-action: none; }
 #keys.expanded #keys-mods { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
 #keys.expanded #keys-mods button { width: auto; min-width: 0; padding: 0 2px; font-size: 12px; }
 #keys.expanded #keys-mods [data-enter] { grid-row: 2; grid-column: 1; }

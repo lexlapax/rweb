@@ -1,9 +1,18 @@
 # Agent context map
 
-Last updated: 2026-12-03 (`v0.4.0` released on GitHub, Homebrew `1288852` published, winget PR `microsoft/winget-pkgs#496491` submitted, winget packaging templates + docs added; AUR commit `296e821` staged for push).
+Last updated: 2026-12-03 (Post-0.4.0 Feedback #3 fixed on `wt/keybar-chords`: key bar separates horizontal touch swipes from taps and supports multi-touch modifier chords like `Shift+←`; holding release pending additional 0.4.1 feedback).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
+
+## 2026-12-03: Feedback #3 — touch key bar swipe safety & modifier chords (for 0.4.1)
+
+Implemented on `wt/keybar-chords` ([docs/feedback.md](../docs/feedback.md)):
+- **Pure logic ([src/bridge/web/keys.js](../src/bridge/web/keys.js), [tests/web/keys.test.mjs](../tests/web/keys.test.mjs)):** Added `KEY_TAP_SLOP` (10 px), `isKeyTap`, and `mergeKeyMods` combining key-intrinsic, latched, and held modifiers.
+- **Touch key bar ([src/bridge/web/app.js](../src/bridge/web/app.js), [src/bridge/web/app.css](../src/bridge/web/app.css)):** Switched `#keys` from `pointerdown` firing to per-pointer tap/drag tracking with `touch-action: pan-x` on scrollable rows and `touch-action: none` on the expanded modifier/arrow grid, so tapping `Shift` and swiping horizontally to reach `←`/`→` never fires accidental keys or clears the latch; added multi-touch hold-and-tap chord support (`hold Shift` + `tap ←`/`→`) plus window-blur held-modifier reset.
+- **Docs:** Recorded Feedback #3 in [docs/feedback.md](../docs/feedback.md) and updated [docs/user-guide.md](../docs/user-guide.md).
+- **Verified:** `zig fmt --check src build.zig tools`, `zig build web-test` (51/51), `zig build -Doptimize=ReleaseSafe`, `zig build test -Doptimize=ReleaseSafe --test-timeout 60s`, and live 393 × 852 Chrome CDP mobile touch verification against the rebuilt bridge and a throwaway `rweb-test-keybar` Rex session (raw PTY confirmed `\x1b[1;2D`, `\x1b[1;2C`, repeat `\x1b[D`, zero accidental swipe frames, clean teardown).
+- **Next:** Hold release/version bump for additional 0.4.1 feedback from owner.
 
 ## 2026-12-03: v0.4.0 release & packaging (Homebrew, AUR, winget)
 

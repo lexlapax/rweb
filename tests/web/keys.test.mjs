@@ -745,3 +745,30 @@ test('Rex theme presets and live chrome derivation', () => {
   const invisible = K.deriveRexChrome({background: '#111111', foreground: '#121212'});
   assert.notEqual(invisible.fg, '#121212');
 });
+
+test('key bar tap-vs-scroll slop and modifier chord merging', () => {
+  assert.equal(K.isKeyTap(100, 800, 100, 800), true);
+  assert.equal(K.isKeyTap(100, 800, 106, 804), true);
+  assert.equal(K.isKeyTap(100, 800, 110, 800), false);
+  assert.equal(K.isKeyTap(100, 800, 125, 800), false);
+  assert.equal(K.isKeyTap(100, 800, 100, 815), false);
+  assert.equal(K.isKeyTap(100, 800, 104, 800, 4), false);
+
+  // Tap-to-latch Shift + Left arrow produces shift+arrow_left and marks latched used.
+  const m1 = K.mergeKeyMods(null, {shift: true, ctrl: false, alt: false}, {shift: false, ctrl: false, alt: false});
+  assert.deepEqual(m1.mods, {shift: true});
+  assert.equal(m1.usedLatched, true);
+  assert.equal(m1.usedHeld, false);
+  assert.equal(K.keyObject('arrow_left', m1.mods, 'press', '').mods, 'shift');
+
+  // Two-thumb chord: hold Shift while tapping Left arrow without latching.
+  const m2 = K.mergeKeyMods(null, {shift: false}, {shift: true});
+  assert.deepEqual(m2.mods, {shift: true});
+  assert.equal(m2.usedLatched, false);
+  assert.equal(m2.usedHeld, true);
+
+  // Key-intrinsic mods (^C has ctrl: true) merge with held/latched Shift without dropping ctrl.
+  const m3 = K.mergeKeyMods({ctrl: true}, {shift: true}, null);
+  assert.deepEqual(m3.mods, {ctrl: true, shift: true});
+  assert.equal(K.keyObject('key_c', m3.mods, 'press', '').mods, 'shift+ctrl');
+});

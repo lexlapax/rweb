@@ -30,6 +30,7 @@ const state = {
   cols: 80, rows: 24, historyRows: 0,
   soft: false,                            // a soft keyboard is in use
   latched: {ctrl: false, alt: false, shift: false},
+  heldMods: {ctrl: 0, alt: 0, shift: 0},  // multi-touch modifier holds on #keys
   fontSize: K.clampFont(LS.get('fontSize', K.FONT_DEFAULT)),
   exited: null, tried: false,             // tried: the remembered terminal has been looked for
   restore: null,                          // {attempt, timer}: `current` is being restored (see `openRetry`)
@@ -174,9 +175,22 @@ function canType() { return !!state.current && (!state.openedFromAlert || state.
 // Why typing was refused, for the notice.
 function whyNot() { return !link.healthy ? 'Not connected: not sent' : 'Typing is off'; }
 
+function syncLatchButtons() {
+  for (const b of document.querySelectorAll('#keys [data-latch]')) {
+    const m = b.dataset.latch;
+    b.setAttribute('aria-pressed', String(Boolean(state.latched[m] || state.heldMods[m] > 0)));
+  }
+}
+function activeMods() {
+  return {
+    ctrl: Boolean(state.latched.ctrl || state.heldMods.ctrl > 0),
+    alt: Boolean(state.latched.alt || state.heldMods.alt > 0),
+    shift: Boolean(state.latched.shift || state.heldMods.shift > 0),
+  };
+}
 function clearLatched() {
   state.latched = {ctrl: false, alt: false, shift: false};
-  for (const b of document.querySelectorAll('#keys [data-latch]')) b.setAttribute('aria-pressed', 'false');
+  syncLatchButtons();
 }
 
 // Pastes, mouse reports and keys xterm.js encodes come through onData. On a touch device typed
@@ -188,8 +202,8 @@ term.onData(d => {
   if (!d) return;
   if (!canType()) { if (state.current && !link.healthy) notice(whyNot()); return; }
   if (d === '\r') softReset();                       // a new line starts: forget what was typed
-  const r = K.applyLatched(state.latched, d);
-  if (r.used) clearLatched();
+  const r = K.applyLatched(activeMods(), d);
+  if (r.used) { markHeldChordsUsed(); clearLatched(); }
   if (!PASSIVE_INPUT_RE.test(r.text)) clearAlert(state.current.session, state.current.block);
   send({t: 'in', d: r.text});
 });
@@ -289,7 +303,7 @@ function softSync(pasted) {
   }
   // A soft keyboard cannot type ESC or C1 controls; any in the box came from somewhere else.
   let ins = K.cleanPaste(e.inserts);
-  if (!e.deletes) { const r = K.applyLatched(state.latched, ins); if (r.used) clearLatched(); ins = r.text; }
+  if (!e.deletes) { const r = K.applyLatched(activeMods(), ins); if (r.used) { markHeldChordsUsed(); clearLatched(); } ins = r.text; }
   send({t: 'in', d: '\x7f'.repeat(e.deletes) + ins});
   if (!soft.composing && Array.from(now).length > 100) softReset();   // keep the text box short
 }
@@ -1314,13 +1328,28 @@ async function doPaste() {
   };
   K.ROW_MAIN.forEach(k => make(k, main));
   const toggle = el('button', '', '⌃'); toggle.setAttribute('aria-label', 'More keys'); toggle.setAttribute('aria-expanded', 'false');
-  toggle.onpointerdown = e => { e.preventDefault(); const open = $('keys-more').hidden; $('keys-more').hidden = !open; toggle.setAttribute('aria-expanded', String(open)); toggle.textContent = open ? '⌄' : '⌃'; $('keys').classList.toggle('expanded', open);
+  const toggleKeys = () => {
+    const open = $('keys-more').hidden;
+    $('keys-more').hidden = !open;
+    toggle.setAttribute('aria-expanded', String(open));
+    toggle.textContent = open ? '⌄' : '⌃';
+    $('keys').classList.toggle('expanded', open);
     // Expanded, Home, End and Paste join the modifiers so the left block is an even 5 x 2 grid.
     const fill = [...$('keys').querySelectorAll('button')].filter(b => (b._k && (b._k.key === 'home' || b._k.key === 'end')) || b.dataset.keep === 'paste');
     const order = b => (b._k && b._k.key === 'home') ? 0 : (b._k && b._k.key === 'end') ? 1 : 2;
     fill.sort((a, b) => order(a) - order(b));
     if (open) $('keys-mods').append(...fill); else more.prepend(...fill.filter(b => b.dataset.keep !== 'paste')), more.append(...fill.filter(b => b.dataset.keep === 'paste'));
-    requestAnimationFrame(layout); };
+    requestAnimationFrame(layout);
+  };
+  let toggleDown = null;
+  toggle.onpointerdown = e => { if (e.pointerType !== 'touch') e.preventDefault(); toggleDown = {id: e.pointerId, x: e.clientX, y: e.clientY}; };
+  toggle.onpointercancel = () => { toggleDown = null; };
+  toggle.onpointerup = e => {
+    if (!toggleDown || toggleDown.id !== e.pointerId) return;
+    const tap = K.isKeyTap(toggleDown.x, toggleDown.y, e.clientX, e.clientY);
+    toggleDown = null;
+    if (tap) { e.preventDefault(); toggleKeys(); }
+  };
   // The arrows and the toggle sit in one pad: in a line when collapsed, an inverted T when expanded.
   const pad = el('div', 'pad'); pad.id = 'keys-pad';
   const pos = {'↑': 'up', '↓': 'down', '←': 'left', '→': 'right'};
@@ -1330,48 +1359,126 @@ async function doPaste() {
   const mods = el('div', ''); mods.id = 'keys-mods'; mods.append(...main.querySelectorAll(':scope > button'));
   main.append(mods, pad);
   K.ROW_MORE.forEach(k => make(k, more));
-  // Paste opens a dialog, so it acts on a completed tap that ends on it, not on first touch like the
-  // other keys: a touch meant for its neighbour (End) must not open it.
+  // Paste opens a dialog, so it acts on a completed tap that ends on it, not on a horizontal swipe.
   const paste = el('button', '', 'Paste'); paste.dataset.keep = 'paste';
-  let pasteDown = false;
-  paste.onpointerdown = e => { e.preventDefault(); pasteDown = true; };
-  paste.onpointercancel = () => { pasteDown = false; };
+  let pasteDown = null;
+  paste.onpointerdown = e => { if (e.pointerType !== 'touch') e.preventDefault(); pasteDown = {id: e.pointerId, x: e.clientX, y: e.clientY}; };
+  paste.onpointercancel = () => { pasteDown = null; };
   paste.onpointerup = e => {
-    e.preventDefault();
+    if (!pasteDown || pasteDown.id !== e.pointerId) return;
+    const tap = K.isKeyTap(pasteDown.x, pasteDown.y, e.clientX, e.clientY);
+    pasteDown = null;
     const on = document.elementFromPoint(e.clientX, e.clientY);
-    if (pasteDown && on && on.closest('button') === paste) doPaste();
-    pasteDown = false;
+    if (tap && on && on.closest('button') === paste) doPaste();
   };
   more.append(paste);
 })();
 
-let hold = null;
-function pressKey(btn) {
-  const k = btn._k; if (!k) return;
+// Per-pointer tracking on #keys: separates taps from horizontal swipes on the collapsed key bar
+// (so swiping across Shift/Alt/Tab to reach ←/→ never fires accidental keys or drops a latched
+// modifier) and supports both tap-to-latch and multi-touch hold-and-tap chords (hold Shift + tap ←).
+const activeKeyPointers = new Map();
+function markHeldChordsUsed() {
+  for (const p of activeKeyPointers.values()) {
+    if (p.k && p.k.latch && !p.moved) p.chordUsed = true;
+  }
+}
+function fireKeyPress(p) {
+  const k = p.k;
+  if (!canType()) { notice(whyNot()); return false; }
+  const held = {shift: state.heldMods.shift > 0, ctrl: state.heldMods.ctrl > 0, alt: state.heldMods.alt > 0};
+  const merged = K.mergeKeyMods(k.mods, state.latched, held);
+  const text = k.text && !merged.mods.ctrl && !merged.mods.alt ? k.text : '';
+  p.mods = merged.mods;
+  p.text = text;
+  p.fired = true;
+  send({t: 'key', key: K.keyObject(k.key, merged.mods, 'press', text)});
+  if (merged.usedHeld) markHeldChordsUsed();
+  if (merged.usedLatched) clearLatched();
+  return true;
+}
+function cancelKeyPointer(p, sendRelease) {
+  clearTimeout(p.timer); clearInterval(p.iv); p.timer = 0; p.iv = 0;
+  if (p.k.latch && p.holding) {
+    p.holding = false;
+    state.heldMods[p.k.latch] = Math.max(0, (state.heldMods[p.k.latch] || 1) - 1);
+    syncLatchButtons();
+  }
+  if (sendRelease && p.fired && !p.k.latch && canType()) {
+    send({t: 'key', key: K.keyObject(p.k.key, p.mods, 'release', p.text)});
+  }
+}
+// Keep keyboard focus in the terminal on mouse clicks without blocking native touch pan-x scrolling.
+$('keys').addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+$('keys').addEventListener('pointerdown', e => {
+  const b = e.target.closest('button');
+  if (!b || !b._k) return;
+  if (e.pointerType !== 'touch') e.preventDefault();
+  const prev = activeKeyPointers.get(e.pointerId);
+  if (prev) { cancelKeyPointer(prev, true); activeKeyPointers.delete(e.pointerId); }
+  const k = b._k;
+  const p = {id: e.pointerId, btn: b, k, startX: e.clientX, startY: e.clientY, moved: false, fired: false, holding: false, chordUsed: false, mods: null, text: '', timer: 0, iv: 0};
   if (k.latch) {
-    state.latched[k.latch] = !state.latched[k.latch];
-    btn.setAttribute('aria-pressed', String(state.latched[k.latch]));
+    p.holding = true;
+    state.heldMods[k.latch] = (state.heldMods[k.latch] || 0) + 1;
+    syncLatchButtons();
+  } else if (k.repeat) {
+    // Wait for either a stationary hold (auto-repeat) or a clean tap-up so horizontal swipes never fire.
+    p.timer = setTimeout(() => {
+      if (p.moved || !activeKeyPointers.has(p.id)) return;
+      if (!fireKeyPress(p)) return;
+      p.iv = setInterval(() => {
+        if (!p.moved && canType()) send({t: 'key', key: K.keyObject(k.key, p.mods, 'repeat', p.text)});
+      }, 70);
+    }, 420);
+  }
+  activeKeyPointers.set(e.pointerId, p);
+});
+$('keys').addEventListener('pointermove', e => {
+  const p = activeKeyPointers.get(e.pointerId);
+  if (!p || p.moved) return;
+  if (!K.isKeyTap(p.startX, p.startY, e.clientX, e.clientY)) {
+    p.moved = true;
+    cancelKeyPointer(p, true);
+  }
+});
+function endKeyPointer(e, canceled) {
+  const p = activeKeyPointers.get(e.pointerId);
+  if (!p) return;
+  activeKeyPointers.delete(e.pointerId);
+  const tap = !canceled && !p.moved && K.isKeyTap(p.startX, p.startY, e.clientX, e.clientY);
+  if (p.k.latch) {
+    const chord = p.chordUsed;
+    cancelKeyPointer(p, false);
+    if (tap && !chord) {
+      e.preventDefault();
+      state.latched[p.k.latch] = !state.latched[p.k.latch];
+      syncLatchButtons();
+    }
     return;
   }
-  if (!canType()) { notice(whyNot()); return; }
-  const mods = Object.assign({}, k.mods || {});
-  const used = Object.keys(state.latched).some(m => state.latched[m]);
-  for (const m of Object.keys(state.latched)) if (state.latched[m]) mods[m] = true;
-  const text = k.text && !mods.ctrl && !mods.alt ? k.text : '';
-  send({t: 'key', key: K.keyObject(k.key, mods, 'press', text)});
-  if (used) clearLatched();
-  if (k.repeat) {
-    hold = {btn, mods, text, timer: setTimeout(() => { hold.iv = setInterval(() => { if (canType()) send({t: 'key', key: K.keyObject(k.key, mods, 'repeat', text)}); }, 70); }, 420)};
-  } else hold = {btn, mods, text};
+  if (p.fired) {
+    cancelKeyPointer(p, true);
+    return;
+  }
+  cancelKeyPointer(p, false);
+  if (tap) {
+    e.preventDefault();
+    if (fireKeyPress(p)) {
+      send({t: 'key', key: K.keyObject(p.k.key, p.mods, 'release', p.text)});
+    }
+  }
 }
-function releaseKey() {
-  if (!hold) return;
-  const {btn, mods, text} = hold; clearTimeout(hold.timer); clearInterval(hold.iv); hold = null;
-  const k = btn._k; if (k && !k.latch && canType()) send({t: 'key', key: K.keyObject(k.key, mods, 'release', text)});
-}
-// pointerdown with preventDefault keeps focus in the terminal, so the soft keyboard stays up.
-$('keys').addEventListener('pointerdown', e => { const b = e.target.closest('button'); if (!b || !b._k) return; e.preventDefault(); pressKey(b); });
-for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) $('keys').addEventListener(ev, releaseKey);
+$('keys').addEventListener('pointerup', e => endKeyPointer(e, false));
+$('keys').addEventListener('pointercancel', e => endKeyPointer(e, true));
+window.addEventListener('pointerup', e => { if (activeKeyPointers.has(e.pointerId)) endKeyPointer(e, false); });
+window.addEventListener('pointercancel', e => { if (activeKeyPointers.has(e.pointerId)) endKeyPointer(e, true); });
+window.addEventListener('blur', () => {
+  for (const p of activeKeyPointers.values()) cancelKeyPointer(p, true);
+  activeKeyPointers.clear();
+  state.heldMods = {ctrl: 0, alt: 0, shift: 0};
+  syncLatchButtons();
+});
 
 // ---- diagnostics: open with ?dbg=1 and start the bridge with --debug-input ----
 // Nothing is sent unless the bridge's `mode` message allows it (`debug: true`).
