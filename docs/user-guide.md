@@ -489,6 +489,10 @@ To upgrade, read [CHANGELOG.md](../CHANGELOG.md), then:
 sessions; pages behind Tailscale reconnect by themselves, and a page through an SSH tunnel waits for a
 tap on Reconnect. The Serve entry, the secret and the token stay as they are.
 
+**Upgrading to 0.4.1.** Nothing to change: upgrade and restart rweb. The phone key bar no longer presses
+a key when you swipe across it, and holding `Shift`, `Ctrl` or `Alt` while tapping another key sends the
+chord. rweb now speaks Rex API revisions 18 to 31.
+
 **Upgrading to 0.4.0.** On Linux and macOS, options, secrets, tokens, and Serve entries stay the same;
 upgrade and restart rweb. New in 0.4.0: native Windows x64 (`rweb.exe`), cross-session waiting-for-input
 alerts (badges, top-anchored toasts with an `Open` button, synthesized alert chime, opt-in browser
@@ -576,7 +580,7 @@ failure. It never prints the backend secret or the token.
 
 ```
 $ rweb doctor
-rweb doctor: checking rweb tailscale (rweb 0.4.0)
+rweb doctor: checking rweb tailscale (rweb 0.4.1)
   ok    Rex answers at /run/user/1000/rex/server.sock, API revision 31 (rweb speaks 18 to 31)
   ok    a bridge is listening on unix:/run/user/1000/rweb/bridge.sock
   ok    Tailscale: box.example.ts.net, signed in as you@example.com (/usr/bin/tailscale)
@@ -585,7 +589,7 @@ rweb doctor: checking rweb tailscale (rweb 0.4.0)
         if Tailscale Serve is not set up for rweb yet, run this once:
         sudo tailscale serve --bg --https=12443 unix:/run/user/1000/rweb/bridge.sock
         …
-  ok    rweb 0.4.0 is the latest release
+  ok    rweb 0.4.1 is the latest release
 rweb doctor: 5 passed, 0 notes, 1 failed
 ```
 

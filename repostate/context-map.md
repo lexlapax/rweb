@@ -1,9 +1,25 @@
 # Agent context map
 
-Last updated: 2026-12-04 (owner's decisions on the 0.5.0 split-layout plan recorded; 0.4.1 waits for the real sleep test).
+Last updated: 2026-12-04 (0.4.1 release commit prepared on `wt/release-041`: real sleep test passed; signing, tag and publishing wait for the owner's word).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
+
+## 2026-12-04: real sleep test passed; 0.4.1 release commit
+
+- **Sleep and wake against the stale own-address refusal: verified on macOS.** The owner slept the Mac
+  for 229 s (limit 150 s) with the probe running: a ReleaseSafe observe-only test bridge on 127.0.0.1
+  behind a random backend secret, asked once a second as Serve would for a request from another node.
+  First answer after wake: 403, logged by the bridge as "own addresses could not be confirmed with
+  Tailscale for too long"; then "confirmed again" and 200, **3.3 s after wake**. The probe stopped the
+  bridge and removed its secret. Not run on Linux or Windows (those machines do not sleep).
+- **0.4.1 release commit:** version in [build.zig.zon](../build.zig.zon), CHANGELOG dated, README and
+  user guide. Contents: Feedback #3 (key bar swipes and chords), Rex API revision 31, the native Windows
+  build fix. Checks: `zig fmt --check src build.zig tools`, `zig build web-test`,
+  `zig build test -Doptimize=ReleaseSafe --test-timeout 60s` against live Rex, `repostate verify`.
+- **Next (owner's word needed):** push, signed `tools/release.sh`, tag `v0.4.1`, GitHub Release,
+  `tools/packaging.sh 0.4.1` (Homebrew, AUR; winget after the 0.4.0 pull request merges), the
+  post-release upstream check, deployment through `setup-repo`.
 
 ## 2026-12-04: split-layout plan matched to Rex for iOS
 

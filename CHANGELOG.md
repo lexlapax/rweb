@@ -4,7 +4,7 @@ Versions follow [semantic versioning](https://semver.org). Newest first. `rweb -
 version, the commit it was built from, the build mode and target, the Ghostty (libghostty-vt) tag and
 the Rex API revisions it speaks.
 
-## Unreleased (0.4.1)
+## 0.4.1 (2026-12-04)
 
 - Phone key bar: a horizontal swipe across the keys scrolls the row and never presses a key or
   drops a latched modifier, and holding `Shift`, `Ctrl` or `Alt` while tapping another key sends the

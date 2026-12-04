@@ -21,7 +21,8 @@ prompt that is waiting, run the quick command, and go. Not affiliated with Super
   <img src="assets/screenshots/menu.png" alt="rweb 0.4.0 ⋯ menu showing file transfer, text size, Alert sound, Browser notifications, Theme: Follow Rex, and Version 0.4.0" width="400">
 </p>
 
-**Current release: 0.4.0** (2026-12-03). Native Windows x64 support (`rweb.exe`), waiting-for-input
+**Current release: 0.4.1** (2026-12-04), a small update to 0.4.0: the phone key bar's swipes and
+modifier chords, Rex API revision 31, and a native Windows build fix. 0.4.0 brought native Windows x64 support (`rweb.exe`), waiting-for-input
 alerts and sound notifications across all Rex sessions, Rex-matching UI layout and live color scheme
 sync, and round eight's security hardening (plus `rweb doctor`, Homebrew/AUR packaging, update checks,
 and signed checksums). It works with Rex 0.1.0-preview.25–preview.27 (Rex API revisions 18 to 31). What
@@ -254,7 +255,7 @@ which it is built. The software it contains or serves keeps its own licences:
 ## Status
 
 rweb is in daily use on Linux, macOS, and Windows. Rex is a preview: rweb pins the Rex API revisions it
-speaks (see `rweb --version`; 0.4.0 speaks 18 to 24, tested against Rex 0.1.0-preview.25–preview.27) and
+speaks (see `rweb --version`; 0.4.1 speaks 18 to 31, tested against Rex 0.1.0-preview.25–preview.27) and
 is tested against each Rex update. Release archives, signed: macOS on Apple silicon, Linux x86-64 (static,
 any distribution), and Windows x86-64 (`.zip`); packages ship through Homebrew (macOS/Linux), the AUR
 (Arch Linux), and winget (`lexlapax.rweb`, Windows).
