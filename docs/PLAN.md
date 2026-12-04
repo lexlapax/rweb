@@ -393,9 +393,16 @@ Planned feature batch for the next minor release (owner, 2026-12-02):
    network` in the sandbox job profile; take or record every upstream change (`ghostty-vt`, Zig,
    npm packages, Rex API revision) before cutting `0.4.0`.
 
+### Next minor release (0.5.0)
+
+Planned (owner, 2026-12-04): **draw a Rex window's split layout in the browser**, with the phone
+presentation designed first rather than shrunk from the desktop's. The full plan, its steps S0 to S7,
+their exit conditions and the open questions are in [split-layout.md](split-layout.md). In short: tabs
+become Rex windows; a split is drawn live only where every pane stays legible; a phone shows one pane
+and the layout as a tappable map; rweb draws Rex's layout and does not move Rex's focus.
+
 ### Later, not planned in detail
 
-- Draw a Rex window's split layout.
 - Reuse the client library as an attach program for an Ovis fork, if Ovis's views are wanted.
 - Ask Ovis's maintainer what
   its `alt-runtime` slot is for.

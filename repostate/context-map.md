@@ -1,9 +1,37 @@
 # Agent context map
 
-Last updated: 2026-12-03 (Post-0.4.0 Feedback #3 fixed on `wt/keybar-chords`: key bar separates horizontal touch swipes from taps and supports multi-touch modifier chords like `Shift+←`; holding release pending additional 0.4.1 feedback).
+Last updated: 2026-12-04 (0.4.1 additions on `wt/041-extras`: Rex API revision 31, a native Windows build fix, sleep/wake check half done; the 0.5.0 split-layout plan written).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
+
+## 2026-12-04: 0.4.1 additions and the 0.5.0 plan
+
+Owner (2026-12-04): the post-0.4.0 upstream check and the 0.4.0 deployment are done; 0.4.1 also takes
+the two small open items; 0.5.0 is the split layout, planned with the phone first.
+
+- **Rex API revision 31** ([src/rex/control.zig](../src/rex/control.zig) `api_max_supported`; was 24).
+  The two protocol documents differ in nothing rweb reads; the comparison and the live results are in
+  [docs/upstream-check.md](../docs/upstream-check.md) (2026-12-04 entry). ReleaseSafe suite against each
+  machine's own Rex: macOS preview.25 negotiated 24 (500 passed, 8 skipped), Linux preview.27 negotiated
+  31 (499, 9 skipped), Windows preview.27 negotiated 31 (479, 29 skipped). No test session left behind.
+- **Native Windows build fix** ([build.zig](../build.zig)): `checkZigPkgPermissions` did not compile on
+  Windows since `3e3936c`; now skipped there at compile time. Found by the Windows run above, which
+  passes with it. 0.4.0's Windows archive was cross-built and is unaffected.
+- **Sleep and wake against the stale own-address refusal: half verified.** Stand-in done on macOS: a
+  ReleaseSafe observe-only test bridge on 127.0.0.1 behind a random backend secret, asked once a second
+  as Serve would; the bridge process was paused 165 s (past the 150 s limit) and resumed. Its log shows
+  the warning, every request queued meanwhile refused as "own addresses could not be confirmed", then
+  "confirmed again", and 200 within about half a second of resuming. **Still open:** a real machine
+  sleep (Tailscale itself waking up, and the 5 s wait slices); none of the owner's machines sleeps on
+  its own and waking one needs the owner. The probe is running detached on this Mac and records a
+  sleep of 150 s or more when one happens.
+- **0.5.0 plan:** [docs/split-layout.md](../docs/split-layout.md), linked from
+  [docs/PLAN.md](../docs/PLAN.md). Nothing built. Three questions for the owner at its end.
+- **Checks:** `zig fmt --check src build.zig tools`, `zig build web-test` (51/51),
+  `sh tools/upstream-check.test.sh`, `tools/upstream-check.sh rex` (as pinned), `repostate verify`.
+- **Next:** owner's sleep of this Mac (3 minutes or more) to close the sleep item; then the 0.4.1
+  version bump and release at the owner's word; then S0 of the split-layout plan.
 
 ## 2026-12-03: Feedback #3 — touch key bar swipe safety & modifier chords (for 0.4.1)
 

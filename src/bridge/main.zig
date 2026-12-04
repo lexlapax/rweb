@@ -1006,7 +1006,7 @@ test "version text names the version, commit and Rex revisions" {
     const t = versionText();
     try std.testing.expect(std.mem.startsWith(u8, t, "rweb " ++ build_options.version ++ "\n"));
     try std.testing.expect(std.mem.indexOf(u8, t, "commit ") != null);
-    try std.testing.expect(std.mem.indexOf(u8, t, "rex api revisions 18-24") != null);
+    try std.testing.expect(std.mem.indexOf(u8, t, "rex api revisions 18-31") != null);
 }
 
 test "log: rweb's scopes as the build says, Ghostty's errors only, its output parsers not at all" {

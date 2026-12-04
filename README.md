@@ -24,7 +24,7 @@ prompt that is waiting, run the quick command, and go. Not affiliated with Super
 **Current release: 0.4.0** (2026-12-03). Native Windows x64 support (`rweb.exe`), waiting-for-input
 alerts and sound notifications across all Rex sessions, Rex-matching UI layout and live color scheme
 sync, and round eight's security hardening (plus `rweb doctor`, Homebrew/AUR packaging, update checks,
-and signed checksums). It works with Rex 0.1.0-preview.25–preview.27 (Rex API revisions 18 to 24). What
+and signed checksums). It works with Rex 0.1.0-preview.25–preview.27 (Rex API revisions 18 to 31). What
 changed in each version: [CHANGELOG.md](CHANGELOG.md).
 `rweb --version` names the version you have.
 

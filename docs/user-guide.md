@@ -577,7 +577,7 @@ failure. It never prints the backend secret or the token.
 ```
 $ rweb doctor
 rweb doctor: checking rweb tailscale (rweb 0.4.0)
-  ok    Rex answers at /run/user/1000/rex/server.sock, API revision 24 (rweb speaks 18 to 24)
+  ok    Rex answers at /run/user/1000/rex/server.sock, API revision 31 (rweb speaks 18 to 31)
   ok    a bridge is listening on unix:/run/user/1000/rweb/bridge.sock
   ok    Tailscale: box.example.ts.net, signed in as you@example.com (/usr/bin/tailscale)
   ok    Tailscale: HTTPS certificates are on

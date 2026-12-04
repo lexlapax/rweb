@@ -1,4 +1,5 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const zon = @import("build.zig.zon");
 
 /// A module `git_commit` with `pub const commit`: the -Dcommit value when given (setup-repo and release
@@ -71,7 +72,9 @@ fn ghosttyTag(url: []const u8) []const u8 {
 /// `zig-pkg/` to `0700` and stripping `go-w` repairs fresh fetches automatically; if repairing
 /// fails (for example because another user owns an entry), the build panics and refuses to run.
 fn checkZigPkgPermissions(b: *std.Build) void {
-    if (b.graph.host.result.os.tag == .windows) return;
+    // Decided at compile time: the build script runs on the machine that compiles it, and the POSIX
+    // mode calls below do not exist in Windows' `Io.File.Permissions`, so they must not be analysed there.
+    if (comptime builtin.os.tag == .windows) return;
     const io = b.graph.io;
     var dir = b.root.root_dir.handle.openDir(io, "zig-pkg", .{ .iterate = true }) catch return;
     defer dir.close(io);

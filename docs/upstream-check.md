@@ -101,3 +101,35 @@ regenerated via `tools/notices.py`. Checked: `tools/vendor/rebuild.sh` exit 0 (e
 rebuilds byte-identical), `tools/upstream-check.test.sh` pass, `zig build web-test` pass, and
 `zig build test -Doptimize=ReleaseSafe --test-timeout 60s` pass against live Rex (preview.25,
 revision 24).
+
+**2026-12-04, for 0.4.1: rweb asks for Rex API revision 31** (`api_max_supported` 24 → 31; owner's
+word). The two protocol documents in `tools/upstream.lock` (preview.25, revision 24; preview.27,
+revision 31) were compared section by section. Sections that differ and that rweb touches:
+
+| Section | Difference | rweb |
+| --- | --- | --- |
+| Opening the connection | the example's `api_revision` only | none |
+| `client_connected`, `client_joined` and the other client events | new `kind` `paired_device`, `transport` `pairing` | rweb reads neither field |
+| `session.create`, `session.new_window` | optional `idempotency_key` | not sent |
+| `com.superlogical.terminal.download_begin`, `list_dir` | Windows: `/C:/x` names `C:\x`, a single leading slash is on the working directory's drive | wording about the server; rweb's Windows paths already ran against preview.27 |
+
+Everything else that differs (pairing methods, `server.status`, `server.whoami`, `client.inspect`,
+`client.list`, `session.bootstrap`, `session.list_clients`, `new_block`, `new_layer`, `new_split`, the
+`com.superlogical.fs` transfers, resume records, tunnels) rweb does not call. A server that speaks only
+24 is still used at 24, and one newer than 31 at 31 (test `control: a server that speaks 31 is used at
+31, and a newer one at 31 too`).
+
+Checked with `zig build test -Doptimize=ReleaseSafe --summary all` and each machine's own Rex
+(throwaway `rweb-test-` sessions, none left behind; the source copied to a temporary folder on the
+remote machines and removed after):
+
+| Machine | Rex | Negotiated | Result |
+| --- | --- | --- | --- |
+| macOS (Apple silicon) | 0.1.0-preview.25 | 24 | 500 of 508 passed, 8 skipped |
+| Linux x86-64 | 0.1.0-preview.27 | 31 | 499 of 508 passed, 9 skipped |
+| Windows 11 x64 (`--test-timeout 120s`) | 0.1.0-preview.27 | 31 | 479 of 508 passed, 29 skipped |
+
+The Windows run also found that `build.zig` no longer compiled natively on Windows: the `zig-pkg`
+permission check added for 0.4.0 returned early on Windows at run time, but its POSIX mode calls were
+still analysed. The check is now skipped at compile time there. (0.4.0's Windows archive was
+cross-built on macOS and was not affected.)

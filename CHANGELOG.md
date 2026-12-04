@@ -4,6 +4,17 @@ Versions follow [semantic versioning](https://semver.org). Newest first. `rweb -
 version, the commit it was built from, the build mode and target, the Ghostty (libghostty-vt) tag and
 the Rex API revisions it speaks.
 
+## Unreleased (0.4.1)
+
+- Phone key bar: a horizontal swipe across the keys scrolls the row and never presses a key or
+  drops a latched modifier, and holding `Shift`, `Ctrl` or `Alt` while tapping another key sends the
+  chord (for example `Shift+←`).
+- rweb speaks Rex API revisions 18 to 31 (it asked for at most 24 before). Rex 0.1.0-preview.27 is
+  now used at its own revision, 31, with no translation by the server; preview.25 is still used at 24.
+  Nothing rweb reads changed between the two.
+- `zig build` works natively on Windows again: 0.4.0's `zig-pkg` permission check did not compile
+  there (the released Windows archive, cross-built, was not affected).
+
 ## 0.4.0 (2026-12-03)
 
 Native Windows x64 support (`rweb.exe`):

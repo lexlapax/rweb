@@ -19,7 +19,7 @@ const log = std.log.scoped(.rex_control);
 pub const subprotocol = "rex.control.v1";
 
 /// The Rex API revisions this client speaks (newest and oldest); `rweb --version` reports them.
-pub const api_max_supported: u32 = 24;
+pub const api_max_supported: u32 = 31;
 pub const api_min_supported: u32 = 18;
 
 pub const Options = struct {
@@ -33,8 +33,8 @@ pub const Options = struct {
     /// `undoable`, `session.transfer_window`, two zooms per window, the `com.superlogical.fs` block
     /// type, `program_resume_records`) and change none of the calls or events it does use. 25 to 31
     /// (Rex 0.1.0-preview.27) add device pairing, `idempotency_key` on the calls that create, and
-    /// more fields in resume records and tunnels, none of which this library uses; rweb still asks
-    /// for 24 (docs/upstream-check.md).
+    /// more fields in resume records and tunnels, none of which this library uses, and change none
+    /// of the shapes it reads; rweb asks for 31 since 0.4.1 (docs/upstream-check.md).
     api_max: u32 = api_max_supported,
     api_min: u32 = api_min_supported,
     client_name: []const u8 = "rweb",
@@ -872,6 +872,21 @@ test "control: a server that speaks 24 is used at 24" {
     const c = try Control.open(testing.allocator, testing.io, .{ .socket_path = f.path });
     defer c.close();
     try testing.expectEqual(@as(u32, 24), c.revision);
+}
+
+test "control: a server that speaks 31 is used at 31, and a newer one at 31 too" {
+    const f = try fake.Fake.start(testing.allocator, testing.io);
+    defer f.deinit();
+    f.api_max = 31;
+    {
+        const c = try Control.open(testing.allocator, testing.io, .{ .socket_path = f.path });
+        defer c.close();
+        try testing.expectEqual(@as(u32, 31), c.revision);
+    }
+    f.api_max = 40;
+    const c = try Control.open(testing.allocator, testing.io, .{ .socket_path = f.path });
+    defer c.close();
+    try testing.expectEqual(api_max_supported, c.revision);
 }
 
 test "control: a fake that speaks 19 is used at 19, and event_dropped is surfaced" {

@@ -23,6 +23,7 @@
 - [Packaging](../packaging/README.md): the Homebrew tap, AUR package, and Windows winget manifests, and how each release
   updates them.
 - [Native Windows](windows.md): native Windows architecture, named-pipe transport, NTFS security checks, `.zip` packaging, and live Tailscale Serve verification (shipped in 0.4.0).
+- [Split layout](split-layout.md): the plan for 0.5.0, drawing a Rex window's splits in the browser and how they appear on a phone (planned, not built).
 - [Upstream check](upstream-check.md): what changed upstream of rweb's pins (Rex, Ghostty, Zig, the
   vendored packages), what to do about each, and the results after each release.
 
