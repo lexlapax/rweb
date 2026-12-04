@@ -35,10 +35,10 @@ here before the next starts.
 
 ## Principles
 
-1. **Draw, do not rearrange (0.5.0).** rweb shows the layout Rex has. Which pane the page looks at and
-   whether it is enlarged are the page's own state: rweb does not call `session.focus_block` or
-   `session.zoom_block`, because that would move focus under the owner's hands in Rex.app. Creating and
-   resizing splits from the browser is a later step with its own decision (S6).
+1. **Draw, do not rearrange (0.5.0).** rweb shows the layout Rex has and does not zoom, move or resize
+   panes in Rex. Creating and resizing splits from the browser is a later step with its own decision
+   (S6). **Focus is an open question** (below): Rex for iOS moves Rex's focus to the pane it shows; the
+   first draft kept the page's pane as the page's own state.
 2. **A split is drawn live only where it can be read.** One rule decides, on every device: the page
    works out the font size each pane would get at its real columns and rows inside its rect. If every
    pane reaches the legible minimum (proposed: 9 px), the split is drawn live. If not, the page shows one
@@ -67,10 +67,10 @@ here before the next starts.
 
 ## What Rex for iOS does (owner, 2026-12-04: match it)
 
-Source: the App Store listing of Rex for iOS 1.0.0 (text, release notes and the five iPhone screenshots),
-read 2026-12-04. Rex's documentation site says nothing about the iOS interface. **Not yet read:** the
-Rex Discord's iOS channels (the browser session was signed out); the items marked "to confirm" below wait
-for that.
+Sources, read 2026-12-04: the App Store listing of Rex for iOS 1.0.0 (text, release notes, the five
+iPhone screenshots) and the Rex Discord (the iOS release notes in its changelog channel, and the iOS
+discussion and feedback channels; paraphrased here, nobody quoted). Rex's documentation site says nothing
+about the iOS interface.
 
 iPhone:
 
@@ -95,9 +95,26 @@ iPhone:
 iPad: the split **is** drawn. There is a Tab Overview in which a pane can be held and dragged to a new
 place with a preview, and a taskbar with buttons for floating windows.
 
-To confirm from Discord: where exactly the swipe is taken (the whole terminal, an edge, or the pill)
-and how it stays clear of scrolling and selection; what the page dots step through (tabs or sessions);
-what `+` creates (a pane or a tab); what long-press on the pill does.
+From Discord:
+
+- **Where the swipes are taken.** Panes: a swipe on the terminal area itself. Tabs: a swipe on the header
+  at the top. Users like the pane swipe; one finds the header too far for a thumb.
+- **The pill is called the pane switcher** (users: "the tiny pane switcher"). Together with the toolbar it
+  takes room that some users want to hide in landscape for full-screen programs.
+- **Pinch** on a pane is taken by Rex (zoom, and on large screens pinch out for every tab). One user asked
+  to turn it off because it breaks terminal programs that use pinch themselves.
+- **Focus is shared, one way.** Swiping to a pane on iOS moves Rex's focus to that block, so a Mac
+  showing the same session follows. Focus moved on the Mac does not move the phone.
+- **Connections.** The app keeps open only the tab on screen and the tabs on either side of it, so a swipe
+  to a neighbour shows a terminal that is already live.
+- **Large screens** (an opened folding iPhone, iPad): the tab's whole layout, each pane in its own block.
+  Pinch out to see every tab (Tab Overview); spread over a pane to zoom it; hold and drag the gap between
+  panes to resize a split; in the overview, drag panes to move, swap or close them. Swipe right for the
+  sessions list.
+- **Users still ask for the phone behaviour on a large screen**: more than one wants a setting to keep
+  "swipe between panes" when the device is unfolded. That supports a `Layout` setting in rweb.
+
+Not found: what `+` creates (a pane or a tab), and what the page dots under the switcher step through.
 
 ## Phone: one pane, the pane pill and the pane switcher
 
@@ -126,10 +143,13 @@ geometry).
    hides when the tab has one pane). One mark per pane in Rex's layout order, panes of minimized floating
    windows last. rweb has no program icons, so a mark is the program's initial in a dot, coloured by
    0.4.0's alert state. Tap a mark to go to that pane. `+` opens a new terminal in the session, as today.
-3. **Swipe between panes.** A horizontal swipe **on the pill** steps to the next or previous pane. A swipe
-   on the terminal itself is not taken until Discord shows how Rex keeps it apart from scrolling and
-   selection: Feedback #3 was exactly a tap-and-swipe collision, and a web page has less control over
-   touch than a native app. If Rex takes it at the screen edges, rweb can do the same.
+3. **Swipe between panes on the terminal, as Rex does**, and on the pill. A touch that moves mostly
+   sideways by more than a set distance before it moves vertically steps to the next or previous pane;
+   anything else stays what it is today (scroll, selection, input to a full-screen program). Not taken
+   from the screen's edges (iOS's back gesture), while text is being selected, or by a program that asked
+   for mouse reporting. Feedback #3 was a tap-and-swipe collision, so this has its own exit condition in
+   S3 and an off switch in the menu. A swipe on the **header** steps between tabs, as in Rex. Pinch is
+   **not** taken: Rex's own users report it breaking programs.
 4. **The pane switcher.** Tap and hold the pill, or tap the header: a sheet with a two-column grid of the
    tab's panes, in the same order as the pill, each a card with a small text thumbnail of its screen
    (`peek`, below), captioned with program and folder, the current one outlined, a dot on any that waits.
@@ -171,10 +191,10 @@ build while typing elsewhere. Tap the strip to swap the two panes.
 
 | Step | What | Exit condition |
 | --- | --- | --- |
-| **S0** | Read the Rex Discord's iOS channels and settle the "to confirm" items. Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
+| **S0** | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
 | **S1** | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
 | **S2** | Page, no live split yet: tabs are windows; the pane pill; pure layout functions in `keys.js` (pane order with minimized floating panes last, neighbour by direction, legibility rule) with web tests. | Desktop Chrome, iOS simulator, Android emulator: one-pane windows unchanged; a three-pane window shows three marks in Rex's order and follows changes made in Rex. |
-| **S3** | Phone pane switcher: the sheet, the grid of cards, `peek`, swipe on the pill, switching with the keyboard kept, alert dots. | Both simulators, with the soft keyboard up and down; the owner's phone for what a simulator cannot show (real keyboards). |
+| **S3** | Phone pane switcher: the sheet, the grid of cards, `peek`, swipe on the terminal and the pill, swipe on the header for tabs, switching with the keyboard kept, alert dots. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, with the soft keyboard up and down; the owner's phone for what a simulator cannot show (real keyboards). |
 | **S4** | Live split where legible: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and a tablet-sized viewport: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after S3 is in use). | As decided. |
 | **S6** | Changing the layout from the browser: split right or down, drag a border (`session.new_split`, `session.resize_pane`). Owner decides whether 0.5.0 or later. | As decided. |
@@ -186,7 +206,11 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 ## Open questions for the owner
 
-1. Answered 2026-12-04: match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pill
-   and switcher.
-2. S6 (creating and resizing splits from the browser): in 0.5.0, or after?
-3. The watch strip (S5): decide after using the switcher.
+1. Answered 2026-12-04: match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane
+   switcher pill, swipe and switcher grid.
+2. **Focus.** Rex for iOS moves Rex's focus to the pane the phone shows, so Rex.app on a desktop follows
+   the phone. Should rweb do the same (`session.focus_block`; never in observe-only mode), or keep the
+   pane on screen as the page's own state? Matching Rex is the default reading of "match it"; the cost
+   is that a phone glance moves focus on the desktop.
+3. S6 (creating and resizing splits from the browser, as Rex's large-screen app does): in 0.5.0, or after?
+4. The watch strip (S5): decide after using the switcher.
