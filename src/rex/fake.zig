@@ -142,6 +142,9 @@ pub const Fake = struct {
     /// as an older server may send), for tests of blocks that are not terminals. Set under `mu`.
     extra_block: ?struct { flavor: ?[]const u8 } = null,
     api_min: u32 = 0,
+    /// The payload `session.view` answers with, as JSON, for every session (null: one window holding
+    /// the session's one block). Set under `mu`; owned by the test.
+    view_payload: ?[]const u8 = null,
 
     mu: Io.Mutex = .init,
     server: ?Io.net.Server = null,
@@ -881,6 +884,35 @@ pub const Fake = struct {
                 .window_id = s.window_id,
             } };
             return f.respond(c, id, .{ .blocks = list[0..if (f.extra_block != null) 2 else 1] });
+        } else if (std.mem.eql(u8, method, "session.view")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            if (f.view_payload) |raw| {
+                const text = try arena.print("{{\"type\":\"response\",\"id\":{f},\"seq\":0,\"payload\":{s}}}", .{ std.json.fmt(id, .{}), raw });
+                return c.writeFrame(.text, text);
+            }
+            const Node = struct { rect: [4]f32, block_id: []const u8 };
+            const B = struct { block_id: []const u8, label: []const u8, creator_name: []const u8, flavor: []const u8 };
+            const Layer = struct { layer_id: []const u8, kind: []const u8, bounds: [4]f32, layout: Node, blocks: [1]B };
+            const W = struct { window_id: []const u8, label: []const u8, focused_block_id: []const u8, layers: [1]Layer };
+            return f.respond(c, id, .{
+                .revision = 1,
+                .session_id = s.id,
+                .label = s.label,
+                .active_window_id = s.window_id,
+                .windows = [1]W{.{
+                    .window_id = s.window_id,
+                    .label = "fake-window",
+                    .focused_block_id = s.block.id,
+                    .layers = .{.{
+                        .layer_id = "layer:fake",
+                        .kind = "tiled",
+                        .bounds = .{ 0, 0, 1, 1 },
+                        .layout = .{ .rect = .{ 0, 0, 1, 1 }, .block_id = s.block.id },
+                        .blocks = .{.{ .block_id = s.block.id, .label = "fake-block", .creator_name = "com.superlogical.terminal", .flavor = "com.superlogical.terminal.shell" }},
+                    }},
+                }},
+            });
         } else if (std.mem.eql(u8, method, "session.set_label")) {
             const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
             const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");

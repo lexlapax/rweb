@@ -3,6 +3,7 @@
 //! Each returns its result in an `Owned` value; nothing else knows Rex's JSON shapes.
 
 const std = @import("std");
+const view_mod = @import("view.zig");
 const Allocator = std.mem.Allocator;
 const Control = @import("control.zig").Control;
 const wire = @import("wire.zig");
@@ -163,7 +164,11 @@ pub const Api = struct {
         var arena = std.heap.ArenaAllocator.init(a.gpa);
         errdefer arena.deinit();
         if (T == void) return .{ .arena = arena, .value = {} };
-        const value = try decode(T, arena.allocator(), r.payload orelse .{ .object = .empty });
+        // A view is read by its own walker, which copies what it keeps: the reply is freed below.
+        const value = if (T == view_mod.SessionView)
+            try view_mod.fromValue(arena.allocator(), r.payload orelse .null)
+        else
+            try decode(T, arena.allocator(), r.payload orelse .{ .object = .empty });
         return .{ .arena = arena, .value = value };
     }
 
@@ -241,6 +246,14 @@ pub const Api = struct {
     pub fn blocks(a: *Api, sid: []const u8) Error!Owned([]Block) {
         const res = try a.callT(Payload.BlockList, "session.list_blocks", .{ .session_id = sid });
         return into([]Block, res, res.value.blocks orelse &.{});
+    }
+
+    /// The session's windows and their layouts (`session.view`), flattened by `view.zig`.
+    pub fn view(a: *Api, sid: []const u8) Error!Owned(view_mod.SessionView) {
+        return a.callT(view_mod.SessionView, "session.view", .{ .session_id = sid }) catch |e| {
+            if (e == error.BadShape) a.setLastError("{s}", .{"Rex sent a session view this rweb does not accept"});
+            return e;
+        };
     }
 
     /// A new window holding a shell. It becomes the active window only if `focus`.
@@ -473,6 +486,27 @@ test "api: sessions, create, rename, attach and destroy against the fake" {
     try testing.expect(std.mem.indexOf(u8, api.last_error.?, "session_not_found") != null);
 }
 
+test "live: a connection attached to every session (the hub's) reads a session's view (needs REX_SOCKET)" {
+    const a = testing.allocator;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
+    if (sock.len == 0) return error.SkipZigTest;
+    const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
+    defer ctl.close();
+    var api = Api.init(a, ctl);
+    defer api.deinit();
+    var made = try api.createSession("rweb-test-live-view");
+    defer made.deinit();
+    const sid = made.value.session_id;
+    defer api.destroySession(sid) catch {};
+    try api.attachAll();
+    var v = try api.view(sid);
+    defer v.deinit();
+    try testing.expectEqual(@as(usize, 1), v.value.windows.len);
+    try testing.expectEqualStrings(made.value.block_id, v.value.windows[0].panes[0].block_id);
+    try testing.expectEqualStrings(made.value.block_id, v.value.windows[0].focused.?);
+}
+
 test "live: every typed call on a throwaway session, and what ownership does (needs REX_SOCKET)" {
     const a = testing.allocator;
     const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
@@ -517,6 +551,19 @@ test "live: every typed call on a throwaway session, and what ownership does (ne
         var bl = try api.blocks(sid);
         defer bl.deinit();
         try testing.expectEqual(@as(usize, 2), bl.value.len);
+    }
+    // The view: two windows of one pane each, the second not active (made without focus).
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        try testing.expectEqual(@as(usize, 2), v.value.windows.len);
+        try testing.expectEqualStrings(made.value.window_id, v.value.active_window_id.?);
+        for (v.value.windows) |w| {
+            try testing.expectEqual(@as(usize, 1), w.panes.len);
+            try testing.expect(w.panes[0].terminal and !w.panes[0].floating);
+            try testing.expectEqual(view_mod.Rect{ 0, 0, 1, 1 }, w.panes[0].rect);
+        }
+        try testing.expectEqualStrings(second.value.block_id, v.value.windows[1].panes[0].block_id);
     }
     try api.closeBlock(sid, second.value.block_id);
     {

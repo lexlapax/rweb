@@ -1747,6 +1747,81 @@ pub const Hub = struct {
         return std.mem.startsWith(u8, f, "com.superlogical.terminal.");
     }
 
+    /// A window as the tree frame carries it: rweb's own shape (docs/split-layout.md), not Rex's.
+    /// Short keys: the frame is sent whole on every change. Rects are fractions of the window,
+    /// rounded to 1e-4 so a view that did not change gives the same bytes.
+    pub const TreeWindow = struct {
+        id: []const u8,
+        label: []const u8,
+        active: bool,
+        focused: ?[]const u8,
+        zoomed: ?[]const u8,
+        tiled_zoomed: ?[]const u8,
+        panes: []const TreePane,
+        splits: []const TreeSplit,
+    };
+    pub const TreePane = struct {
+        b: []const u8,
+        r: [4]f64,
+        /// Floating, minimized, a terminal.
+        f: bool,
+        m: bool,
+        t: bool,
+        l: []const u8,
+    };
+    pub const TreeSplit = struct { id: []const u8, v: bool, ratio: f64, r: [4]f64, layer: u8 };
+
+    /// Rounded in f64, so the frame says 0.1 and not the f32 nearest it.
+    fn round4(r: [4]f32) [4]f64 {
+        var o: [4]f64 = undefined;
+        for (r, &o) |x, *y| y.* = round1(x);
+        return o;
+    }
+
+    fn round1(x: f32) f64 {
+        return @round(@as(f64, x) * 10000) / 10000;
+    }
+
+    /// `v`'s windows in the tree frame's shape, copied into `arena`.
+    pub fn treeWindows(arena: Allocator, v: rex.view.SessionView) Allocator.Error![]const TreeWindow {
+        const out = try arena.alloc(TreeWindow, v.windows.len);
+        for (v.windows, out) |w, *o| {
+            const panes = try arena.alloc(TreePane, w.panes.len);
+            for (w.panes, panes) |p, *q| q.* = .{
+                .b = try arena.dupe(u8, p.block_id),
+                .r = round4(p.rect),
+                .f = p.floating,
+                .m = p.minimized,
+                .t = p.terminal,
+                .l = try arena.dupe(u8, p.label),
+            };
+            const splits = try arena.alloc(TreeSplit, w.splits.len);
+            for (w.splits, splits) |sp, *q| q.* = .{
+                .id = try arena.dupe(u8, sp.split_id),
+                .v = sp.vertical,
+                .ratio = round1(sp.ratio),
+                .r = round4(sp.rect),
+                .layer = sp.layer,
+            };
+            const dupeOpt = struct {
+                fn f(a: Allocator, x: ?[]const u8) Allocator.Error!?[]const u8 {
+                    return if (x) |y| try a.dupe(u8, y) else null;
+                }
+            }.f;
+            o.* = .{
+                .id = try arena.dupe(u8, w.window_id),
+                .label = try arena.dupe(u8, w.label),
+                .active = if (v.active_window_id) |a| std.mem.eql(u8, a, w.window_id) else false,
+                .focused = try dupeOpt(arena, w.focused),
+                .zoomed = try dupeOpt(arena, w.zoomed),
+                .tiled_zoomed = try dupeOpt(arena, w.tiled_zoomed),
+                .panes = panes,
+                .splits = splits,
+            };
+        }
+        return out;
+    }
+
     /// Re-read sessions and blocks and send the tree to every viewer.
     pub fn refreshTree(h: *Hub) !void {
         const gpa = h.gpa;
@@ -1755,7 +1830,7 @@ pub const Hub = struct {
         const arena = arena_state.allocator();
 
         const Blk = struct { id: []const u8, label: []const u8, flavor: ?[]const u8, owner: ?[]const u8, window: ?[]const u8, placement: []const u8 };
-        const Ses = struct { id: []const u8, label: []const u8, blocks: []Blk };
+        const Ses = struct { id: []const u8, label: []const u8, blocks: []Blk, windows: ?[]const TreeWindow = null };
         var out: std.ArrayList(Ses) = .empty;
         var live_sessions: std.StringHashMapUnmanaged(void) = .empty;
         var known: Known = .{ .arena = std.heap.ArenaAllocator.init(gpa) };
@@ -1796,7 +1871,17 @@ pub const Hub = struct {
                     };
                     try known.keys.put(ka, try ka.print("{s}|{s}", .{ s.session_id, b.block_id }), {});
                 }
-                try out.append(arena, .{ .id = sid_copy, .label = try arena.dupe(u8, s.label), .blocks = bl[0..n] });
+                // The windows' layouts. A server that does not answer leaves them out, and the page
+                // falls back to the flat list of blocks above.
+                const windows: ?[]const TreeWindow = if (api.view(s.session_id)) |vr| blk: {
+                    var v = vr;
+                    defer v.deinit();
+                    break :blk try treeWindows(arena, v.value);
+                } else |e| switch (e) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => null,
+                };
+                try out.append(arena, .{ .id = sid_copy, .label = try arena.dupe(u8, s.label), .blocks = bl[0..n], .windows = windows });
             }
         }
 
@@ -3589,6 +3674,47 @@ test "hub: the tree lists terminals only, not Rex's other block types" {
         try testing.expect(std.mem.indexOf(u8, tree, hs.block_id) != null);
         // A block with no flavor is taken for a terminal (an older server may leave it out).
         try testing.expectEqual(flavor == null, std.mem.indexOf(u8, tree, extra) != null);
+    }
+}
+
+test "hub: the tree carries each window's panes in Rex's order, and leaves the windows out when Rex will not say" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    // The fake's own view: one window, one pane.
+    {
+        try hs.hub.refreshTree();
+        const tree = hs.hub.treeJson().?;
+        defer testing.allocator.free(tree);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"windows\":[{\"id\":\"") != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"active\":true") != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"r\":[0,0,1,1]") != null);
+    }
+    // A split view: panes A, C, B in that order, B not a terminal, the minimized pane last.
+    {
+        hs.f.mu.lockUncancelable(testing.io);
+        hs.f.view_payload = rex.view.sample;
+        hs.f.mu.unlock(testing.io);
+        try hs.hub.refreshTree();
+        const tree = hs.hub.treeJson().?;
+        defer testing.allocator.free(tree);
+        const a = std.mem.indexOf(u8, tree, "\"b\":\"block:A\"").?;
+        const c = std.mem.indexOf(u8, tree, "\"b\":\"block:C\"").?;
+        const b = std.mem.indexOf(u8, tree, "\"b\":\"block:B\"").?;
+        try testing.expect(a < c and c < b);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"r\":[0,0.5,0.5,0.5]") != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"focused\":\"block:C\"") != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"b\":\"block:M\",\"r\":[0.1,0.1,0.5,0.5],\"f\":true,\"m\":true") != null);
+    }
+    // A view Rex sends in a shape rweb does not accept: the session is still listed, without windows.
+    {
+        hs.f.mu.lockUncancelable(testing.io);
+        hs.f.view_payload = "{\"revision\":1,\"windows\":[{\"window_id\":\"w\"}]}";
+        hs.f.mu.unlock(testing.io);
+        try hs.hub.refreshTree();
+        const tree = hs.hub.treeJson().?;
+        defer testing.allocator.free(tree);
+        try testing.expect(std.mem.indexOf(u8, tree, hs.block_id) != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"windows\":null") != null);
     }
 }
 

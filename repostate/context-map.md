@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S0 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S1 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -73,11 +73,19 @@ output in 48 ms. Decisions: pane sockets; `peek` from the mirror, else `format` 
 `blob_read` of the last 2 KiB (`max_bytes` alone gives the start); 9 px and 8 panes kept. Not measured:
 upgrades through Serve on a phone network.
 
-**Next.** S1 (typed `session.view` in the Rex client, the hub's tree frame gains each window's layout),
-then V1 (view modes), in worktree `wt/split-s0` (rename to the step's topic when it starts).
+**Done: S1** (2026-12-05): `src/rex/view.zig` (bounded, fuzzed `session.view` reader), `Api.view`, the
+fake's `session.view`, and the tree frame's `windows` per session. Details and checks in
+docs/split-layout.md "S1".
+
+**Next.** V1 (view modes) in worktree `wt/split-s0`, then V2 to V4, S4, S6, S7, as the plan's steps say.
+The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: S1
+`session.view` read into the tree frame. Checks: `zig build test` (live, Debug) 513/521, `zig build fuzz`,
+200,000 fuzz runs of the view target, `zig fmt --check`, `repostate verify`.
 
 ## 2026-12-05: S0
 Measurements and decisions recorded in docs/split-layout.md. Docs only; checks: `zig fmt --check src

@@ -11,6 +11,7 @@ pub const data = @import("data.zig");
 pub const mirror = @import("mirror.zig");
 pub const input = @import("input.zig");
 pub const api = @import("api.zig");
+pub const view = @import("view.zig");
 pub const transfer = @import("transfer.zig");
 pub const sync = @import("sync.zig");
 /// For measurements only (Phase B): an allocator that counts.
@@ -27,6 +28,7 @@ test {
     _ = mirror;
     _ = input;
     _ = api;
+    _ = view;
     _ = transfer;
     _ = sync;
     _ = @import("escape.zig");

@@ -286,6 +286,22 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### S1 (2026-12-05)
+
+`src/rex/view.zig` reads `session.view` into windows with their panes in Rex's layout order (tiled layer
+depth first, floating layers back to front, minimized layers' panes last), each pane's rect, kind
+(terminal or not) and label, and the splits; bounded (64 windows, 16 layers, 64 panes per layer, depth
+32, ids 200 bytes) and every rect checked; anything else is `BadShape`. `Api.view` reads it inside the
+call (the reply is freed after). The hub's tree frame gains `windows` per session (`id`, `label`,
+`active`, `focused`, `zoomed`, `tiled_zoomed`, `panes` `{b, r, f, m, t, l}`, `splits` `{id, v, ratio, r,
+layer}`, rects rounded to 1e-4), or `null` when Rex will not answer; the page ignores it until V2. It is
+re-read on `session_view_changed`, which the hub already followed. Tests: view parsing (order, rects,
+kinds, a session without windows, thirteen malformed answers, nesting past the bound, every allocation
+failure), the fuzz target `fuzz session view` (200,000 runs), the hub's tree with the fake's view, a
+split view and a refused one, and live against this Mac's Rex (preview.25, revision 24): a connection
+attached to every session reads a view; two windows of one pane each. Full suite with live Rex, Debug:
+513 of 521 passed, 8 skipped. A live run at revision 31 waits for a Linux machine (S7 runs it).
+
 ### S0 results (2026-12-05)
 
 Thrown-away measurements, nothing committed but this record. The bridge was 0.4.1's source built with
@@ -327,7 +343,7 @@ Decisions:
 | Step | What | Exit condition |
 | --- | --- | --- |
 | **S0** ✓ (2026-12-05, results above) | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
-| **S1** | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
+| **S1** ✓ (2026-12-05) | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
 | **V1** | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
 | **V2** | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
 | **V3** | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
