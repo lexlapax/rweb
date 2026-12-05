@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (0.5.0 replanned as three views).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S0 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -66,12 +66,22 @@ B), swipe left three times and right once on the terminal, then on the header. (
 iOS with the software keyboard up (iPhone Mirroring shows no software keyboard). (4) The proposed view
 thresholds are checked in V1, not asked.
 
-**Next.** S0 ([docs/split-layout.md](../docs/split-layout.md)): the spike on a live `rweb-test-` session
-and the three technical decisions with measurements in `ReleaseSafe`; V1 can start alongside, as it
-needs no layout data.
+**Done: S0** (2026-12-05; [docs/split-layout.md](../docs/split-layout.md) "S0 results"): ReleaseSafe
+bridge on loopback with a token, against a six-pane `rweb-test-s0` (closed after). A pane socket costs
+about 0.3 MiB and 2 ms; the terminal's mirror about 2.2 MiB either way; six panes opened at once all had
+output in 48 ms. Decisions: pane sockets; `peek` from the mirror, else `format` (`max_bytes: 1`) plus one
+`blob_read` of the last 2 KiB (`max_bytes` alone gives the start); 9 px and 8 panes kept. Not measured:
+upgrades through Serve on a phone network.
+
+**Next.** S1 (typed `session.view` in the Rex client, the hub's tree frame gains each window's layout),
+then V1 (view modes), in worktree `wt/split-s0` (rename to the step's topic when it starts).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: S0
+Measurements and decisions recorded in docs/split-layout.md. Docs only; checks: `zig fmt --check src
+build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: three views planned
 Owner's direction recorded in docs/split-layout.md with Rex for iOS's parts, colours and keyboard

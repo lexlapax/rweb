@@ -286,11 +286,47 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### S0 results (2026-12-05)
+
+Thrown-away measurements, nothing committed but this record. The bridge was 0.4.1's source built with
+`zig build -Doptimize=ReleaseSafe` on macOS (Apple silicon), listening on loopback TCP with a random token
+(`--listen-tcp`, `--token-file`, `--no-update-check`), against that Mac's Rex 0.1.0-preview.25 (API
+revision 24). A throwaway session `rweb-test-s0` held one window with six panes made by `rex split`, each
+printing a 76-byte line every 0.2 s; it was closed after. The clients were Node 26's `WebSocket`, one per
+pane, each sending `open` for its pane, as a page's pane sockets would. RSS is the bridge's, from `ps`.
+
+| Measured | Result |
+| --- | --- |
+| `session.view` for that window (six panes, one layer) | 2,933 bytes of JSON |
+| Bridge at rest, no viewer | 2.4 MiB |
+| Each socket viewing a **different** pane (1 to 6, one after another) | +2.2 to 2.7 MiB each, 13.7 MiB for six; the upgrade 2 ms, first output 4 to 12 ms (the first socket 26 ms) |
+| Each extra socket viewing the **same** pane (six sockets) | +0.3 MiB each: the socket itself; the rest above is the terminal's mirror, which a page pays however the pane reaches it |
+| Six pane sockets opened at once | all six had output within 48 ms (each 17 to 43 ms) |
+| All closed | back to 4.5 to 5.2 MiB |
+| `terminal.format` text of one pane (500 lines) | 36 KB, about 20 ms through the `rex` command |
+| The last 2 KiB of it | `format` with `max_bytes: 1` (returns `total` and an id), then `blob_read` at `total − 2048`: two calls, about 30 ms |
+
+Decisions:
+
+1. **Pane sockets.** A socket costs about 0.3 MiB and 2 ms to open on loopback; the terminal's mirror,
+   about 2.2 MiB here, is the same whichever way the pane's output reaches the page. Labelled frames would
+   save the 0.3 MiB and an upgrade per pane, at the price of changing the viewer queue, its budgets and
+   every `stale` check. Not measured: the upgrade through Tailscale Serve on a phone's network (test
+   servers stay on loopback); each pane socket adds one connection there, which V3's phone view never
+   needs (one pane at a time) and S4 opens only for panes on screen. `max_viewers` (32 today) becomes
+   per page or rises to 64 in S4, with the cap on live panes below.
+2. **`peek`.** From the hub's mirror when the terminal is open; otherwise `format` with `max_bytes: 1`
+   and one `blob_read` of the last 2 KiB. `max_bytes` alone returns the **start** of the scrollback, not
+   the end, so the second call is needed. Bounded: 2 KiB and 8 lines per card, at most one request per
+   terminal per 2 s, only for the cards on screen. Both calls exist at revisions 24 and 31.
+3. **Legible minimum 9 px, at most 8 live panes:** kept as proposed; nothing in S0 argues against them,
+   and S4's exit checks them on the iPad simulator and desktop Chrome.
+
 ## Steps
 
 | Step | What | Exit condition |
 | --- | --- | --- |
-| **S0** | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
+| **S0** ✓ (2026-12-05, results above) | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
 | **S1** | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
 | **V1** | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
 | **V2** | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
