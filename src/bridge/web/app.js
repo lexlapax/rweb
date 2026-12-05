@@ -5,7 +5,6 @@
 
 const $ = id => document.getElementById(id);
 const K = window.RwebKeys;
-const NARROW = matchMedia('(max-width: 900px)');
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('rweb.' + k); return v === null ? d : JSON.parse(v); } catch { return d; } },
   set(k, v) { try { localStorage.setItem('rweb.' + k, JSON.stringify(v)); } catch {} },
@@ -777,7 +776,7 @@ function handleMessage(m) {
       state.exited = (m.exited !== undefined && m.exited !== null) ? m.exited : null;
       $('empty').hidden = true; $('pane').hidden = false; $('keys').hidden = false;
       term.resize(m.cols, m.rows); layout(); updateControls(); renderStatus();
-      if (!NARROW.matches && !fromAlert) term.focus();
+      if (focusOnOpen() && !fromAlert) term.focus();
       pumpUploads();
       break;
     case 'theme': if (ready()) applyTheme(m); break;
@@ -1042,7 +1041,7 @@ function openBlock(session, block, restoring, fromAlert) {
   send({t: 'open', session, block});
   // On a wide screen typing goes to the terminal at once (on a phone this would pop up the keyboard):
   // what is typed right after a switch reaches the terminal just opened, as the bridge keeps the order.
-  if (!NARROW.matches && !restoring && !fromAlert) term.focus();
+  if (focusOnOpen() && !restoring && !fromAlert) term.focus();
   closeListIfNarrow(); closePop();
   renderAll(); renderStatus();
 }
@@ -1056,16 +1055,59 @@ function maybeRestore() {
   if (exists) openBlock(last.session, last.block, true);
 }
 
+// ---- the three views: phone, tablet and desktop (keys.js `viewMode`, docs/split-layout.md) ----
+// The View item in the ⋯ menu chooses, remembered on this device; `?view=phone|tablet|desktop|auto`
+// chooses for that page load only. The root element carries `data-view`, and `data-narrow` /
+// `data-overlay` for the compact sizing and the list drawn over the terminal (keys.js `viewLayout`).
+const viewParam = new URLSearchParams(location.search).get('view');
+const views = {setting: K.normalizeViewSetting(viewParam || LS.get('view', 'auto')), now: null};
+function measureView() {
+  // A touch screen is judged by the screen, not the window, so a soft keyboard that shortens the
+  // window does not turn a tablet into a phone; a narrow window (Slide Over) still counts.
+  const coarse = COARSE.matches, short = Math.min(screen.width || 0, screen.height || 0);
+  const h = coarse && short ? Math.max(innerHeight, short) : innerHeight;
+  return K.viewLayout(K.viewMode(views.setting, innerWidth, h, coarse), innerWidth);
+}
+function applyView(force) {
+  const next = measureView(), prev = views.now;
+  const root = document.documentElement;
+  root.dataset.view = next.view;
+  root.toggleAttribute('data-narrow', next.narrow);
+  root.toggleAttribute('data-overlay', next.overlay);
+  views.now = next;
+  // A different view (or a desktop window crossing the narrow width) sets the list up as that view
+  // starts it; anything else leaves the list as the person left it.
+  if (force || !prev || prev.view !== next.view || prev.overlay !== next.overlay)
+    $('list').classList.toggle('open', K.listOpenAtStart(next, LS.get('list', null), LS.get('listTablet', null)));
+  updateControls(); requestAnimationFrame(layout);
+}
+function focusOnOpen() { return views.now.view === 'desktop' && !views.now.overlay; }
+function setViewSetting(v) {
+  views.setting = K.normalizeViewSetting(v); LS.set('view', views.setting);
+  if (viewParam) {                                       // a ?view= would override it on reload
+    const q = new URLSearchParams(location.search); q.delete('view');
+    history.replaceState(null, '', location.pathname + (q.toString() ? '?' + q : '') + location.hash);
+  }
+  applyView(true);
+}
+addEventListener('resize', () => applyView(false));
+COARSE.addEventListener('change', () => applyView(false));
+
 // ---- list drawer ----
-function setList(open) { $('list').classList.toggle('open', open); LS.set('list', open); updateControls(); requestAnimationFrame(layout); }
-function closeListIfNarrow() { if (NARROW.matches) setList(false); }
+function setList(open) {
+  $('list').classList.toggle('open', open);
+  const v = views.now;
+  if (v.view === 'tablet') LS.set('listTablet', open); else if (!v.overlay) LS.set('list', open);
+  updateControls(); requestAnimationFrame(layout);
+}
+function closeListIfNarrow() { if (views.now.overlay) setList(false); }
 $('menu').onclick = () => setList(!$('list').classList.contains('open'));
 $('scrim').onclick = () => setList(false);
 $('new-session').onclick = async () => {
   const l = await ask({title: 'New session', label: 'Name (optional)', value: '', ok: 'Create', optional: true});
   if (l !== null) send({t: 'new_session', ...(l ? {label: l} : {})});
 };
-(function initList() { const saved = LS.get('list', null); $('list').classList.toggle('open', saved === null ? !NARROW.matches : (saved && !NARROW.matches)); updateControls(); })();
+applyView(true);
 
 // ---- popovers: the ... menu and the terminal switcher ----
 let popFor = null;
@@ -1148,6 +1190,11 @@ $('more').onclick = () => openPop($('more'), pop => {
       notice(`Theme: ${K.THEME_LABELS[state.themeMode]}`);
     }, 'pop-theme');
     tm.title = 'Cycle between Rex’s live theme and built-in Rex presets';
+  }
+  {
+    const label = views.setting === 'auto' ? `View: Auto (${K.VIEW_LABELS[views.now.view]})` : `View: ${K.VIEW_LABELS[views.setting]}`;
+    const vw = item(pop, label, () => { closePop(); setViewSetting(K.nextViewSetting(views.setting)); notice(`View: ${K.VIEW_LABELS[views.setting]}`); }, 'pop-view');
+    vw.title = 'Phone, tablet or desktop layout; Auto picks from the screen';
   }
   item(pop, 'Fit terminal to this window…', async () => {
     closePop();

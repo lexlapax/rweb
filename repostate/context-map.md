@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S1 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V1 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -77,11 +77,26 @@ upgrades through Serve on a phone network.
 fake's `session.view`, and the tree frame's `windows` per session. Details and checks in
 docs/split-layout.md "S1".
 
-**Next.** V1 (view modes) in worktree `wt/split-s0`, then V2 to V4, S4, S6, S7, as the plan's steps say.
+**Done: V1** (2026-12-05): the page picks phone, tablet or desktop (keys.js `viewMode`), marks the root
+with `data-view` / `data-narrow` / `data-overlay` in place of the 900 px media queries, docks the tablet's
+list (open by default, collapsible, remembered apart from the desktop's), and has a `View` item in the `⋯`
+menu (`?view=` for one load). Checked in the built-in browser (desktop, phone, tablet sizes) and the
+iPhone simulator; the iPad simulator (none on this Mac) and the Android emulator on linux-box are run with
+V2. Details in docs/split-layout.md "V1". Test session `rweb-test-v1` (ours: two windows, one split) is
+kept open for V2 to S6; close it at the end.
+
+**Next.** V2 (the phone's session list and push/back) in worktree `wt/split-s0`, then V3, V4, S4, S6, S7,
+as the plan's steps say.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: V1
+Phone, tablet and desktop views in the page. Checks: `zig build web-test`, `zig build test` (Debug, no
+live Rex; the first two runs failed in the build runner with no failing test named, the next four passed, and both binaries pass when
+run alone), `zig fmt --check src build.zig tools`, `repostate verify`; browser and iPhone simulator runs
+as recorded in docs/split-layout.md "V1".
 
 ## 2026-12-05: S1
 `session.view` read into the tree frame. Checks: `zig build test` (live, Debug) 513/521, `zig build fuzz`,

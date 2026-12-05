@@ -33,6 +33,9 @@
   --shadow: rgba(0, 0, 0, 0.48);
   --shadow-sm: rgba(0, 0, 0, 0.28);
   --scrim: rgba(0, 0, 0, 0.48);
+  /* Rex for iOS surfaces (docs/split-layout.md "Three views"): the floating + button and the pane pill. */
+  --fab: #1c2028;
+  --pill: #16171b;
   --vh: 100vh;
   --bar: 44px;
 }
@@ -72,6 +75,8 @@
     --shadow: rgba(15, 23, 42, 0.16);
     --shadow-sm: rgba(15, 23, 42, 0.08);
     --scrim: rgba(15, 23, 42, 0.28);
+    --fab: #ffffff;
+    --pill: #eceef2;
   }
 }
 
@@ -304,10 +309,8 @@ button.small { min-height: 26px; min-width: 26px; padding: 0; }
 #crumb-home { border-radius: 4px; display: inline-flex; vertical-align: middle; }
 #crumb-home:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 #crumb-logo { display: inline-block; flex: none; width: 18px; height: 18px; margin-right: 7px; vertical-align: -4px; }
-/* Hide duplicate brand icon in top bar on desktop when sidebar is open. */
-@media (min-width: 901px) {
-  #shell:has(#list.open) #crumb-home { display: none; }
-}
+/* Hide the duplicate brand icon in the top bar while the docked list shows it. */
+:root:not([data-overlay]) #shell:has(#list.open) #crumb-home { display: none; }
 @media (prefers-reduced-motion: no-preference) {
   #crumb-logo.turning, #list-logo.turning { animation: logo-turn 2.4s linear infinite; }
   @keyframes logo-turn { to { transform: rotate(360deg); } }
@@ -463,7 +466,8 @@ button.small { min-height: 26px; min-width: 26px; padding: 0; }
 #keys button[data-tone]:hover:not(:disabled) { filter: brightness(1.08); }
 #keys button[aria-pressed="true"] { background: var(--accent-solid); border-color: var(--accent-solid); color: var(--accent-on-solid); }
 #keys-more button { flex: none; }
-@media (pointer: coarse), (max-width: 900px) { #keys:not([hidden]) { display: flex; } }
+@media (pointer: coarse) { #keys:not([hidden]) { display: flex; } }
+:root[data-narrow] #keys:not([hidden]) { display: flex; }
 
 #keys-pad { display: contents; }
 #keys-pad [data-pos="up"] { order: 1; }
@@ -656,23 +660,23 @@ dialog input, dialog textarea {
   .xterm .xterm-rows > div { cursor: text; }
 }
 
-@media (max-width: 900px) {
-  :root { --bar: 48px; }
-  button.icon { width: 40px; height: 40px; min-width: 40px; font-size: 17px; }
-  #list {
-    position: absolute;
-    z-index: 6;
-    top: 0;
-    bottom: 0;
-    left: 0;
-    width: min(300px, 82vw);
-    box-shadow: 6px 0 24px var(--shadow);
-  }
-  #shell:has(#list.open) #scrim { display: block; position: absolute; inset: 0; z-index: 5; background: var(--scrim); }
-  #pane { margin: 0; padding: 2px 4px; border-radius: 0; border: 0; }
-  .pop button { min-height: 36px; }
-  #tabrow { height: 40px; }
-  #tabs button { height: 30px; padding: 0 11px; font-size: 13px; }
-  #tab-add, #tab-menu { width: 32px; height: 32px; }
+/* Compact sizing: a phone, and any window up to 900 px wide (keys.js `viewLayout`). */
+:root[data-narrow] { --bar: 48px; }
+:root[data-narrow] button.icon { width: 40px; height: 40px; min-width: 40px; font-size: 17px; }
+:root[data-narrow] #pane { margin: 0; padding: 2px 4px; border-radius: 0; border: 0; }
+:root[data-narrow] .pop button { min-height: 36px; }
+:root[data-narrow] #tabrow { height: 40px; }
+:root[data-narrow] #tabs button { height: 30px; padding: 0 11px; font-size: 13px; }
+:root[data-narrow] #tab-add, :root[data-narrow] #tab-menu { width: 32px; height: 32px; }
+:root:not([data-narrow]) #tabsel { display: none !important; }
+/* The list over the terminal, as a drawer: a phone, and a narrow desktop window. */
+:root[data-overlay] #list {
+  position: absolute;
+  z-index: 6;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: min(300px, 82vw);
+  box-shadow: 6px 0 24px var(--shadow);
 }
-@media (min-width: 901px) { #tabsel { display: none !important; } }
+:root[data-overlay] #shell:has(#list.open) #scrim { display: block; position: absolute; inset: 0; z-index: 5; background: var(--scrim); }

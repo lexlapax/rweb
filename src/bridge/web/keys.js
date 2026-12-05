@@ -707,7 +707,44 @@
     };
   }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT};
+  // ---- which of the three views the page shows (docs/split-layout.md "Three views") ----
+  // Phone mirrors Rex for iOS; tablet keeps the list docked and open by default; desktop is rweb's
+  // own layout. `Auto` picks from the screen: a viewport whose shorter side is under
+  // PHONE_MAX_SHORT CSS px is a phone in either orientation (without touch, only a narrow window is); a touch screen that is not a phone is a
+  // tablet; anything else is a desktop. A chosen view wins over Auto.
+  const VIEW_SETTINGS = ['auto', 'phone', 'tablet', 'desktop'];
+  const VIEW_LABELS = {auto: 'Auto', phone: 'Phone', tablet: 'Tablet', desktop: 'Desktop'};
+  const PHONE_MAX_SHORT = 500;
+  const NARROW_MAX = 900;
+  function normalizeViewSetting(v) { return VIEW_SETTINGS.includes(v) ? v : 'auto'; }
+  function nextViewSetting(v) { const i = VIEW_SETTINGS.indexOf(normalizeViewSetting(v)); return VIEW_SETTINGS[(i + 1) % VIEW_SETTINGS.length]; }
+  function viewMode(setting, width, height, coarse) {
+    const s = normalizeViewSetting(setting);
+    if (s !== 'auto') return s;
+    const w = Number(width) || 0, h = Number(height) || 0;
+    const short = Math.min(w, h);
+    // A short but wide desktop window is not a phone: without touch, only the width counts.
+    if (short > 0 && short < PHONE_MAX_SHORT && (coarse || w < PHONE_MAX_SHORT)) return 'phone';
+    return coarse ? 'tablet' : 'desktop';
+  }
+  // How the chosen view lays the page out: `narrow` is the compact sizing (bigger touch targets, the
+  // terminal switcher), `overlay` puts the list over the terminal as a drawer that closes once a
+  // terminal is picked. A phone is both; a tablet keeps the list docked; a desktop window turns
+  // narrow at NARROW_MAX px, as before.
+  function viewLayout(view, width) {
+    const narrow = view === 'phone' || (Number(width) || 0) <= NARROW_MAX;
+    return {view, narrow, overlay: view === 'phone' || (view === 'desktop' && narrow)};
+  }
+  // The list's state at load: a tablet opens it unless the person closed it there; a desktop
+  // remembers it but starts closed when its window is narrow; a phone starts on the terminal.
+  function listOpenAtStart(layout, savedDesktop, savedTablet) {
+    if (layout.view === 'phone') return false;
+    if (layout.view === 'tablet') return savedTablet !== false;
+    if (layout.overlay) return false;
+    return savedDesktop !== false;
+  }
+
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

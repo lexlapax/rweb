@@ -16,10 +16,13 @@ The owner's direction, after the Rex for iOS observations below: redo the page a
   split where it can be read (principle 2).
 - **Desktop: as it is**, plus the live split (S4).
 
-Which view a page gets, decided once at load and again when the viewport changes (proposed; the exit of
-V1 checks it on every simulator): **phone** when the shorter side of the viewport is under 500 CSS px (a
-phone in either orientation); **tablet** when the pointer is coarse and the page is not a phone (an iPad,
-an opened folding phone, an Android tablet); **desktop** otherwise. A `View: Auto / Phone / Tablet /
+Which view a page gets, decided once at load and again when the viewport changes (V1, keys.js
+`viewMode`): **phone** when the shorter side is under 500 CSS px (a phone in either orientation; without a
+touch screen only a window narrower than 500 px counts, so a short, wide desktop window stays a desktop);
+**tablet** when the pointer is coarse and the page is not a phone (an iPad, an opened folding phone, an
+Android tablet); **desktop** otherwise. On a touch screen the shorter side is the screen's, not the
+window's, so a soft keyboard that shortens the window does not turn a tablet into a phone; a narrow
+window (Slide Over) still does. A `View: Auto / Phone / Tablet /
 Desktop` setting overrides it, kept in the page's storage. The single-terminal code path (typing,
 selection, scrolling, auto-fit) is shared by all three: the views change the chrome around the stage, not
 the terminal.
@@ -286,6 +289,29 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### V1 (2026-12-05)
+
+The page picks its view as above and marks the root element: `data-view` (`phone`, `tablet`,
+`desktop`), `data-narrow` (compact sizing: a phone, or any window up to 900 px wide, which the 900 px
+media queries did before) and `data-overlay` (the list drawn over the terminal, closing once a terminal
+is picked: a phone, and a desktop window up to 900 px). The CSS reads those attributes in place of the
+width queries, so a desktop window behaves exactly as before. A tablet keeps the list docked beside the
+terminal, open at load unless it was closed on that device (`rweb.listTablet`, apart from the desktop's
+`rweb.list`), and picking a terminal leaves it open. The `⋯` menu's `View: Auto (Phone) / Phone /
+Tablet / Desktop` cycles the setting, kept in `rweb.view`; `?view=` sets it for one page load. The
+terminal is focused on open only in the desktop view with the list docked (it was: any window wider than
+900 px). Tokens `--fab` and `--pill` added for V3. The phone view is still the old narrow page until V2.
+
+Checks: web tests for `viewMode`, `nextViewSetting`, `viewLayout` and `listOpenAtStart` (iPhone and
+Android phone sizes both ways, iPad and iPad mini, a squeezed and a short desktop window, a chosen view);
+a Debug bridge on loopback with a token against a throwaway `rweb-test-v1` session
+(two windows, one split): the built-in browser at 1024 × 768 (desktop, list docked, as before), emulated
+375 × 812 with touch (phone, list closed, key bar shown), 768 × 1024 with `?view=tablet` (list docked
+and static; the menu button closes and reopens it and remembers it), 744 × 1133 with touch (Auto picks
+tablet), and the View item cycling through all four; the iPhone simulator's Safari (Auto picks phone).
+Not yet observed: an iPad simulator (none is set up on this Mac) and the Android emulator (linux-box);
+both are run with V2's phone checks.
+
 ### S1 (2026-12-05)
 
 `src/rex/view.zig` reads `session.view` into windows with their panes in Rex's layout order (tiled layer
@@ -344,7 +370,7 @@ Decisions:
 | --- | --- | --- |
 | **S0** ✓ (2026-12-05, results above) | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
 | **S1** ✓ (2026-12-05) | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
-| **V1** | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
+| **V1** ✓ (2026-12-05, built; iPad simulator and Android checks run with V2) | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
 | **V2** | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
 | **V3** | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
 | **V4** | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |

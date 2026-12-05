@@ -772,3 +772,43 @@ test('key bar tap-vs-scroll slop and modifier chord merging', () => {
   assert.deepEqual(m3.mods, {ctrl: true, shift: true});
   assert.equal(K.keyObject('key_c', m3.mods, 'press', '').mods, 'shift+ctrl');
 });
+
+test('the view follows the screen under Auto, and a chosen view wins', () => {
+  assert.equal(K.viewMode('auto', 390, 844, true), 'phone');        // iPhone portrait
+  assert.equal(K.viewMode('auto', 844, 390, true), 'phone');        // and landscape
+  assert.equal(K.viewMode('auto', 932, 430, true), 'phone');        // a large phone in landscape
+  assert.equal(K.viewMode('auto', 412, 915, true), 'phone');        // Android phone
+  assert.equal(K.viewMode('auto', 820, 1180, true), 'tablet');      // iPad portrait
+  assert.equal(K.viewMode('auto', 1180, 820, true), 'tablet');      // and landscape
+  assert.equal(K.viewMode('auto', 744, 1133, true), 'tablet');      // iPad mini
+  assert.equal(K.viewMode('auto', 1440, 900, false), 'desktop');
+  assert.equal(K.viewMode('auto', 420, 800, false), 'phone');       // a desktop window squeezed narrow
+  assert.equal(K.viewMode('auto', 1400, 480, false), 'desktop');    // a short, wide desktop window
+  assert.equal(K.viewMode('auto', 0, 0, false), 'desktop');         // no size yet
+  assert.equal(K.viewMode('desktop', 390, 844, true), 'desktop');
+  assert.equal(K.viewMode('tablet', 1440, 900, false), 'tablet');
+  assert.equal(K.viewMode('bogus', 1440, 900, false), 'desktop');
+});
+
+test('the View setting cycles through Auto, Phone, Tablet and Desktop', () => {
+  assert.equal(K.nextViewSetting('auto'), 'phone');
+  assert.equal(K.nextViewSetting('desktop'), 'auto');
+  assert.equal(K.nextViewSetting(undefined), 'phone');
+  assert.equal(K.normalizeViewSetting('x'), 'auto');
+});
+
+test('each view lays the list out its own way', () => {
+  assert.deepEqual(K.viewLayout('phone', 1000), {view: 'phone', narrow: true, overlay: true});
+  assert.deepEqual(K.viewLayout('tablet', 768), {view: 'tablet', narrow: true, overlay: false});
+  assert.deepEqual(K.viewLayout('tablet', 1180), {view: 'tablet', narrow: false, overlay: false});
+  assert.deepEqual(K.viewLayout('desktop', 1440), {view: 'desktop', narrow: false, overlay: false});
+  assert.deepEqual(K.viewLayout('desktop', 800), {view: 'desktop', narrow: true, overlay: true});
+  // the list at load
+  assert.equal(K.listOpenAtStart(K.viewLayout('tablet', 768), null, null), true);
+  assert.equal(K.listOpenAtStart(K.viewLayout('tablet', 768), false, null), true);
+  assert.equal(K.listOpenAtStart(K.viewLayout('tablet', 768), true, false), false);
+  assert.equal(K.listOpenAtStart(K.viewLayout('phone', 390), true, true), false);
+  assert.equal(K.listOpenAtStart(K.viewLayout('desktop', 1440), null, null), true);
+  assert.equal(K.listOpenAtStart(K.viewLayout('desktop', 1440), false, null), false);
+  assert.equal(K.listOpenAtStart(K.viewLayout('desktop', 800), true, null), false);
+});
