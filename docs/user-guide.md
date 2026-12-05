@@ -396,8 +396,8 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
   **View only** and Settings at the bottom), and a terminal pushed over it (the back button or the
   browser's back returns). The header's tile opens the **switcher**: the session's tabs as cards with
   their last lines, and a dot per session underneath. The pill at the bottom shows the tab's panes; **+**
-  splits the pane on screen to the right. Swipe sideways on the terminal for the next pane, on the header
-  for the next tab. The key row has three groups, as in the app: **Esc** and **^C**; **⌃ ⌥ ⇧ ⇥**,
+  splits the pane on screen to the right. Swipe sideways on the terminal for the next pane (past the last one, a
+  swipe splits a new pane, as **+** does), on the header for the next tab. The key row has three groups, as in the app: **Esc** and **^C**; **⌃ ⌥ ⇧ ⇥**,
   **Enter** and **⋯** for the extra keys, which scrolls; and at the right the arrow **joystick** (drag
   from its centre for an arrow, hold to repeat) and the keyboard key, which hides or shows the keyboard. Picking a pane or a tab also moves Rex's focus there, as the app does.
 - **Tablet.** Like the desktop, with the list docked on the left, open at first and collapsible.

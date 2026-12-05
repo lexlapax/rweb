@@ -1310,8 +1310,9 @@ function phoneMore(pop) {
 // Swipes, as Rex for iOS takes them: across the terminal to the next or previous pane of the tab,
 // across the header to the next or previous tab; across the switcher's grid to another session.
 // Only a quick, clearly sideways, one-finger stroke counts (keys.js `swipeDir`), not one from the
-// screen's edge (the browser's back gesture) and not while text is selected; it moves no further
-// than the first or last.
+// screen's edge (the browser's back gesture) and not while text is selected. A swipe on past the tab's
+// last pane splits it to the right, as `+` does (Rex for iOS, the owner's phone, 2026-12-05); otherwise
+// it moves no further than the first or last.
 function onSwipe(elm, step) {
   let t0 = null;
   elm.addEventListener('touchstart', e => {
@@ -1331,6 +1332,7 @@ onSwipe($('stage'), dir => {
   const ct = currentTab(); if (!ct || !ct.tab) return;
   const i = ct.tab.blocks.indexOf(ct.info.b.id), n = ct.tab.blocks[i + dir];
   if (n) pickPane(ct.info.s.id, n);
+  else if (dir > 0) splitPane(false);
 });
 onSwipe($('bar'), dir => {
   const ct = currentTab(); if (!ct || !ct.tab) return;

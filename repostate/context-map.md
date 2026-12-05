@@ -138,9 +138,9 @@ split or drag touched (built, `size_pane`). `main` pushed with this commit.
 the app (Esc ^C; ⌃ ⌥ ⇧ ⇥ Enter ⋯; joystick and a hide/show-keyboard key held at the right). Not copied:
 the app's clock and compose keys and its layout map. Details in docs/split-layout.md "V4".
 
-**Waits on the owner (phone in hand):** the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on
-the terminal, then on the header; close the session after). Tried through iPhone Mirroring on
-2026-12-05: no software keyboard there, a drag selects text, a sideways scroll does nothing.
+**Done: the swipe check on the owner's phone** (2026-12-05): Rex for iOS splits a new pane on a swipe past
+the tab's last pane; rweb now does the same. Header swipes go to the next tab, as rweb did. Test sessions
+`rweb-test-ios` and `rweb-test-sim` (ours) closed. Nothing waits on the owner's phone now.
 
 **Next.** The rest of S7: a live `zig build rex-test` against Rex
 revision 31 on a Linux machine (a session that can reach it: this one was web-tainted and could not read

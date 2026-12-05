@@ -9,7 +9,7 @@ the Rex API revisions it speaks.
 - Three views, chosen from the screen or by `View` in the ⋯ menu: phone, tablet and desktop.
 - Phone, laid out as Rex for iOS: the session list with a row per tab, the terminal pushed over it with
   the browser's back, the pane pill with `+` (split right), the switcher with each tab's last lines
-  (`peek`) and the session dots, swipes between panes and tabs, the grouped ⋯ menu with settings as a
+  (`peek`) and the session dots, swipes between panes and tabs (past the last pane, a swipe splits a new one), the grouped ⋯ menu with settings as a
   sheet, and the key row in Rex's three groups (Esc and ^C; ⌃ ⌥ ⇧ ⇥ Enter; the arrow joystick with Rex's
   500 / 250 / 100 ms repeat and a key that hides or shows the keyboard).
 - Tablet: the list docked on the left, open at first and collapsible.

@@ -289,6 +289,15 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### Swipes on the phone (owner, 2026-12-05)
+
+The owner swiped in Rex for iOS on `rweb-test-ios` (tab `one`, panes A, C, B): across the terminal, the
+swipes stepped through the panes and the one past the last pane **split a new pane** (Rex then listed a
+fourth terminal in that window), and the swipe back returned to the pane before; across the header, the
+swipe went to the next tab and showed its focused pane (D). rweb already did the header's and the panes'
+steps; it now also splits on a swipe past the last pane, as `+` does (refused in observe-only mode). Not
+known: what a header swipe past the last tab does.
+
 ### Simulator checks (2026-12-05)
 
 Run on desktop-mac against a scratch Rex server started for the test (its own unix socket, state
@@ -648,6 +657,6 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.
-- Swipes: need the real phone. Tried through iPhone Mirroring on
+- Swipes: checked on the owner's phone (2026-12-05, below "Swipes on the phone"). Tried first through iPhone Mirroring on
   2026-12-05: it shows no software keyboard (the Mac's keyboard types), a drag selects text and a
   sideways scroll does nothing, so neither can be checked from the Mac. `rweb-test-ios` is kept for it.
