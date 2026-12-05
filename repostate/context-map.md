@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-05 (0.4.1 signed and live-checked, not pushed or published; handoff rule added to AGENTS.md).
+Last updated: 2026-12-05 (0.4.1 published: tag, GitHub Release, Homebrew; AUR built, not pushed).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -9,34 +9,34 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05.
 
-**Done.** 0.4.1 archives built from `9dddd58` (`release: 0.4.1`) with official zig-0.17.1, in
-`zig-out/release/0.4.1/` of the main checkout on desktop-mac (not in Git): the three archives,
-`SHA256SUMS`, `SHA256SUMS.sig` (signed 2026-12-05 through the owner's password-manager agent with the
-`rweb-release` key; not rebuilt) and `BUILDINFO`. `shasum -c` OK; `ssh-keygen -Y verify` against
-`tools/release-signers`: good signature. SHA-256:
+**Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
+`9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
+archives, `SHA256SUMS`, `SHA256SUMS.sig`, `BUILDINFO`, notes from the CHANGELOG. Downloaded back: the
+signature verifies against `tools/release-signers`, all checksums pass, every file is byte-identical to
+`zig-out/release/0.4.1/`. SHA-256:
 - `rweb-0.4.1-linux-x86_64.tar.gz` `9683a8566d243473b6ddadfe42b8f52d1b6440bed6c506b805241462a578c8ed`
 - `rweb-0.4.1-macos-arm64.tar.gz` `dfe3868c8f07c5597a0edc091c2a72fa269d18105621b5d64315abd74cc79898`
 - `rweb-0.4.1-windows-x86_64.zip` `1ed819c7a40cc46136f72450e43e8d3550538ef339a067c01f05365a8f8acabd`
 
-Live check passed: the macOS archive's `rweb --version` (0.4.1, `9dddd58`, Rex API 18-31) and an
-observe-only test bridge on 127.0.0.1 with a random token showed a throwaway `rweb-test-` session's live
-output in a desktop browser, no console errors; session closed, token removed. Checks on `b1cc408`:
-`zig fmt --check src build.zig tools`, `zig build web-test` (51/51), `repostate verify`.
+`main` pushed through `9a9bed1`. Homebrew tap: formula 0.4.1 passes `brew style`, `brew audit --strict`
+and `brew fetch` (temporary tap `lexlapax/rweb-check`, removed with its trust), pushed as `a095186`.
+Before publishing: live check of the macOS binary against a throwaway `rweb-test-` session passed.
 
-**In flight.** `main` has `b1cc408` (release.sh fetches first) and this commit, **both unpushed**.
-Nothing tagged, released, packaged or deployed.
+**In flight.** AUR `rweb-bin` 0.4.1: `tools/packaging.sh 0.4.1` output built with `makepkg -f` on
+linux-box (checksums pass; the binary reports 0.4.1, `vt-1.0.2`, Rex API 18-31; unit, docs and licences
+packaged) and `.SRCINFO` made, but **not pushed**: the push from desktop-mac was refused (none of its
+agent's keys is the AUR account's). The AUR still has 0.4.0 (`296e821`). This commit is unpushed.
 
-**Waits on the owner's word** (approved 2026-12-04, "go", but the last session was told to stop before
-anything public): push `main`; tag `v0.4.1` at `9dddd58` and push the tag; GitHub Release with the
-three archives, `SHA256SUMS`, `SHA256SUMS.sig`, `BUILDINFO`, then download them back and verify;
-`tools/packaging.sh 0.4.1` for the Homebrew tap and AUR ([packaging/README.md](../packaging/README.md);
-winget only after the 0.4.0 pull request #496491 in `microsoft/winget-pkgs` merges); deployment through
-`setup-repo` (needs a session that may read it).
+**Waits on the owner.** Where the AUR key is, so the `rweb-bin` 0.4.1 commit can be pushed (redo it from
+`zig-out/release/0.4.1/packaging/aur/` per [packaging/README.md](../packaging/README.md) step 3 if the
+local clone is gone). Push of this commit. Deployment of 0.4.1 through `setup-repo`. winget: the 0.4.0
+pull request (#496491 in `microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
 
 **Next.** The post-release upstream check (`tools/upstream-check.sh rex` here, `network` in the sandbox
-job profile), recorded in [docs/upstream-check.md](../docs/upstream-check.md). The Mac's `rex` command is
-1.0.1 (API 31) while its running server is still 0.1.0-preview.25 (API 24): when the owner restarts that
-server, run the `upstream-intake` skill for it. Then split-layout S0
+job profile), recorded in [docs/upstream-check.md](../docs/upstream-check.md); then the release workflow's
+`PACKAGING_PUBLISHED` and `UPSTREAM_CHECK_RECORDED` (it stands at `tagged_and_published`). The Mac's `rex`
+command is 1.0.1 (API 31) while its running server is still 0.1.0-preview.25 (API 24): when the owner
+restarts that server, run the `upstream-intake` skill for it. Then split-layout S0
 ([docs/split-layout.md](../docs/split-layout.md)), after the Rex for iOS test below.
 
 **Rex for iOS test (for the 0.5.0 focus decision).** Needs a desktop session that can control the
@@ -53,6 +53,12 @@ findings and the focus decision (page-local, or `session.focus_block` as the app
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: 0.4.1 published
+
+Owner's yes (2026-12-05): pushed `main`, tag `v0.4.1` at `9dddd58`, GitHub Release (downloaded back and
+verified), Homebrew tap `a095186`. AUR built on linux-box but not pushed; winget waits for the 0.4.0 pull
+request. Details in the Handoff. Checks: `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: handoff rule; 0.4.1 signed
 
