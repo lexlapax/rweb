@@ -6,6 +6,8 @@ socket.
 ## Start here; load context lazily
 
 1. Read [repostate/context-map.md](repostate/context-map.md) and run `python3 repostate/repostate.py status` before planning or editing. `repostate/repostate.py` is self-contained inside this repo and tracks worktree discipline, checks, release/upstream-check sub-workflows, and packaging bridges.
+   Check the map's `## Handoff` section first (owner, 2026-12-05): it says what the last session left in
+   flight, what waits on the owner, and what comes next. Pick up from it, or say why not.
 2. Inspect `git status` and the files relevant to the task. Preserve unrelated work.
 3. Follow the map's links only as needed; do not load every document by default.
    [docs/PLAN.md](docs/PLAN.md) holds the phases and the owner's decisions;
@@ -136,6 +138,10 @@ records the Zig audit checklist, how this code stands against it, and what is st
 2. Run the appropriate checks (including `zig fmt --check src build.zig tools` and `python3 repostate/repostate.py verify`) and inspect the staged diff and commit message for scope, secrets,
    captured terminal output, agent attribution and misleading status claims.
 3. Confirm the staged context-map update is present. Never commit without it.
+   Save the handoff in the same commit (owner, 2026-12-05): rewrite the map's `## Handoff` section so a
+   new session can continue without asking: what is done, what is in flight and where (branch or worktree,
+   unpushed or unsigned work), what waits on the owner, and the next action. Replace it; do not append.
+   (`repostate/handoffs.json` is a different thing: cross-cluster handoff records.)
 4. Commit messages: `<area>: <change>`. Ask before `git push`, creating releases or changing
    GitHub settings; avoid force-push or rewriting shared history. Report what was changed,
    tested, published and left pending.

@@ -1,56 +1,72 @@
 # Agent context map
 
-Last updated: 2026-12-04 (0.4.1 archives built, not signed; `tools/release.sh` fetches first; the Rex for iOS test is set up and waits for a session that can drive the phone).
+Last updated: 2026-12-05 (0.4.1 signed and live-checked, not pushed or published; handoff rule added to AGENTS.md).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
-## 2026-12-04: where to pick up (handoff to a new session)
+## Handoff
 
-**A. 0.4.1 release, stopped at signing.** `main` is pushed at `9dddd58` (`release: 0.4.1`) plus this
-commit (not pushed). The archives, `SHA256SUMS` and `BUILDINFO` are in `zig-out/release/0.4.1/` of the
-main checkout, checksums verified, **no `SHA256SUMS.sig`**: the session's SSH agent held no key, and
-signing through the owner's password-manager agent ended with "communication with agent failed" (no
-approval given). Remaining, in order, all approved by the owner on 2026-12-04 ("go"):
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05.
 
-1. Sign: with the owner at the machine, run the two `ssh-keygen` lines at the end of
-   [tools/release.sh](../tools/release.sh) on `zig-out/release/0.4.1/SHA256SUMS` (`RWEB_SIGN_AGENT`
-   names the agent socket that holds the `rweb-release` key) and verify against `tools/release-signers`.
-   Do not rebuild: the folder exists and the archives are the release.
-2. Tag `v0.4.1` at `9dddd58`, push the tag, GitHub Release with the three archives, `SHA256SUMS`,
-   `SHA256SUMS.sig`, `BUILDINFO`; download them back and verify.
-3. `tools/packaging.sh 0.4.1`; Homebrew tap and AUR ([packaging/README.md](../packaging/README.md));
-   winget only after the 0.4.0 pull request (#496491 in `microsoft/winget-pkgs`) merges.
-4. Post-release upstream check (`tools/upstream-check.sh rex` here, `network` in the sandbox job
-   profile), recorded in [docs/upstream-check.md](../docs/upstream-check.md). **The Mac's `rex`
-   command is now 1.0.1 (API 31) while its running server is still 0.1.0-preview.25 (API 24)**: when
-   the owner restarts that server, run the `upstream-intake` skill for it.
-5. Deployment through `setup-repo` (needs a session that may read it).
+**Done.** 0.4.1 archives built from `9dddd58` (`release: 0.4.1`) with official zig-0.17.1, in
+`zig-out/release/0.4.1/` of the main checkout on desktop-mac (not in Git): the three archives,
+`SHA256SUMS`, `SHA256SUMS.sig` (signed 2026-12-05 through the owner's password-manager agent with the
+`rweb-release` key; not rebuilt) and `BUILDINFO`. `shasum -c` OK; `ssh-keygen -Y verify` against
+`tools/release-signers`: good signature. SHA-256:
+- `rweb-0.4.1-linux-x86_64.tar.gz` `9683a8566d243473b6ddadfe42b8f52d1b6440bed6c506b805241462a578c8ed`
+- `rweb-0.4.1-macos-arm64.tar.gz` `dfe3868c8f07c5597a0edc091c2a72fa269d18105621b5d64315abd74cc79898`
+- `rweb-0.4.1-windows-x86_64.zip` `1ed819c7a40cc46136f72450e43e8d3550538ef339a067c01f05365a8f8acabd`
 
-**B. Rex for iOS test for the 0.5.0 plan** ([docs/split-layout.md](../docs/split-layout.md), "Owner's
-decisions": focus behaviour is decided from a real app test). The owner's iPhone runs Rex 1.0.0, is
-connected to this Mac's Rex, and is shown on the Mac by iPhone Mirroring. A terminal session cannot
-send clicks to that window on macOS 27 (no Accessibility permission, and the list is closed to
-ordinary apps), so the owner continues **in a desktop session that can control the screen**.
+Live check passed: the macOS archive's `rweb --version` (0.4.1, `9dddd58`, Rex API 18-31) and an
+observe-only test bridge on 127.0.0.1 with a random token showed a throwaway `rweb-test-` session's live
+output in a desktop browser, no console errors; session closed, token removed. Checks on `b1cc408`:
+`zig fmt --check src build.zig tools`, `zig build web-test` (51/51), `repostate verify`.
 
-- Throwaway session **`rweb-test-ios`** exists on this Mac's Rex (close it when the test is done:
-  it is ours). Three tabs; every pane prints `PANE <letter>` every 5 s. Tab `one`: A top left,
-  C bottom left, B the right half. Tab `two`: D. Tab `three`: E above F.
-- What to find out, touching only `rweb-test-ios` in the app: (1) which pane a tab opens on; (2) swipe
-  left on the terminal three times then right: the order, and whether it wraps, stops or changes tab;
-  (3) swipe on the header between tabs; (4) the page dots: how many, what they step through; (5) tap
-  an icon in the pane pill; (6) the pane switcher grid: how it opens, what it shows; (7) what `+`
-  offers; (8) after each step, whether Rex's own focus moved: compare `focused_block_id` and
-  `active_window_id` in `rex api call -s rweb-test-ios session.view` before and after. Pinch and
-  landscape cannot be shown through the mirror.
-- Then: write the findings into `docs/split-layout.md` (the two unknowns, `+` and the page dots, and
-  the focus decision: page-local, or `session.focus_block` as the app does), and start S0.
+**In flight.** `main` has `b1cc408` (release.sh fetches first) and this commit, **both unpushed**.
+Nothing tagged, released, packaged or deployed.
 
-**Done in this commit:** `tools/release.sh` fetches the dependencies as a step of its own, tried up to
-three times (Zig 0.17.1's build runner crashed in 6 of 11 fresh builds, 0 of 6 with the separate
-fetch; 0.4.1 rebuilt with the changed script is byte-identical). Evidence in
-[docs/upstream-check.md](../docs/upstream-check.md). Checks: `sh tools/release-base.test.sh`,
+**Waits on the owner's word** (approved 2026-12-04, "go", but the last session was told to stop before
+anything public): push `main`; tag `v0.4.1` at `9dddd58` and push the tag; GitHub Release with the
+three archives, `SHA256SUMS`, `SHA256SUMS.sig`, `BUILDINFO`, then download them back and verify;
+`tools/packaging.sh 0.4.1` for the Homebrew tap and AUR ([packaging/README.md](../packaging/README.md);
+winget only after the 0.4.0 pull request #496491 in `microsoft/winget-pkgs` merges); deployment through
+`setup-repo` (needs a session that may read it).
+
+**Next.** The post-release upstream check (`tools/upstream-check.sh rex` here, `network` in the sandbox
+job profile), recorded in [docs/upstream-check.md](../docs/upstream-check.md). The Mac's `rex` command is
+1.0.1 (API 31) while its running server is still 0.1.0-preview.25 (API 24): when the owner restarts that
+server, run the `upstream-intake` skill for it. Then split-layout S0
+([docs/split-layout.md](../docs/split-layout.md)), after the Rex for iOS test below.
+
+**Rex for iOS test (for the 0.5.0 focus decision).** Needs a desktop session that can control the
+screen (iPhone Mirroring; a terminal session cannot click it on macOS 27). Throwaway session
+**`rweb-test-ios`** exists on this Mac's Rex and is ours: close it when done. Three tabs; every pane
+prints `PANE <letter>` every 5 s. Tab `one`: A top left, C bottom left, B the right half; `two`: D;
+`three`: E above F. Touching only that session in the app, find: (1) which pane a tab opens on;
+(2) swipe left on the terminal three times then right: order, and whether it wraps, stops or changes
+tab; (3) swipe on the header between tabs; (4) the page dots; (5) tap an icon in the pane pill; (6) the
+pane switcher grid; (7) what `+` offers; (8) after each step, whether Rex's focus moved
+(`focused_block_id`, `active_window_id` in `rex api call -s rweb-test-ios session.view`). Write the
+findings and the focus decision (page-local, or `session.focus_block` as the app does) into
+`docs/split-layout.md`.
+
+**Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
+the owner); a download folder allow-list (paused).
+
+## 2026-12-05: handoff rule; 0.4.1 signed
+
+Owner (2026-12-05): save the handoff in the context map before every commit, and check it first.
+AGENTS.md "Start here" step 1 and "Before EVERY commit" step 3 say so; the `## Handoff` section above is
+the place. 0.4.1's `SHA256SUMS` signed and the live check run (see Handoff). Docs only; checks:
 `zig fmt --check src build.zig tools`, `repostate verify`.
+
+## 2026-12-04: release.sh fetches first
+
+`tools/release.sh` fetches the dependencies as a step of its own, tried up to three times (Zig 0.17.1's
+build runner crashed in 6 of 11 fresh builds, 0 of 6 with the separate fetch; 0.4.1 rebuilt with the
+changed script is byte-identical). Evidence in [docs/upstream-check.md](../docs/upstream-check.md).
+Checks: `sh tools/release-base.test.sh`, `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-04: real sleep test passed; 0.4.1 release commit
 
