@@ -19,6 +19,9 @@ pub const max_windows = 64;
 pub const max_layers = 16;
 /// Panes (leaves) per layer; a binary tree of that many leaves has one fewer split.
 pub const max_panes_per_layer = 64;
+/// Panes in a whole answer: the tree frame carries every session's view, so the bounds above
+/// multiplied (64 windows of 16 layers of 64 panes) are not a bound on it.
+pub const max_panes_per_view = 512;
 /// Nesting of splits in one layer.
 pub const max_depth = 32;
 pub const max_id_bytes = 200;
@@ -78,7 +81,12 @@ pub fn fromValue(arena: Allocator, payload: Value) Error!SessionView {
     const items = try list(o.get("windows") orelse Value.null);
     if (items.len > max_windows) return error.BadShape;
     const windows = try arena.alloc(Window, items.len);
-    for (items, windows) |w, *out| out.* = try window(arena, w);
+    var panes: usize = 0;
+    for (items, windows) |w, *out| {
+        out.* = try window(arena, w);
+        panes += out.panes.len;
+        if (panes > max_panes_per_view) return error.BadShape;
+    }
     return .{ .revision = revision, .active_window_id = active, .windows = windows };
 }
 
@@ -374,6 +382,39 @@ test "view: nesting deeper than max_depth is refused" {
     for (0..levels) |_| try buf.appendSlice(a, "}}");
     try buf.appendSlice(a, ",\"blocks\":[]}]}]}");
     try testing.expectError(error.BadShape, fromSlice(a, buf.items));
+}
+
+fn balancedTree(a: Allocator, out: *std.ArrayList(u8), depth: u32) !void {
+    if (depth == 0) return out.appendSlice(a, "{\"rect\":[0,0,1,1],\"block_id\":\"x\"}");
+    try out.appendSlice(a, "{\"rect\":[0,0,1,1],\"split\":{\"direction\":\"horizontal\",\"ratio\":0.5,\"before\":");
+    try balancedTree(a, out, depth - 1);
+    try out.appendSlice(a, ",\"after\":");
+    try balancedTree(a, out, depth - 1);
+    try out.appendSlice(a, "}}");
+}
+
+test "view: more panes in one answer than max_panes_per_view is refused" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    // Nine windows of 64 panes each (a balanced tree of splits, depth 6): each window is within its bounds.
+    var win: std.ArrayList(u8) = .empty;
+    try win.appendSlice(a, "{\"window_id\":\"w\",\"layers\":[{\"kind\":\"tiled\",\"bounds\":[0,0,1,1],\"layout\":");
+    try balancedTree(a, &win, 6);
+    try win.appendSlice(a, ",\"blocks\":[]}]}");
+    var buf: std.ArrayList(u8) = .empty;
+    try buf.appendSlice(a, "{\"revision\":1,\"windows\":[");
+    for (0..9) |i| {
+        if (i > 0) try buf.append(a, ',');
+        try buf.appendSlice(a, win.items);
+    }
+    try buf.appendSlice(a, "]}");
+    try testing.expectError(error.BadShape, fromSlice(a, buf.items));
+    // Eight of them (512 panes) are read.
+    const eight = buf.items[0 .. buf.items.len - win.items.len - 3];
+    const ok = try std.mem.concat(a, u8, &.{ eight, "]}" });
+    const v = try fromSlice(a, ok);
+    try testing.expectEqual(@as(usize, 8), v.windows.len);
 }
 
 fn readSample(gpa: Allocator) !void {

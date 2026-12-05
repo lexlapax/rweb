@@ -4,6 +4,23 @@ Versions follow [semantic versioning](https://semver.org). Newest first. `rweb -
 version, the commit it was built from, the build mode and target, the Ghostty (libghostty-vt) tag and
 the Rex API revisions it speaks.
 
+## Unreleased (0.5.0)
+
+- Three views, chosen from the screen or by `View` in the ⋯ menu: phone, tablet and desktop.
+- Phone, laid out as Rex for iOS: the session list with a row per tab, the terminal pushed over it with
+  the browser's back, the pane pill with `+` (split right), the switcher with each tab's last lines
+  (`peek`) and the session dots, swipes between panes and tabs, the grouped ⋯ menu with settings as a
+  sheet, and the key row with the arrow joystick (Rex's 500 / 250 / 100 ms repeat).
+- Tablet: the list docked on the left, open at first and collapsible.
+- Split windows on tablet and desktop: drawn live where every pane can be read; the focused pane is the
+  page's terminal and the others are shown through pane sockets (`{t:"pane"}`, output only); enlarge,
+  `Ctrl+Alt+arrow`, placeholders for panes that are not terminals, floating panes above.
+- Split a pane and move a border from the page (`split`, `resize_split`).
+- Picking a pane or a tab moves Rex's focus there (`focus_block`, `focus_window`), as Rex for iOS does.
+- The bridge allows 64 WebSockets (was 32) and 128 connections (was 64); the tree frame carries each
+  session's windows and is bounded at 512 panes per session. Security review:
+  docs/security-review-2026-12-05-split.md.
+
 ## 0.4.1 (2026-12-04)
 
 - Phone key bar: a horizontal swipe across the keys scrolls the row and never presses a key or

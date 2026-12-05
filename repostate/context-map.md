@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S6 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 review and docs done; 0.5.0 not released).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -29,8 +29,9 @@ key is `id_rsa` in the owner's 1Password; offer it alone, or the AUR refuses aft
 `ssh-add -L | grep ' id_rsa$' > <tmp>.pub`, then `GIT_SSH_COMMAND="ssh -o IdentitiesOnly=yes -i <tmp>.pub"
 git push origin master` with `SSH_AUTH_SOCK` on the 1Password agent. Pull the clone (https) first.
 
-**In flight.** `main` holds unpushed commits (the AUR record and the upstream-check record; this work
-was made in worktree `wt/split-s0` and merged fast-forward). winget: the 0.4.0 pull request (#496491 in
+**In flight.** `main` holds unpushed commits (the AUR record, the upstream-check record and all of the
+0.5.0 work through S7, made in worktree `wt/split-s0` and merged fast-forward; the worktree is kept for
+the rest of S7). winget: the 0.4.0 pull request (#496491 in
 `microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
 
 **Not deployed, on purpose** (owner, 2026-12-05): 0.4.1 is not deployed through `setup-repo`; the hosts
@@ -59,12 +60,6 @@ collapsible; desktop as it is. Written into [docs/split-layout.md](../docs/split
 what Rex for iOS shows part by part (session list, header, pill, switcher, `⋯` menu, settings, keyboard
 settings with an arrow joystick), sampled colours against rweb's tokens (already within a few steps), and
 steps V1 to V4 in place of S2 and S3. Order: S0, S1, V1, V2, V3, V4, S4, S6, S7.
-
-**Waits on the owner.** (1) Yes or no to matching the app's focus behaviour (decision 2). (2) Swipes on
-the phone, on session `rweb-test-ios` (kept open for this; ours, close it after): tab `one` (panes A, C,
-B), swipe left three times and right once on the terminal, then on the header. (3) A screenshot of Rex for
-iOS with the software keyboard up (iPhone Mirroring shows no software keyboard). (4) The proposed view
-thresholds are checked in V1, not asked.
 
 **Done: S0** (2026-12-05; [docs/split-layout.md](../docs/split-layout.md) "S0 results"): ReleaseSafe
 bridge on loopback with a token, against a six-pane `rweb-test-s0` (closed after). A pane socket costs
@@ -115,11 +110,32 @@ in docs/split-layout.md "S4". The test session's three panes were resized by the
 handles in a live split. Open for the owner: whether rweb should resize terminals after a split or a drag.
 Details in docs/split-layout.md "S6".
 
-**Next.** S7 (security review of the new surface, docs, user guide, README) in worktree `wt/split-s0`.
+**Done: S7, review and docs** (2026-12-05): docs/security-review-2026-12-05-split.md (fixes: tree frame
+bounded at 512 panes per session; page caches pruned), user guide section 9, README, CHANGELOG
+"Unreleased (0.5.0)". Test session `rweb-test-v1` closed and the test bridge stopped; `rweb-test-ios`
+(ours) is kept for the owner's swipe check in Rex for iOS.
+
+**Waits on the owner:** pushing `main` (ahead of origin by the 0.5.0 work); `sudo xcode-select -s
+/Applications/Xcode.app/Contents/Developer` for simulator taps; a screenshot of Rex for iOS with the
+keyboard up; the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on
+the terminal, then on the header; close the session after); yes or no on moving Rex's focus when a pane or tab is
+picked (built in, easy to drop: the `send` calls in `pickPane` / `pickTab`); whether rweb should resize
+terminals after a split or border move made in the page (docs/split-layout.md "Open").
+
+**Next.** The rest of S7: a live `zig build rex-test` against Rex revision 31 on a Linux machine (a
+session that can reach it: this one was web-tainted and could not read the SSH setup), the Android
+emulator and iPad checks, README screenshots with a neutral prompt; then the 0.5.0 release
+(`release` workflow) and the upstream check after it. No setup-repo deployment before 0.5.0.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: S7, review and docs
+Security review of the 0.5.0 surface, the tree frame bound, page cache pruning, user guide, README,
+CHANGELOG. Checks: `zig build test` (exit 0), `zig build web-test` (64 pass), 200,000 runs each of the
+session-view, peek and browser-protocol fuzz targets, `zig fmt --check src build.zig tools`,
+`repostate verify`; the final build checked in the built-in browser at desktop and phone sizes.
 
 ## 2026-12-05: S6
 Splitting and moving borders from the browser. Checks: `zig build test` (exit 0), `zig build rex-test`

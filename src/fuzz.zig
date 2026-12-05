@@ -272,6 +272,9 @@ test "fuzz session view: any bytes are a view within the bounds, or BadShape" {
             defer arena.deinit();
             const v = view.fromSlice(arena.allocator(), buf[0..n]) catch return;
             try testing.expect(v.windows.len <= view.max_windows);
+            var total: usize = 0;
+            for (v.windows) |w| total += w.panes.len;
+            try testing.expect(total <= view.max_panes_per_view);
             for (v.windows) |w| for (w.panes) |p| {
                 try testing.expect(p.rect[0] + p.rect[2] <= 1.001 and p.rect[1] + p.rect[3] <= 1.001);
                 try testing.expect(p.block_id.len <= view.max_id_bytes);

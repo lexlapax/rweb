@@ -289,6 +289,16 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### S7: review and documentation (2026-12-05)
+
+The security review of the new surface is docs/security-review-2026-12-05-split.md: two fixes (the tree
+frame bounded at 512 panes per session, `view.max_panes_per_view`; the page's thumbnail and pane-size
+caches pruned on every tree frame) and the rest checked or accepted with reasons. The user guide (section
+9), the README and the CHANGELOG ("Unreleased (0.5.0)") describe the three views and the split. Not done
+from this session: the live run against Rex revision 31 on Linux (this session cannot reach the Linux
+machine), the iPad simulator, Android, and new screenshots (the shells in the test session print this
+machine's name in their prompt; screenshots for the README need a neutral prompt).
+
 ### S6: splitting and moving borders from the browser (2026-12-05)
 
 Two browser messages, both refused in observe-only mode and on a pane socket, rate class work:
@@ -555,7 +565,7 @@ Decisions:
 | **S4** ✓ (2026-12-05; the iPad simulator and Serve still to see) | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |
 | **S6** ✓ (2026-12-05; terminal resizing after a change is the owner's call) | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
-| **S7** | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |
+| **S7** ✓ in part (2026-12-05: review, docs; the Linux run at revision 31 and screenshots still to do) | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |
 
 ## Not in 0.5.0
 

@@ -23,7 +23,7 @@
 - [Packaging](../packaging/README.md): the Homebrew tap, AUR package, and Windows winget manifests, and how each release
   updates them.
 - [Native Windows](windows.md): native Windows architecture, named-pipe transport, NTFS security checks, `.zip` packaging, and live Tailscale Serve verification (shipped in 0.4.0).
-- [Split layout](split-layout.md): the plan for 0.5.0, drawing a Rex window's splits in the browser and how they appear on a phone (planned, not built).
+- [Split layout](split-layout.md): 0.5.0's plan and record: the three views, drawing a Rex window's splits in the browser, splitting and moving borders, and how each step was checked.
 - [Upstream check](upstream-check.md): what changed upstream of rweb's pins (Rex, Ghostty, Zig, the
   vendored packages), what to do about each, and the results after each release.
 
@@ -59,6 +59,8 @@ the round's document records those runs.
   control/BiDi stripping, terminal reply guards, OSC 8 link confirmation, alert toast/rate-limit
   hardening, Linux OverlayFS refusal, Windows named-pipe kernel owner SID + `NtSetInformationFile` +
   `rweb ssh` fixes, split token/cookie rate limiting, and build/release script hardening.
+- [Split layout review](security-review-2026-12-05-split.md): the 0.5.0 surface: the new browser messages,
+  pane sockets, the tree frame's windows and the raised connection caps.
 - [Zig idiom audit](zig-idiom-audit-2026-11-26.md): the code against Zig's own practice, a 38-item
   checklist, and Phase B, done in 0.2.0 and after.
 

@@ -769,6 +769,9 @@ function handleMessage(m) {
     case 'rex': state.rexUp = m.up; if (!m.up) clearAllAlerts(); renderStatus(); if (m.up) retryOpenNow(); break;
     case 'tree': {
       state.tree = m.sessions; pruneAlerts(); renderAll(); maybeRestore();
+      // Thumbnails and pane sizes of terminals that are gone are dropped, so neither grows without bound.
+      for (const k of [...peeks.keys()]) { let sb = null; try { sb = JSON.parse(k); } catch {} if (!Array.isArray(sb) || !knownInTree(sb[0], sb[1])) peeks.delete(k); }
+      for (const b of [...split.sizes.keys()]) if (!state.tree.some(x => x.blocks.some(y => y.id === b))) split.sizes.delete(b);
       const pn = state.pendingNew;                               // a terminal was just added with +: switch to it
       if (pn) {
         if (Date.now() - pn.at > 5000 || pn.viewGen !== state.viewGen) {

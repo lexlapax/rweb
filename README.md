@@ -52,6 +52,9 @@ back at a real keyboard you use Rex itself.
 - Phone and tablet friendly: key bar (`Enter`, `^C`, `Esc`, `Tab`, `Ctrl`, `Alt`, `Shift`, arrows and
   more), touch scrolling (also inside full-screen programs), a Copy view, a view-only switch. The ⋯ menu
   holds the rest ([picture](assets/screenshots/menu.png)).
+- Three views: on a phone it is laid out like Rex for iOS (session list, pane pill, switcher with
+  thumbnails, swipes, arrow joystick); on a tablet and a desktop a split Rex window is drawn live where
+  every pane can be read, and panes can be split and borders moved from the page.
 - Optional file transfer: download a file from the machine, upload into one folder (off by default).
 - Runs only for you: your own Tailscale login (every device you signed in to Tailscale as you), or a
   token. One rweb per machine: each machine with Rex runs its own rweb, at its own address.
@@ -176,8 +179,9 @@ their verdicts, fixes and tests: [round 1](docs/release-review-2026-11-25.md),
 [round 5](docs/security-review-2026-11-26-round5.md),
 [round 6](docs/security-review-2026-11-26-round6.md),
 [round 7](docs/security-review-2026-11-27-round7.md),
-[Windows review](docs/security-review-2026-12-02-windows.md), and
-[round 8](docs/security-review-2026-12-03-round8.md) (in the source repository).
+[Windows review](docs/security-review-2026-12-02-windows.md),
+[round 8](docs/security-review-2026-12-03-round8.md), and the
+[split layout review](docs/security-review-2026-12-05-split.md) (in the source repository).
 
 For 0.2.0 the code was also audited against a checklist of Zig practice for production code
 ([docs/zig-idiom-audit-2026-11-26.md](docs/zig-idiom-audit-2026-11-26.md), in the source repository) and

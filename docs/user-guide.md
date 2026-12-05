@@ -389,6 +389,24 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
 
 ## 9. Using the page
 
+- **Three views.** The page picks one from the screen: **phone** (a small touch screen), **tablet** (a
+  larger touch screen) or **desktop**. `View` in the ⋯ menu settles it on this device (Auto, Phone,
+  Tablet, Desktop); `?view=phone` in the address chooses for one load.
+- **Phone.** Laid out as Rex for iOS: a list of sessions with a row per tab (fold a session, search,
+  **View only** and Settings at the bottom), and a terminal pushed over it (the back button or the
+  browser's back returns). The header's tile opens the **switcher**: the session's tabs as cards with
+  their last lines, and a dot per session underneath. The pill at the bottom shows the tab's panes; **+**
+  splits the pane on screen to the right. Swipe sideways on the terminal for the next pane, on the header
+  for the next tab. The key row starts with the arrow **joystick**: drag from its centre for an arrow,
+  hold to repeat. Picking a pane or a tab also moves Rex's focus there, as the app does.
+- **Tablet.** Like the desktop, with the list docked on the left, open at first and collapsible.
+- **Split windows (tablet and desktop).** A Rex window with several panes is drawn as Rex lays it out
+  when every pane can be read at its size (at least 9 px text, at most 8 terminals); otherwise one pane at
+  a time, switched with the tabs. The focused pane (accent header) takes typing; click another to focus
+  it, or **Ctrl+Alt+arrow**. **⤢** in a pane's header (or a double-click) enlarges it; **⊞** in the tab row
+  returns. Drag a border to move it; **Split right** and **Split below** are in the tab's ⋯ menu.
+  `Layout` in the ⋯ menu can keep a split window to one pane at a time. The panes stay at the sizes Rex
+  gives them: moving a border does not resize the terminals until a Rex app shows the window.
 - **Sessions and terminals.** On desktop, a full-height left sidebar lists your Rex sessions and their
   terminals (with hover-revealed `+`, rename, and close actions); on phones and narrow screens it collapses
   into the **☰** slide-over drawer. The top bar shows the session, running program, folder, and listening
