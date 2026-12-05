@@ -812,3 +812,41 @@ test('each view lays the list out its own way', () => {
   assert.equal(K.listOpenAtStart(K.viewLayout('desktop', 1440), false, null), false);
   assert.equal(K.listOpenAtStart(K.viewLayout('desktop', 800), true, null), false);
 });
+
+test('the phone list has a row per tab, in Rex\'s order, opening Rex\'s focused pane', () => {
+  const s = {id: 's', label: 'work', blocks: [
+    {id: 'a', label: 'vim', window: 'w1'}, {id: 'b', label: 'zsh', window: 'w1'}, {id: 'c', label: 'htop', window: 'w2'},
+  ], windows: [
+    {id: 'w1', label: 'code', active: true, focused: 'b', panes: [{b: 'a', t: true}, {b: 'x', t: false}, {b: 'b', t: true}]},
+    {id: 'w2', label: '', active: false, focused: 'gone', panes: [{b: 'c', t: true}]},
+    {id: 'w3', label: 'files', active: false, focused: 'x', panes: [{b: 'x', t: false}]},
+  ]};
+  assert.deepEqual(K.phoneTabs(s), [
+    {id: 'w1', label: 'code', blocks: ['a', 'b'], open: 'b', active: true},
+    {id: 'w2', label: 'htop', blocks: ['c'], open: 'c', active: false},
+  ]);
+  // a terminal the view missed still gets a row
+  const late = {...s, blocks: [...s.blocks, {id: 'd', label: 'new', window: 'w4'}]};
+  assert.equal(K.phoneTabs(late).at(-1).open, 'd');
+  // without the view, blocks are grouped by window in the tree's order
+  assert.deepEqual(K.phoneTabs({blocks: s.blocks}).map(t => [t.id, t.blocks, t.open, t.label]),
+    [['w1', ['a', 'b'], 'a', 'vim'], ['w2', ['c'], 'c', 'htop']]);
+  assert.deepEqual(K.phoneTabs({blocks: [{id: 'z', label: 'z'}]}).map(t => t.id), ['z']);
+  assert.deepEqual(K.phoneTabs({}), []);
+  assert.equal(K.tabOf(K.phoneTabs(s), 'a').id, 'w1');
+  assert.equal(K.tabOf(K.phoneTabs(s), 'q'), null);
+});
+
+test('tiles, the search and the host name', () => {
+  assert.equal(K.tileLetter('vim'), 'V');
+  assert.equal(K.tileLetter('  ~/code'), 'C');
+  assert.equal(K.tileLetter('Élan'), 'É');
+  assert.equal(K.tileLetter('---'), '•');
+  assert.equal(K.matchesFilter('', 'x'), true);
+  assert.equal(K.matchesFilter('Cod wo', 'code', 'work'), true);
+  assert.equal(K.matchesFilter('codework', 'code', 'work'), false);
+  assert.equal(K.hostLabel('linux-box.example.ts.net'), 'linux-box');
+  assert.equal(K.hostLabel('127.0.0.1'), '');
+  assert.equal(K.hostLabel('localhost'), '');
+  assert.equal(K.hostLabel('::1'), '');
+});

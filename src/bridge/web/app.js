@@ -974,6 +974,7 @@ function renderCrumb() {
 
 function renderTree() {
   const root = $('tree'); root.replaceChildren();
+  if (isPhone()) { renderPhoneTree(root); return; }
   for (const s of state.tree) {
     const box = el('div', 'session');
     const name = el('div', 'name');
@@ -1018,8 +1019,81 @@ function renderTree() {
   if (!state.tree.length) root.append(el('div', 'dim', 'No sessions yet.'));
 }
 
+// The phone's session list, in Rex for iOS's shape: per session a small grey name that folds it, with
+// new-terminal and session buttons; under it one row per tab (Rex window) in an inset card. A row opens
+// the tab's focused terminal (keys.js `phoneTabs`). The search keeps the tabs whose names match.
+function renderPhoneTree(root) {
+  const q = $('list-search').value.trim();
+  const folded = new Set(LS.get('folded', []));
+  let any = false;
+  for (const s of state.tree) {
+    const labels = new Map(s.blocks.map(b => [b.id, b.label]));
+    const tabs = K.phoneTabs(s).filter(t => K.matchesFilter(q, t.label, s.label, ...t.blocks.map(id => labels.get(id))));
+    if (q && !tabs.length) continue;
+    any = true;
+    const open = !!q || !folded.has(s.id);
+    const box = el('section', 'psession'), head = el('div', 'phead');
+    const fold = el('button', 'pfold', '');
+    fold.append(el('span', 'plabel', s.label), el('span', 'pchev', '›'));
+    fold.setAttribute('aria-expanded', String(open));
+    fold.setAttribute('aria-label', `${s.label}, ${tabs.length} ${tabs.length === 1 ? 'tab' : 'tabs'}`);
+    fold.onclick = () => {
+      const f = new Set(LS.get('folded', []));
+      if (f.has(s.id)) f.delete(s.id); else f.add(s.id);
+      LS.set('folded', [...f].filter(id => state.tree.some(x => x.id === id))); renderTree();
+    };
+    head.append(fold, el('span', 'spacer'));
+    head.append(iconButton('+', `New terminal in ${s.label}`, () => send({t: 'new_terminal', session: s.id})));
+    const more = iconButton('⋯', `Session ${s.label}`, () => openPop(more, pop => sessionMenu(pop, s)));
+    more.disabled = false; more.setAttribute('aria-haspopup', 'menu');
+    head.append(more);
+    box.append(head);
+    if (open) {
+      const card = el('div', 'pcard');
+      for (const t of tabs) {
+        const cur = !!state.current && state.current.session === s.id && t.blocks.includes(state.current.block);
+        const alerts = t.blocks.map(b => state.alerts.get(K.alertKey(s.id, b))).filter(Boolean);
+        const row = el('button', 'prow' + (alerts.length ? ' needs-input' : ''));
+        const tile = el('span', 'tile' + (t.blocks.length > 1 ? ' stack' : ''), K.tileLetter(labels.get(t.open)));
+        tile.setAttribute('aria-hidden', 'true');
+        const text = el('span', 'ptext');
+        text.append(el('span', 'pname', t.label));
+        const sub = t.blocks.length > 1 ? `${t.blocks.length} panes · ${t.blocks.map(id => labels.get(id)).join(' · ')}` : (labels.get(t.open) !== t.label ? labels.get(t.open) : '');
+        if (sub) text.append(el('span', 'psub', sub));
+        row.append(tile, text);
+        if (alerts.length) {
+          const dot = el('span', 'sdot ' + (alerts.some(a => a.kind === 'error') ? 'error' : 'blocked'));
+          dot.setAttribute('aria-hidden', 'true'); row.append(dot); row.title = alerts[0].body;
+        }
+        row.append(el('span', 'pchev', '›'));
+        if (cur) row.setAttribute('aria-current', 'true');
+        row.onclick = () => openBlock(s.id, t.open);
+        card.append(row);
+      }
+      box.append(card);
+    }
+    root.append(box);
+  }
+  if (!any) root.append(el('div', 'dim pempty', q ? 'Nothing matches.' : 'No sessions yet.'));
+}
+function sessionMenu(pop, s) {
+  item(pop, 'New terminal', () => { closePop(); send({t: 'new_terminal', session: s.id}); }).disabled = state.observe;
+  item(pop, 'Rename session…', async () => {
+    closePop();
+    const l = await ask({title: 'Rename session', label: 'Name', value: s.label, ok: 'Rename'});
+    if (l) send({t: 'rename_session', session: s.id, label: l});
+  }).disabled = state.observe;
+  const close = item(pop, 'Close session…', async () => {
+    closePop();
+    if (await confirmAction({title: 'Close session?', message: `"${s.label}" and every terminal in it will end, and the programs running in them.`, ok: 'Close session'}))
+      send({t: 'destroy_session', session: s.id});
+  });
+  close.disabled = state.observe; close.classList.add('danger');
+}
+
 function updateControls() {
   $('new-session').disabled = state.observe;
+  { const eye = $('list-eye'); eye.setAttribute('aria-pressed', String(state.observe)); eye.disabled = state.locked; eye.title = state.locked ? 'View only (locked by the server)' : 'View only'; }
   $('menu').setAttribute('aria-expanded', String($('list').classList.contains('open')));
   const fit = $('pop-fit'); if (fit) fit.disabled = !ready() || state.observe;
   const ro = $('pop-ro'); if (ro) { ro.setAttribute('aria-pressed', String(state.observe)); ro.disabled = state.locked; ro.textContent = state.locked ? 'View only (locked by the server)' : 'View only'; }
@@ -1042,7 +1116,8 @@ function openBlock(session, block, restoring, fromAlert) {
   // On a wide screen typing goes to the terminal at once (on a phone this would pop up the keyboard):
   // what is typed right after a switch reaches the terminal just opened, as the bridge keeps the order.
   if (focusOnOpen() && !restoring && !fromAlert) term.focus();
-  closeListIfNarrow(); closePop();
+  if (isPhone()) phoneToTerm(restoring); else closeListIfNarrow();
+  closePop();
   renderAll(); renderStatus();
 }
 // Reopen the terminal this device had open last, once the tree says it still exists.
@@ -1077,11 +1152,47 @@ function applyView(force) {
   views.now = next;
   // A different view (or a desktop window crossing the narrow width) sets the list up as that view
   // starts it; anything else leaves the list as the person left it.
-  if (force || !prev || prev.view !== next.view || prev.overlay !== next.overlay)
-    $('list').classList.toggle('open', K.listOpenAtStart(next, LS.get('list', null), LS.get('listTablet', null)));
+  const changed = force || !prev || prev.view !== next.view || prev.overlay !== next.overlay;
+  const menu = $('menu'), phone = next.view === 'phone';
+  menu.textContent = phone ? '‹' : '☰';
+  menu.setAttribute('aria-label', phone ? 'Back to sessions' : 'Sessions and terminals');
+  $('list-title').textContent = phone ? (K.hostLabel(location.hostname) || 'rweb') : 'Sessions';
+  if (!phone) delete root.dataset.screen;
+  if (changed) {
+    if (phone) phoneShow(state.current && prev && prev.view === 'phone' ? phoneScreen() : (state.current ? 'term' : 'list'));
+    else $('list').classList.toggle('open', K.listOpenAtStart(next, LS.get('list', null), LS.get('listTablet', null)));
+    if (!prev || prev.view === 'phone' || phone) renderTree();
+  }
   updateControls(); requestAnimationFrame(layout);
 }
 function focusOnOpen() { return views.now.view === 'desktop' && !views.now.overlay; }
+function isPhone() { return !!views.now && views.now.view === 'phone'; }
+
+// ---- the phone's two screens: the session list, and a terminal pushed over it ----
+// Going to a terminal adds a history entry, so the browser's back (the phone's back gesture) returns to
+// the list, and forward goes back to the terminal, which stays open behind the list.
+function phoneShow(screen) {
+  document.documentElement.dataset.screen = screen;
+  $('list').classList.toggle('open', screen === 'list');
+  if (screen === 'list') { closePop(); try { term.blur(); } catch {} renderTree(); }
+  updateControls(); requestAnimationFrame(layout);
+}
+function phoneScreen() { return document.documentElement.dataset.screen || 'list'; }
+function phoneToTerm(restoring) {
+  if (phoneScreen() === 'term') return;
+  // Reopened at load: the list goes under it in the history, as if it had been picked from there.
+  if (restoring && !(history.state && history.state.rweb)) history.replaceState({rweb: 'list'}, '');
+  history.pushState({rweb: 'term'}, '');
+  phoneShow('term');
+}
+function phoneBack() {
+  if (history.state && history.state.rweb === 'term') history.back();
+  else { history.replaceState({rweb: 'list'}, ''); phoneShow('list'); }
+}
+addEventListener('popstate', e => {
+  if (!isPhone()) return;
+  phoneShow(e.state && e.state.rweb === 'term' && state.current ? 'term' : 'list');
+});
 function setViewSetting(v) {
   views.setting = K.normalizeViewSetting(v); LS.set('view', views.setting);
   if (viewParam) {                                       // a ?view= would override it on reload
@@ -1095,6 +1206,7 @@ COARSE.addEventListener('change', () => applyView(false));
 
 // ---- list drawer ----
 function setList(open) {
+  if (isPhone()) { if (open) phoneBack(); else if (state.current) phoneToTerm(false); return; }
   $('list').classList.toggle('open', open);
   const v = views.now;
   if (v.view === 'tablet') LS.set('listTablet', open); else if (!v.overlay) LS.set('list', open);
@@ -1107,7 +1219,6 @@ $('new-session').onclick = async () => {
   const l = await ask({title: 'New session', label: 'Name (optional)', value: '', ok: 'Create', optional: true});
   if (l !== null) send({t: 'new_session', ...(l ? {label: l} : {})});
 };
-applyView(true);
 
 // ---- popovers: the ... menu and the terminal switcher ----
 let popFor = null;
@@ -1126,8 +1237,10 @@ function openPop(anchor, build) {
   if (sheet) { const c = el('button', 'sheet-cancel', 'Cancel'); c.onclick = closePop; pop.append(c); }
   pop.hidden = false;
   if (!sheet) {
-    const r = anchor.getBoundingClientRect();
-    pop.style.top = Math.round(r.bottom + 4) + 'px';
+    const r = anchor.getBoundingClientRect(), h = pop.offsetHeight;
+    // Below the button, or above it when it sits low (the phone list's bottom bar).
+    const below = r.bottom + 4 + h <= innerHeight || r.top < innerHeight / 2;
+    pop.style.top = Math.round(below ? r.bottom + 4 : Math.max(6, r.top - 4 - h)) + 'px';
     pop.style.left = Math.max(6, Math.min(innerWidth - pop.offsetWidth - 6, r.right - pop.offsetWidth)) + 'px';
   }
   anchor.setAttribute('aria-expanded', 'true'); popFor = anchor;
@@ -1136,6 +1249,8 @@ function openPop(anchor, build) {
 document.addEventListener('pointerdown', e => { if (popFor && !$('pop').contains(e.target) && !popFor.contains(e.target)) closePop(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && popFor) { const a = popFor; closePop(); a.focus(); } });
 function item(pop, text, on, id) { const b = el('button', '', text); b.setAttribute('role', 'menuitem'); if (id) b.id = id; b.onclick = () => { on(b); }; pop.append(b); return b; }
+// The view is set up once the popovers it may close exist.
+applyView(true);
 
 // A newer rweb: a dot on the ⋯ button, said in its label too; the menu has the item.
 function renderUpdate() {
@@ -1143,7 +1258,11 @@ function renderUpdate() {
   more.classList.toggle('has-update', !!state.update);
   more.setAttribute('aria-label', state.update ? `More (rweb ${state.update} is available)` : 'More');
 }
-$('more').onclick = () => openPop($('more'), pop => {
+$('more').onclick = () => openPop($('more'), buildMore);
+$('list-settings').onclick = () => openPop($('list-settings'), buildMore);
+$('list-eye').onclick = () => { if (!state.locked) send({t: 'observe', on: !state.observe}); };
+$('list-search').oninput = () => renderTree();
+function buildMore(pop) {
   item(pop, 'Copy text…', () => { closePop(); requestCopy(); }, 'pop-copy').disabled = !ready();
   const clip = item(pop, 'Text copied in the terminal…', () => { closePop(); copyPendingView = holdView(); try { term.blur(); } catch {} send({t: 'clip'}); }, 'pop-clip');
   clip.disabled = !ready(); clip.title = 'Shows the last text a program such as vim or tmux copied inside the terminal, so you can copy it to your phone';
@@ -1219,7 +1338,7 @@ $('more').onclick = () => openPop($('more'), pop => {
   { const about = item(pop, 'About rweb', () => { closePop(); window.open($('crumb-home').href, '_blank', 'noopener,noreferrer'); }, 'pop-about');
     if (state.version) about.append(el('small', 'hint', `Version ${state.version}`)); }
   updateControls();
-});
+}
 $('tab-menu').onclick = () => openPop($('tab-menu'), pop => {
   const info = currentInfo(); if (!info) return; const {s, b} = info;
   item(pop, 'Rename terminal…', async () => { closePop(); const l = await ask({title: 'Rename terminal', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;

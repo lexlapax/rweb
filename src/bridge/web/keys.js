@@ -744,7 +744,54 @@
     return savedDesktop !== false;
   }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart};
+  // ---- the phone's session list: one row per tab (Rex window), as Rex for iOS shows it ----
+  // From a tree session: its tabs in Rex's order, each with its terminals in layout order (keys.js
+  // callers get `blocks` as ids), the terminal to open (Rex's focused pane in that window when it is a
+  // terminal the tree lists, else the first), and its name (the window's label, else that terminal's).
+  // Without `windows` (a Rex that would not say), the blocks are grouped by their `window`.
+  function phoneTabs(s) {
+    const blocks = (s && Array.isArray(s.blocks)) ? s.blocks : [];
+    const byId = new Map(blocks.map(b => [b.id, b]));
+    const tabs = [];
+    if (Array.isArray(s.windows)) {
+      for (const w of s.windows) {
+        const ids = (w.panes || []).filter(p => p.t !== false && byId.has(p.b)).map(p => p.b);
+        if (!ids.length) continue;
+        const open = ids.includes(w.focused) ? w.focused : ids[0];
+        tabs.push({id: w.id, label: String(w.label || '') || byId.get(open).label, blocks: ids, open, active: !!w.active});
+      }
+      // A terminal the view does not place (a race between the two reads) still gets a row.
+      const placed = new Set(tabs.flatMap(t => t.blocks));
+      for (const b of blocks) if (!placed.has(b.id)) tabs.push({id: b.window || b.id, label: b.label, blocks: [b.id], open: b.id, active: false});
+      return tabs;
+    }
+    const groups = new Map();
+    for (const b of blocks) {
+      const k = b.window || b.id;
+      if (!groups.has(k)) { const t = {id: k, label: b.label, blocks: [], open: b.id, active: false}; groups.set(k, t); tabs.push(t); }
+      groups.get(k).blocks.push(b.id);
+    }
+    return tabs;
+  }
+  // The tab a terminal belongs to, or null.
+  function tabOf(tabs, block) { return tabs.find(t => t.blocks.includes(block)) || null; }
+  // A tile's letter: the first letter or digit of a name, upper case, else a dot.
+  function tileLetter(name) { const m = String(name || '').match(/[\p{L}\p{N}]/u); return m ? m[0].toUpperCase() : '•'; }
+  // The list's search: every word must appear in the tab's or the session's name, case ignored.
+  function matchesFilter(query, ...names) {
+    const words = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    const hay = names.map(n => String(n || '').toLowerCase()).join('\n');
+    return words.every(w => hay.includes(w));
+  }
+  // The name the list's header gives the machine: the first label of a DNS name, nothing for an
+  // address or localhost (the page then says rweb).
+  function hostLabel(hostname) {
+    const h = String(hostname || '');
+    if (!h || h === 'localhost' || /^[\d.]+$/.test(h) || h.includes(':') || h.startsWith('[')) return '';
+    return h.split('.')[0];
+  }
+
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

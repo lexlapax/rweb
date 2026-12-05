@@ -17,10 +17,15 @@
 <main id="shell">
   <nav id="list" aria-label="Sessions and terminals" class="open">
     <div id="list-head">
-      <div id="list-brand"><img id="list-logo" src="icons/favicon.svg" alt="" width="18" height="18"><span>Sessions</span></div>
+      <div id="list-brand"><img id="list-logo" src="icons/favicon.svg" alt="" width="18" height="18"><span id="list-title">Sessions</span></div>
       <button id="new-session" title="New session" aria-label="New session">+</button>
     </div>
     <div id="tree"></div>
+    <div id="list-foot">
+      <button id="list-settings" class="fab" aria-label="Settings" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><circle cx="15" cy="7" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="9" cy="17" r="2.2" fill="none" stroke="currentColor" stroke-width="1.8"/></svg></button>
+      <input id="list-search" type="search" placeholder="Search" aria-label="Search sessions and tabs" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+      <button id="list-eye" class="fab" aria-label="View only" aria-pressed="false"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="currentColor"/></svg></button>
+    </div>
   </nav>
   <div id="scrim"></div>
   <div id="workspace">

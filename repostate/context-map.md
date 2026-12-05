@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V1 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V2 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -85,12 +85,22 @@ iPhone simulator; the iPad simulator (none on this Mac) and the Android emulator
 V2. Details in docs/split-layout.md "V1". Test session `rweb-test-v1` (ours: two windows, one split) is
 kept open for V2 to S6; close it at the end.
 
-**Next.** V2 (the phone's session list and push/back) in worktree `wt/split-s0`, then V3, V4, S4, S6, S7,
-as the plan's steps say.
+**Done: V2** (2026-12-05): the phone's session list screen in Rex for iOS's shape (a row per tab, inset
+cards, fold, search, View only) and the terminal pushed over it with browser history. Checked in the
+built-in browser; the iPhone simulator draws it; simulator taps, the back gesture and Android go with V3
+(the simulator integration wants `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, the
+owner's to run). Details in docs/split-layout.md "V2".
+
+**Next.** V3 (the phone's terminal chrome) in worktree `wt/split-s0`, then V4, S4, S6, S7, as the plan's
+steps say.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: V2
+The phone's session list and push/back. Checks: `zig build web-test`, `zig build test`, `zig fmt --check
+src build.zig tools`, `repostate verify`; browser and simulator runs in docs/split-layout.md "V2".
 
 ## 2026-12-05: V1
 Phone, tablet and desktop views in the page. Checks: `zig build web-test`, `zig build test` (Debug, no

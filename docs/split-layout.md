@@ -289,6 +289,32 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### V2 (2026-12-05)
+
+On a phone the drawer is gone: the page has two screens, the session list and a terminal pushed over it
+(`data-screen` on the root). The list is Rex for iOS's shape drawn with rweb's own controls: the machine's
+name as the title (the first label of the page's host name, else `rweb`) with `+` for a new session; per
+session a small grey name that folds it (kept in `rweb.folded`), `+` for a new terminal and `⋯` (New
+terminal, Rename session, Close session in red); under it one row per tab (Rex window, keys.js
+`phoneTabs`) in an inset rounded card: a tile with the first letter of the terminal it opens (stacked when
+the tab has several panes), the tab's name, the panes' names under it, an alert dot, a chevron. A row opens
+the tab's focused terminal (Rex's `focused_block_id` in that window); no focus is moved. Without `windows`
+in the tree the blocks are grouped by their window. Bottom bar: settings (the `⋯` menu for now, opening
+upwards; V3 makes it a sheet), a search field that keeps the tabs whose tab, terminal or session names
+match every word, and the eye, which is View only. Opening a terminal pushes a history entry, so the
+header's back button (`‹` in place of `☰`), the browser's back and the phone's back gesture all return to
+the list, and forward returns to the terminal, which stays open behind the list; a terminal reopened at
+load gets the list under it in the history. Tablet and desktop keep the old list.
+
+Checks: web tests for `phoneTabs` (order, focused pane, a non-terminal pane, a terminal the view missed,
+no view), `tabOf`, `tileLetter`, `matchesFilter`, `hostLabel`; in the built-in browser at 375 × 812 with
+touch, against `rweb-test-v1` and `rweb-test-ios`: reload restores the terminal on the terminal screen;
+back button → list; a row → that tab's terminal; `history.back()` → list; `history.forward()` → terminal;
+the search; the settings menu opens upwards and closes; desktop still draws the old list. The iPhone
+simulator's Safari draws the list. Not observed: taps and the back gesture in the simulator (it runs
+without its window here, and the simulator integration needs Xcode selected with `xcode-select`), the
+Android emulator, and typing after a back and forward on a real keyboard; those are run with V3.
+
 ### V1 (2026-12-05)
 
 The page picks its view as above and marks the root element: `data-view` (`phone`, `tablet`,
@@ -371,7 +397,7 @@ Decisions:
 | **S0** ✓ (2026-12-05, results above) | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
 | **S1** ✓ (2026-12-05) | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
 | **V1** ✓ (2026-12-05, built; iPad simulator and Android checks run with V2) | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
-| **V2** | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
+| **V2** ✓ (2026-12-05, built; simulator taps and Android with V3) | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
 | **V3** | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
 | **V4** | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
 | **S4** | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
