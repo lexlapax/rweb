@@ -284,6 +284,31 @@ pub const Api = struct {
         return a.callVoid("session.focus_window", .{ .session_id = sid, .window_id = wid });
     }
 
+    /// Split a block and start a shell after it: on its right, or below it. Focus goes to the new block
+    /// (what Rex for iOS's `+` does).
+    pub fn newSplit(a: *Api, sid: []const u8, anchor: []const u8, below: bool) Error!void {
+        return a.callVoid("session.new_split", .{
+            .session_id = sid,
+            .anchor_id = anchor,
+            .direction = if (below) "vertical" else "horizontal",
+            .side = "after",
+            .layout = .{ .block = .{ .flavor = shell_flavor } },
+            .focus = true,
+        });
+    }
+
+    /// Move the border between two blocks: `before` is left of it (above it when `vertical`), and the
+    /// before side gets `ratio` of the split.
+    pub fn resizePane(a: *Api, sid: []const u8, before: []const u8, after: []const u8, vertical: bool, ratio: f64) Error!void {
+        return a.callVoid("session.resize_pane", .{
+            .session_id = sid,
+            .direction = if (vertical) "vertical" else "horizontal",
+            .before_block_id = before,
+            .after_block_id = after,
+            .ratio = ratio,
+        });
+    }
+
     // ---- terminal ----
 
     /// Ask for a size. It applies at once if the caller owns the block or nobody does.
@@ -614,6 +639,30 @@ test "live: every typed call on a throwaway session, and what ownership does (ne
         try testing.expect(tt.value.len > 0);
     }
     try testing.expectError(error.RexError, api.focusWindow(sid, "window:00000000-0000-0000-0000-000000000000"));
+    // Split the first window's pane to the right (focus moves to the new pane), move the border, and
+    // close the new pane again.
+    try api.newSplit(sid, made.value.block_id, false);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        const w = for (v.value.windows) |w| {
+            if (std.mem.eql(u8, w.window_id, made.value.window_id)) break w;
+        } else return error.TestUnexpectedResult;
+        try testing.expectEqual(@as(usize, 2), w.panes.len);
+        try testing.expectEqualStrings(made.value.block_id, w.panes[0].block_id);
+        const new_id = w.panes[1].block_id;
+        try testing.expectEqualStrings(new_id, w.focused.?);
+        try testing.expect(w.panes[1].rect[0] > 0.4);
+        try api.resizePane(sid, made.value.block_id, new_id, false, 0.7);
+        try testing.expectError(error.RexError, api.resizePane(sid, made.value.block_id, new_id, true, 0.7));
+        var v2 = try api.view(sid);
+        defer v2.deinit();
+        const w2 = for (v2.value.windows) |x| {
+            if (std.mem.eql(u8, x.window_id, made.value.window_id)) break x;
+        } else return error.TestUnexpectedResult;
+        try testing.expect(@abs(w2.panes[0].rect[2] - 0.7) < 0.02);
+        try api.closeBlock(sid, new_id);
+    }
     try api.closeBlock(sid, second.value.block_id);
     {
         var bl = try api.blocks(sid);

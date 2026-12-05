@@ -145,8 +145,9 @@ pub const Fake = struct {
     /// The payload `session.view` answers with, as JSON, for every session (null: one window holding
     /// the session's one block). Set under `mu`; owned by the test.
     view_payload: ?[]const u8 = null,
-    /// The last `session.focus_block` or `session.focus_window` it was asked for, as
-    /// `block <id>` or `window <id>` (read with `lastFocus`).
+    /// The last `session.focus_block`, `session.focus_window`, `session.new_split` or
+    /// `session.resize_pane` it was asked for, as `block <id>`, `window <id>`, `split <anchor> <dir>` or
+    /// `resize <before> <after> <dir> <ratio>` (read with `lastFocus`).
     last_focus_buf: [256]u8 = undefined,
     last_focus_len: usize = 0,
     /// What `com.superlogical.terminal.format` answers as the plain text of any terminal (owned by the
@@ -955,6 +956,31 @@ pub const Fake = struct {
             const rec = std.fmt.bufPrint(&f.last_focus_buf, "{s} {s}", .{ if (is_block) "block" else "window", target }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
             f.last_focus_len = rec.len;
             return f.respond(c, id, .{ .revision = 3 });
+        } else if (std.mem.eql(u8, method, "session.new_split") or std.mem.eql(u8, method, "session.resize_pane")) {
+            // Checked as Rex checks them and recorded (read with `lastFocus`); the layout is not changed.
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const dir = strField(p, "direction") orelse return f.respondError(c, id, "bad_request", 400, "direction required");
+            if (!std.mem.eql(u8, dir, "horizontal") and !std.mem.eql(u8, dir, "vertical")) return f.respondError(c, id, "bad_request", 400, "bad direction");
+            const rec = if (std.mem.eql(u8, method, "session.new_split")) blk: {
+                const anchor = strField(p, "anchor_id") orelse return f.respondError(c, id, "bad_request", 400, "anchor_id required");
+                if (!std.mem.eql(u8, anchor, s.block.id)) return f.respondError(c, id, "not_found", 404, "not in a window");
+                break :blk std.fmt.bufPrint(&f.last_focus_buf, "split {s} {s}", .{ anchor, dir });
+            } else blk: {
+                const before = strField(p, "before_block_id") orelse return f.respondError(c, id, "bad_request", 400, "before_block_id required");
+                const after = strField(p, "after_block_id") orelse return f.respondError(c, id, "bad_request", 400, "after_block_id required");
+                const rv = p.get("ratio") orelse return f.respondError(c, id, "bad_request", 400, "ratio required");
+                const ratio: f64 = switch (rv) {
+                    .float => |x| x,
+                    .integer => |i| @floatFromInt(i),
+                    else => return f.respondError(c, id, "bad_request", 400, "bad ratio"),
+                };
+                if (!(ratio > 0 and ratio < 1)) return f.respondError(c, id, "bad_request", 400, "bad ratio");
+                if (!std.mem.eql(u8, before, s.block.id)) return f.respondError(c, id, "not_found", 404, "not in a window");
+                break :blk std.fmt.bufPrint(&f.last_focus_buf, "resize {s} {s} {s} {d:.2}", .{ before, after, dir, ratio });
+            };
+            f.last_focus_len = (rec catch return f.respondError(c, id, "bad_request", 400, "id too long")).len;
+            return f.respond(c, id, .{ .revision = 4 });
         } else if (std.mem.eql(u8, method, "session.set_label")) {
             const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
             const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");

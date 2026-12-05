@@ -765,7 +765,7 @@ setInterval(() => {
 
 function handleMessage(m) {
   switch (m.t) {
-    case 'mode': state.tokenMode = K.tokenModeFrom(state.tokenMode, m); setDebug(K.debugOn(dbgAsked, m)); state.canDownload = !!m.download; state.canUpload = !!m.upload; state.observe = m.observe; state.locked = m.locked; state.rexUp = m.rex_up; state.update = K.updateVersion(m); state.version = K.pageVersion(m); renderUpdate(); updateControls(); renderStatus(); break;
+    case 'mode': state.tokenMode = K.tokenModeFrom(state.tokenMode, m); setDebug(K.debugOn(dbgAsked, m)); state.canDownload = !!m.download; state.canUpload = !!m.upload; state.observe = m.observe; state.locked = m.locked; state.rexUp = m.rex_up; state.update = K.updateVersion(m); state.version = K.pageVersion(m); renderUpdate(); updateControls(); renderStatus(); renderSplit(); break;
     case 'rex': state.rexUp = m.up; if (!m.up) clearAllAlerts(); renderStatus(); if (m.up) retryOpenNow(); break;
     case 'tree': {
       state.tree = m.sessions; pruneAlerts(); renderAll(); maybeRestore();
@@ -775,7 +775,13 @@ function handleMessage(m) {
           state.pendingNew = null;
         } else {
           const s = state.tree.find(x => x.id === pn.session);
-          if (s && s.blocks.length > pn.count) { state.pendingNew = null; openBlock(s.id, s.blocks[s.blocks.length - 1].id); }
+          if (s && s.blocks.length > pn.count) {
+            state.pendingNew = null;
+            // A split: the pane Rex focused, which is the new one; otherwise the last terminal.
+            const w = pn.anchor ? K.windowOf(s, pn.anchor) : null;
+            const fresh = w && w.focused && w.focused !== pn.anchor && s.blocks.some(b => b.id === w.focused) ? w.focused : s.blocks[s.blocks.length - 1].id;
+            openBlock(s.id, fresh);
+          }
         }
       }
       break;
@@ -1155,11 +1161,18 @@ function renderPhoneChrome() {
   });
   $('pill-add').disabled = state.observe;
 }
-$('pill-add').onclick = () => {
+// `+` splits the pane on screen and starts a shell on its right, as Rex for iOS's does.
+$('pill-add').onclick = () => splitPane(false);
+function splitPane(below) {
+  const info = currentInfo(); if (!info || state.observe) return;
+  state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now(), anchor: info.b.id};
+  send({t: 'split', session: info.s.id, block: info.b.id, below: !!below});
+}
+function newTab() {
   const info = currentInfo(); if (!info || state.observe) return;
   state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now()};
   send({t: 'new_terminal', session: info.s.id});
-};
+}
 
 // The switcher: the session's tabs in a two-column grid, the current one outlined; under it the
 // session's name and a dot per session. Choosing a dot (or swiping the grid) shows that session's tabs.
@@ -1246,7 +1259,9 @@ function phoneMore(pop) {
     item(pop, 'Close pane…', async () => { closePop(); if (await confirmAction({title: 'Close this pane?', message: `The program running in "${b.label}" will end.`, ok: 'Close pane'})) send({t: 'close_block', session: s.id, block: b.id}); }).disabled = state.observe;
     item(pop, 'Rename pane…', async () => { closePop(); const l = await ask({title: 'Rename pane', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;
     rule();
-    item(pop, 'New tab', () => { closePop(); $('pill-add').onclick(); }).disabled = state.observe;
+    item(pop, 'Split right', () => { closePop(); splitPane(false); }).disabled = state.observe;
+    item(pop, 'Split below', () => { closePop(); splitPane(true); }).disabled = state.observe;
+    item(pop, 'New tab', () => { closePop(); newTab(); }).disabled = state.observe;
     rule();
   }
   buildActions(pop);
@@ -1405,11 +1420,23 @@ function renderSplit() {
         v.body = box.body; place(v.host, box.body, z); fitPaneView(v);
       }
     }
+    // The tiled layer's borders, to drag (S6). Not in observe mode.
+    if (!state.observe) for (const sp of w.splits || []) {
+      const sides = K.splitSides(sp, tiled); if (!sides) continue;
+      const key = 'border:' + sp.id;
+      keep.add(key);
+      const bd = splitPart(stage, 'pborder', key, () => el('div', 'pborder'));
+      bd.classList.toggle('v', !!sp.v);
+      bd.setAttribute('role', 'separator'); bd.setAttribute('aria-orientation', sp.v ? 'horizontal' : 'vertical');
+      bd.title = 'Drag to move the border';
+      bd._sp = sp; bd._sides = sides; bd._sid = sid;
+      if (!bd.dataset.dragging) place(bd, K.borderBox(sp, W, H), 5);
+    }
   } else {
     split.body = null;
     $('term').classList.remove('in-split'); for (const k of ['left', 'top', 'width', 'height', 'z-index']) $('term').style.removeProperty(k);
   }
-  for (const n of [...stage.querySelectorAll('.phdr, .pholder')]) if (!keep.has(n.dataset.b)) n.remove();
+  for (const n of [...stage.querySelectorAll('.phdr, .pholder, .pborder')]) if (!keep.has(n.dataset.b)) n.remove();
   for (const [bid, v] of split.views) if (!keep.has(bid) || bid === (sw && sw.info.b.id) || (sw && v.sid !== sw.info.s.id)) closePaneView(v);
 }
 function splitPart(stage, cls, bid, make) {
@@ -1483,6 +1510,31 @@ function closePaneView(v) {
 }
 setInterval(() => { for (const v of split.views.values()) if (v.ws && v.ws.readyState === 1) v.ws.send('{"t":"ping"}'); }, 3000);
 $('tab-split').onclick = () => splitEnlarge(null);
+// Dragging a border: the handle follows the pointer and the ratio goes to Rex on release
+// (`resize_split`, `session.resize_pane`); the next tree draws the panes at their new rects.
+$('stage').addEventListener('pointerdown', e => {
+  const bd = e.target.closest && e.target.closest('.pborder'); if (!bd || state.observe) return;
+  e.preventDefault();
+  const sp = bd._sp, stage = $('stage'), rect = stage.getBoundingClientRect();
+  const W = stage.clientWidth, H = stage.clientHeight, id = e.pointerId;
+  try { bd.setPointerCapture(id); } catch {}
+  bd.dataset.dragging = '1';
+  let ratio = sp.ratio;
+  const move = ev => {
+    if (ev.pointerId !== id) return;
+    const pos = sp.v ? ev.clientY - rect.top : ev.clientX - rect.left;
+    ratio = K.dragRatio(sp, pos, W, H);
+    place(bd, K.borderBox({...sp, ratio}, W, H), 5);
+  };
+  const end = ev => {
+    if (ev.pointerId !== id) return;
+    bd.removeEventListener('pointermove', move); bd.removeEventListener('pointerup', end); bd.removeEventListener('pointercancel', end);
+    delete bd.dataset.dragging;
+    if (ev.type === 'pointerup' && Math.abs(ratio - sp.ratio) >= 0.005) send({t: 'resize_split', session: bd._sid, before: bd._sides.before, after: bd._sides.after, v: !!sp.v, ratio});
+    else place(bd, K.borderBox(sp, W, H), 5);
+  };
+  bd.addEventListener('pointermove', move); bd.addEventListener('pointerup', end); bd.addEventListener('pointercancel', end);
+});
 
 // ---- the three views: phone, tablet and desktop (keys.js `viewMode`, docs/split-layout.md) ----
 // The View item in the ⋯ menu chooses, remembered on this device; `?view=phone|tablet|desktop|auto`
@@ -1712,6 +1764,8 @@ function buildSettings(pop) {
 }
 $('tab-menu').onclick = () => openPop($('tab-menu'), pop => {
   const info = currentInfo(); if (!info) return; const {s, b} = info;
+  item(pop, 'Split right', () => { closePop(); splitPane(false); }).disabled = state.observe;
+  item(pop, 'Split below', () => { closePop(); splitPane(true); }).disabled = state.observe;
   if (split.live) item(pop, 'Enlarge this pane', () => { closePop(); splitEnlarge(b.id); });
   else if (split.enlarged) item(pop, 'Show the split', () => { closePop(); splitEnlarge(null); });
   item(pop, 'Rename terminal…', async () => { closePop(); const l = await ask({title: 'Rename terminal', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;

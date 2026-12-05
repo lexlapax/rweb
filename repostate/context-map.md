@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S4 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S6 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -110,11 +110,21 @@ bridge limits to `open`, `close_view`, `redraw`, `ping`). Caps: 64 WebSockets, 1
 in docs/split-layout.md "S4". The test session's three panes were resized by the test with
 `rex block call … resize` (ours only).
 
-**Next.** S6 (split and resize from the browser) in worktree `wt/split-s0`, then S7.
+**Done: S6** (2026-12-05): `split` and `resize_split` browser messages (`session.new_split`,
+`session.resize_pane`), the phone's `+` splits right, `Split right` / `Split below` in the menus, border
+handles in a live split. Open for the owner: whether rweb should resize terminals after a split or a drag.
+Details in docs/split-layout.md "S6".
+
+**Next.** S7 (security review of the new surface, docs, user guide, README) in worktree `wt/split-s0`.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: S6
+Splitting and moving borders from the browser. Checks: `zig build test` (exit 0), `zig build rex-test`
+live (144 of 147, 3 skipped), `zig build web-test` (64 pass), 200,000 protocol fuzz runs, `zig fmt
+--check src build.zig tools`, `repostate verify`; live in the built-in browser.
 
 ## 2026-12-05: S4
 The live split and pane sockets. Checks: `zig build test` (exit 0), `zig build web-test` (63 pass),

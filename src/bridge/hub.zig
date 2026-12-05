@@ -916,7 +916,7 @@ pub const Hub = struct {
         return switch (tag) {
             // A peek is two quick Rex reads; the page asks for each card at most every few seconds.
             .info, .clip, .tree, .peek => .read,
-            .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => .work,
+            .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .split, .resize_split => .work,
             // Typing and pastes are bounded by the connection's message rate and the input limits;
             // `observe` only narrows what the viewer may do.
             .close_view, .in, .key, .paste, .observe, .pane, .ping, .dbg => .free,
@@ -928,7 +928,7 @@ pub const Hub = struct {
     fn underMirrorLock(tag: MsgTag) bool {
         return switch (tag) {
             .redraw, .more_history, .text => true,
-            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .pane, .ping, .dbg => false,
+            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .pane, .ping, .dbg => false,
         };
     }
 
@@ -937,7 +937,7 @@ pub const Hub = struct {
     fn paneAllows(tag: MsgTag) bool {
         return switch (tag) {
             .open, .close_view, .redraw, .pane, .ping => true,
-            .tree, .in, .key, .paste, .fit, .more_history, .text, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .dbg => false,
+            .tree, .in, .key, .paste, .fit, .more_history, .text, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .dbg => false,
         };
     }
 
@@ -1062,7 +1062,7 @@ pub const Hub = struct {
                 h.pushModeLocked(v);
             },
             .in, .key, .paste, .fit => h.input(v, msg),
-            .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => h.manage(v, msg),
+            .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .split, .resize_split => h.manage(v, msg),
         }
     }
 
@@ -1333,6 +1333,8 @@ pub const Hub = struct {
                 .close_block => |r| api.closeBlock(r.session, r.block),
                 .focus_block => |r| api.focusBlock(r.session, r.block),
                 .focus_window => |r| api.focusWindow(r.session, r.window),
+                .split => |r| api.newSplit(r.session, r.block, r.below),
+                .resize_split => |r| api.resizePane(r.session, r.before, r.after, r.vertical, r.ratio),
                 .destroy_session => |sid| r: {
                     // destroy needs an attachment
                     api.attach(sid) catch |e| break :r e;
@@ -2618,6 +2620,34 @@ test "hub: peek answers with the end of a terminal's text, read in two calls whe
     (try waitFrame(v, isError)).?.deinit(testing.allocator);
 }
 
+test "hub: splitting a pane and moving a border reach Rex, and not in observe mode" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    const v = try hs.openViewer();
+    defer hs.hub.removeViewer(v);
+    (try waitFrame(v, isRedraw)).?.deinit(testing.allocator);
+    const at = hs.at();
+    var buf: [256]u8 = undefined;
+    hs.hub.handle(v, .{ .split = .{ .session = at.session, .block = at.block, .below = true } });
+    const want_split = try std.fmt.allocPrint(testing.allocator, "split {s} vertical", .{at.block});
+    defer testing.allocator.free(want_split);
+    try testing.expectEqualStrings(want_split, hs.f.lastFocus(&buf));
+    hs.hub.handle(v, .{ .resize_split = .{ .session = at.session, .before = at.block, .after = "block:other", .vertical = false, .ratio = 0.65 } });
+    const want_resize = try std.fmt.allocPrint(testing.allocator, "resize {s} block:other horizontal 0.65", .{at.block});
+    defer testing.allocator.free(want_resize);
+    try testing.expectEqualStrings(want_resize, hs.f.lastFocus(&buf));
+    // Rex's refusal is told to the page.
+    hs.hub.handle(v, .{ .split = .{ .session = at.session, .block = "block:none" } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    // In observe mode neither reaches Rex.
+    hs.hub.handle(v, .{ .observe = true });
+    hs.hub.handle(v, .{ .split = .{ .session = at.session, .block = at.block } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    hs.hub.handle(v, .{ .resize_split = .{ .session = at.session, .before = at.block, .after = "block:x", .vertical = true, .ratio = 0.3 } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    try testing.expectEqualStrings(want_resize, hs.f.lastFocus(&buf));
+}
+
 test "hub: a pane socket shows its terminal and takes nothing else" {
     const hs = try Harness.init(.{});
     defer hs.deinit();
@@ -3656,6 +3686,8 @@ fn oneOfEach(sid: []const u8, bid: []const u8) [@typeInfo(protocol.Msg).@"union"
         .{ .peek = .{ .session = sid, .block = bid } },
         .{ .focus_block = .{ .session = sid, .block = bid } },
         .{ .focus_window = .{ .session = sid, .window = "window:none" } },
+        .{ .split = .{ .session = sid, .block = bid } },
+        .{ .resize_split = .{ .session = sid, .before = bid, .after = "block:none", .vertical = false, .ratio = 0.6 } },
         .ping,
         .dbg,
         .close_view,

@@ -946,3 +946,20 @@ test('focus moves to the pane that lies in the direction asked', () => {
   assert.equal(K.rexZoom({tiled_zoomed: 'C'}), 'C');
   assert.equal(K.rexZoom({}), null);
 });
+
+// ---- S6: moving a border ----
+test('a border names a pane on each side, and a drag gives a ratio inside the split', () => {
+  const tiled = K.splitPanes(W2).tiled;   // A left; B over C on the right
+  const outer = {id: 'split:h', v: false, ratio: 0.5, r: [0, 0, 1, 1]};
+  const inner = {id: 'split:v', v: true, ratio: 0.5, r: [0.5, 0, 0.5, 1]};
+  assert.deepEqual(K.splitSides(outer, tiled), {before: 'A', after: 'B'});
+  assert.deepEqual(K.splitSides(inner, tiled), {before: 'B', after: 'C'});
+  assert.equal(K.splitSides({v: false, ratio: 0.5, r: [0, 0, 0.1, 0.1]}, tiled), null);
+  assert.deepEqual(K.borderBox(outer, 1000, 600), {x: 496, y: 0, w: 8, h: 600});
+  assert.deepEqual(K.borderBox(inner, 1000, 600), {x: 500, y: 296, w: 500, h: 8});
+  assert.equal(K.dragRatio(outer, 700, 1000, 600), 0.7);
+  assert.equal(K.dragRatio(inner, 150, 1000, 600), 0.25);   // a top-and-bottom split: y 150 of 600
+  assert.equal(K.dragRatio(outer, 5, 1000, 600), 0.05);
+  assert.equal(K.dragRatio(outer, 999, 1000, 600), 0.95);
+  assert.equal(K.dragRatio({v: false, ratio: 0.5, r: [0, 0, 0, 1]}, 10, 1000, 600), 0.5);
+});

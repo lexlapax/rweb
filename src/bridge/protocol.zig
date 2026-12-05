@@ -29,6 +29,12 @@
 //!   focus_block {session, block} / focus_window {session, window}
 //!                                 move Rex's focus as Rex for iOS does when a pane or a tab is picked
 //!                                 on the phone (`session.focus_block`, `session.focus_window`)
+//!   split {session, block, below?}
+//!                                 split a pane and start a shell right of it (or below), as Rex for
+//!                                 iOS's `+` does (`session.new_split`, focus on the new pane)
+//!   resize_split {session, before, after, v, ratio}
+//!                                 move the border between two panes (`session.resize_pane`); `v`: a
+//!                                 border between top and bottom; `ratio` in [0.05, 0.95]
 //!   pane                          make this connection a pane socket, for good: it shows one terminal of
 //!                                 a split and takes only `open`, `close_view`, `redraw` and `ping`; no
 //!                                 tree or alerts are sent to it
@@ -91,6 +97,8 @@ pub const Msg = union(enum) {
     peek: struct { session: []const u8, block: []const u8 },
     focus_block: struct { session: []const u8, block: []const u8 },
     focus_window: struct { session: []const u8, window: []const u8 },
+    split: struct { session: []const u8, block: []const u8, below: bool = false },
+    resize_split: struct { session: []const u8, before: []const u8, after: []const u8, vertical: bool, ratio: f64 },
     /// Make this connection a pane socket (see the list above).
     pane,
     ping,
@@ -164,7 +172,31 @@ pub fn parse(arena: Allocator, text: []const u8) ParseError!Msg {
         .peek => .{ .peek = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes) } },
         .focus_block => .{ .focus_block = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes) } },
         .focus_window => .{ .focus_window = .{ .session = try str(o, "session", max_id_bytes), .window = try str(o, "window", max_id_bytes) } },
+        .split => .{ .split = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes), .below = try optBool(o, "below") } },
+        .resize_split => blk: {
+            const before = try str(o, "before", max_id_bytes);
+            const after = try str(o, "after", max_id_bytes);
+            if (std.mem.eql(u8, before, after)) return error.BadField;
+            const rv = o.get("ratio") orelse return error.BadField;
+            const ratio: f64 = switch (rv) {
+                .float => |f| f,
+                .integer => |i| @floatFromInt(i),
+                else => return error.BadField,
+            };
+            if (!std.math.isFinite(ratio) or ratio < min_split_ratio or ratio > 1 - min_split_ratio) return error.BadField;
+            break :blk .{ .resize_split = .{ .session = try str(o, "session", max_id_bytes), .before = before, .after = after, .vertical = try optBool(o, "v"), .ratio = ratio } };
+        },
     };
+}
+
+/// A border is never moved closer than this to a split's edge.
+pub const min_split_ratio: f64 = 0.05;
+
+/// An optional true/false field: false when absent, anything but a boolean is malformed.
+fn optBool(o: std.json.ObjectMap, name: []const u8) ParseError!bool {
+    const v = o.get(name) orelse return false;
+    if (v != .bool) return error.BadField;
+    return v.bool;
 }
 
 /// The terminal a message names: both `session` and `block`, or neither (a page from before they
@@ -301,7 +333,7 @@ fn parseT(text: []const u8) ParseError!Msg {
     const m = try parse(arena.allocator(), text);
     // Copy out nothing: only check tags and simple values in the tests below.
     return switch (m) {
-        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window => .tree, // marker: parsed
+        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split => .tree, // marker: parsed
         else => m,
     };
 }
@@ -310,6 +342,21 @@ test "simple messages" {
     try testing.expectEqual(Msg.tree, try parseT("{\"t\":\"tree\"}"));
     try testing.expectEqual(Msg.ping, try parseT("{\"t\":\"ping\"}"));
     try testing.expectEqual(Msg.pane, try parseT("{\"t\":\"pane\"}"));
+    // A border moves only inside the split, between two different panes; `below` and `v` are booleans.
+    try testing.expectError(error.BadField, parseT("{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"ratio\":0.99}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"ratio\":0}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"a\",\"ratio\":0.5}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"ratio\":\"0.5\"}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\"}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"split\",\"session\":\"s\",\"block\":\"b\",\"below\":1}"));
+    {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const m = try parse(arena.allocator(), "{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"v\":true,\"ratio\":1e-1}");
+        try testing.expect(m.resize_split.vertical and m.resize_split.ratio == 0.1);
+        const sp = try parse(arena.allocator(), "{\"t\":\"split\",\"session\":\"s\",\"block\":\"b\"}");
+        try testing.expect(!sp.split.below);
+    }
     try testing.expectEqual(Msg.redraw, try parseT("{\"t\":\"redraw\"}"));
     try testing.expectEqual(Msg.info, try parseT("{\"t\":\"info\"}"));
     try testing.expectEqual(Msg{ .term_action = .{ .action = .clear } }, try parseT("{\"t\":\"term_action\",\"action\":\"clear\"}"));
@@ -475,6 +522,8 @@ const one_of_each = [_][]const u8{
     "{\"t\":\"peek\",\"session\":\"s\",\"block\":\"b\"}",
     "{\"t\":\"focus_block\",\"session\":\"s\",\"block\":\"b\"}",
     "{\"t\":\"focus_window\",\"session\":\"s\",\"window\":\"w\"}",
+    "{\"t\":\"split\",\"session\":\"s\",\"block\":\"b\",\"below\":true}",
+    "{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"v\":false,\"ratio\":0.6}",
     "{\"t\":\"pane\"}",
     "{\"t\":\"ping\"}",
     "{\"t\":\"dbg\",\"what\":\"anything\"}",

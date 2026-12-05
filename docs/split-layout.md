@@ -289,6 +289,34 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### S6: splitting and moving borders from the browser (2026-12-05)
+
+Two browser messages, both refused in observe-only mode and on a pane socket, rate class work:
+
+- `split {session, block, below?}`: `session.new_split` anchored on that block, a shell on its right
+  (`horizontal`, `after`) or below it, focus on the new pane (Rex for iOS's `+`). The page then opens the
+  pane Rex focused. On the phone `+` splits right (it made a new tab before); the `⋯` menus have
+  `Split right` and `Split below` on every view (and the phone's `New tab` makes a window).
+- `resize_split {session, before, after, v, ratio}`: `session.resize_pane`; the bridge accepts a ratio
+  only within [0.05, 0.95] and two different blocks. In a live split each border of the tiled layer has a
+  handle (keys.js `borderBox`); a drag follows the pointer and sends the ratio on release (`dragRatio`).
+  The page names one pane on each side of the split (`splitSides`); Rex finds the innermost split
+  between them, which is that split, since a deeper one lies within one side.
+
+What a split or a moved border does not do: resize the terminals. Rex keeps each terminal at the size its
+owning client last asked for; Rex.app resizes them to the new rects when it shows the window. Until then
+the page draws them at their old sizes, so after a drag that narrows a pane the window can fall back to
+one pane at a time (`small`). Whether rweb should resize the terminals it changed is an open question
+(below).
+
+Checked live against this Mac's Rex (revision 24): the Rex client test splits a pane right, sees the new
+pane focused at x > 0.4, moves the border to 0.7 (and a refused `vertical` move between side-by-side
+panes), and closes it (`zig build rex-test`: 144 of 147, 3 skipped). In the built-in browser on
+`rweb-test-v1`: dragging the border to 62 % set Rex's ratio to 0.62 (read back with `session.view`), and
+`Split below` from the tab menu made a pane below, focused and opened in the page. Tests: the hub's
+split-and-resize test against the fake (also refused in observe mode), protocol tests for the bounds,
+web tests for the border logic, 200,000 runs of the protocol fuzz target.
+
 ### S4: the live split (2026-12-05)
 
 On tablet and desktop a window with several panes is drawn as Rex lays it out when every terminal pane
@@ -526,7 +554,7 @@ Decisions:
 | **V4** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
 | **S4** ✓ (2026-12-05; the iPad simulator and Serve still to see) | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |
-| **S6** | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
+| **S6** ✓ (2026-12-05; terminal resizing after a change is the owner's call) | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
 | **S7** | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |
 
 ## Not in 0.5.0
@@ -551,6 +579,10 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
    The steps S2 and S3 became V1 to V4.
 
 ## Open
+
+- After a split or a border moved from rweb, should rweb also resize the terminals it changed to their
+  new rects (as Rex.app does when it shows the window)? Today it does not, so a pane narrowed in rweb
+  alone may fall back to one pane at a time.
 
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.

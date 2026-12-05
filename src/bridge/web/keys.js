@@ -893,10 +893,37 @@
     }
     return best ? best.b : null;
   }
+  // S6: a split's two sides in the window ([x, y, w, h] fractions); `v` splits top and bottom.
+  function splitSideRects(sp) {
+    const [x, y, w, h] = sp.r, q = sp.ratio;
+    return sp.v ? [[x, y, w, h * q], [x, y + h * q, w, h * (1 - q)]] : [[x, y, w * q, h], [x + w * q, y, w * (1 - q), h]];
+  }
+  // A pane on each side of split `sp`, for `session.resize_pane` (Rex finds the innermost split with one
+  // on each side, which is `sp` itself: a deeper split lies within one side). Null when a side has none.
+  function splitSides(sp, panes) {
+    const inside = (p, r) => { const cx = p.r[0] + p.r[2] / 2, cy = p.r[1] + p.r[3] / 2; return cx > r[0] && cx < r[0] + r[2] && cy > r[1] && cy < r[1] + r[3]; };
+    const [rb, ra] = splitSideRects(sp);
+    const before = panes.find(p => inside(p, rb)), after = panes.find(p => inside(p, ra));
+    return before && after ? {before: before.b, after: after.b} : null;
+  }
+  // The border's handle on a W x H stage: a strip `grip` px wide centred on the border.
+  function borderBox(sp, W, H, grip) {
+    const [x, y, w, h] = sp.r, q = sp.ratio, g = grip || 8;
+    return sp.v
+      ? {x: Math.round(x * W), y: Math.round((y + h * q) * H - g / 2), w: Math.round(w * W), h: g}
+      : {x: Math.round((x + w * q) * W - g / 2), y: Math.round(y * H), w: g, h: Math.round(h * H)};
+  }
+  // The ratio a drag to pixel position `pos` (x, or y for `v`) asks for, kept 5 % from either edge.
+  function dragRatio(sp, pos, W, H) {
+    const [x, y, w, h] = sp.r;
+    const q = sp.v ? (pos / H - y) / h : (pos / W - x) / w;
+    if (!Number.isFinite(q)) return 0.5;
+    return Math.round(Math.min(0.95, Math.max(0.05, q)) * 1000) / 1000;
+  }
   // The pane to start enlarged on when a window is opened: Rex's own zoom, else none.
   function rexZoom(w) { return (w && (w.zoomed || w.tiled_zoomed)) || null; }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom};
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom, splitSideRects, splitSides, borderBox, dragRatio};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);
