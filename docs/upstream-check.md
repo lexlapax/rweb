@@ -133,3 +133,29 @@ The Windows run also found that `build.zig` no longer compiled natively on Windo
 permission check added for 0.4.0 returned early on Windows at run time, but its POSIX mode calls were
 still analysed. The check is now skipped at compile time there. (0.4.0's Windows archive was
 cross-built on macOS and was not affected.)
+
+## 2026-12-04: Zig 0.17.1's build runner crashes on a first fetch; `tools/release.sh` fetches first
+
+The first `tools/release.sh` run for 0.4.1 stopped before the tests: the build runner (`maker`) ended
+with `Segmentation fault at address 0xaaaaaaaaaaaaaaaa`. `release.sh` starts each run from an empty
+source folder and an empty Zig cache, so `zig build test` there also fetches every dependency.
+
+What was measured on macOS (Apple silicon), official Zig 0.17.1:
+
+| Start | Runs | Crashed |
+| --- | --- | --- |
+| Fresh export and empty cache, then `zig build` (the fetch happens inside the build) | 11 | 6 |
+| Fresh export and empty cache, then `zig build --fetch=all`, then a configure | 6 | 0 |
+
+- The 11 runs covered today's source and 0.4.0's source with variations (with and without the
+  `zig-pkg` permission check, with either version string); every dependency URL answered. The crash does
+  not follow any change in rweb.
+- After a crash the folder stays broken: `zig-pkg` holds 3 packages of the 41 and later builds in that
+  folder crash the same way (14 of 14), until it is built once with a filled cache.
+- Not reported upstream yet, and not reduced to a small case.
+
+`tools/release.sh` now exports the commit and runs `zig build --fetch=all` as a step of its own, up to
+three times, each from a new source folder and a new cache; the tests and the build run once, after it,
+and a failure there still stops the release. Checked by building 0.4.1 again from its commit with the
+changed script (`RWEB_RELEASE_UNSIGNED=1 tools/release.sh 9dddd58`, fetch attempt 1 of 3 succeeded):
+all three archives are byte-identical to the first build's. `sh tools/release-base.test.sh` passes.

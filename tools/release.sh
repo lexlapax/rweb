@@ -75,9 +75,7 @@ To rebuild $version on purpose, remove it first: rm -rf '$out'"
 
 build=$base/$commit
 cache=$base/zig-cache
-mkdir "$build" "$cache"   # both new: the base was emptied above, and `mkdir` fails on anything there
-git -C "$top" archive "$commit" | tar -x -C "$build"
-want=$(sed -n 's/^ *\.minimum_zig_version = "\(.*\)",$/\1/p' "$build/build.zig.zon")
+want=$(git -C "$top" show "$commit:build.zig.zon" | sed -n 's/^ *\.minimum_zig_version = "\(.*\)",$/\1/p')
 printf '%s\n' "$want" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+' || die "unexpected .minimum_zig_version in build.zig.zon: $want"
 if command -v "zig-$want" >/dev/null 2>&1; then
   zig=zig-$want
@@ -88,6 +86,23 @@ else
   die "zig-$want (official Zig $want) is not on PATH. Release archives are built with it (other builds of the
 same version compile differently). Install it, or set RWEB_RELEASE_ANY_ZIG=1 to build with $(command -v zig || echo zig) anyway."
 fi
+# The source is exported and the pinned dependencies are fetched as a step of its own, which is tried
+# up to three times, each time from a new source folder and a new cache. Zig 0.17.1's build runner
+# sometimes crashes (a segmentation fault) while it fetches into an empty cache, and the folder it
+# leaves does not build afterwards (docs/upstream-check.md, 2026-12-04). Only this step is repeated:
+# a failure of the tests or of the build below stops the run the first time.
+fetch_tries=3
+try=0
+while :; do
+  try=$((try + 1))
+  mkdir "$build" "$cache"   # both new: the base was emptied above, and `mkdir` fails on anything there
+  git -C "$top" archive "$commit" | tar -x -C "$build"
+  echo "fetching the pinned dependencies with $zig (attempt $try of $fetch_tries)"
+  if (cd "$build" && ZIG_GLOBAL_CACHE_DIR="$cache" "$zig" build --fetch=all); then break; fi
+  [ "$try" -lt "$fetch_tries" ] || die "fetching the dependencies failed $fetch_tries times on $commit; nothing was built (see the output above)"
+  echo "warning: fetching the dependencies failed (attempt $try of $fetch_tries); starting again from an empty folder" >&2
+  rm -rf "$build" "$cache"
+done
 echo "building with $zig $("$zig" version) ($(command -v "$zig"))"
 # The tests run on exactly what is packed (the exported commit), never against a real Rex: the live
 # tests need REX_SOCKET, which is removed here. A test that hangs fails after 60 s (the whole
