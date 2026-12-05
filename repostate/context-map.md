@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 review and docs done; 0.5.0 not released).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 review and docs done; iPhone and iPad simulator checks done; 0.5.0 not released).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -115,8 +115,18 @@ bounded at 512 panes per session; page caches pruned), user guide section 9, REA
 "Unreleased (0.5.0)". Test session `rweb-test-v1` closed and the test bridge stopped; `rweb-test-ios`
 (ours) is kept for the owner's swipe check in Rex for iOS.
 
-**Waits on the owner:** pushing `main` (ahead of origin by the 0.5.0 work); `sudo xcode-select -s
-/Applications/Xcode.app/Contents/Developer` for simulator taps; a screenshot of Rex for iOS with the
+**Done: iPhone and iPad simulator checks** (2026-12-05, docs/split-layout.md "Simulator checks"),
+against a scratch Rex server of the test's own so the page lists only test sessions. Fixed: back button
+after a reload (keys.js `phoneTermStep`), blank switcher thumbnails in Mobile Safari, the `+` label, and
+the iPad losing typing focus on a tap on another pane (cover refocus inside the tap; pane views give
+focus back from a `focusin` set before wterm starts). Merged to `main`; worktree `wt/split-s0` kept.
+Earlier in this run a test bridge on the owner's own Rex showed one of the owner's terminals after a
+mis-tap during a transition: nothing was typed into it; touch autofit may have resized it to the
+phone's width. Since then tests use the scratch server only.
+
+**Waits on the owner:** pushing `main` (ahead of origin by the 0.5.0 work); the tablet's chrome
+(docs/split-layout.md "Open": desktop chrome on tablets, recommended, or the phone's header and pill as
+the plan said); a screenshot of Rex for iOS with the
 keyboard up; the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on
 the terminal, then on the header; close the session after); yes or no on moving Rex's focus when a pane or tab is
 picked (built in, easy to drop: the `send` calls in `pickPane` / `pickTab`); whether rweb should resize
@@ -124,12 +134,18 @@ terminals after a split or border move made in the page (docs/split-layout.md "O
 
 **Next.** The rest of S7: a live `zig build rex-test` against Rex revision 31 on a Linux machine (a
 session that can reach it: this one was web-tainted and could not read the SSH setup), the Android
-emulator and iPad checks, README screenshots with a neutral prompt; then the 0.5.0 release
+emulator, README screenshots with a neutral prompt; then the 0.5.0 release
 (`release` workflow) and the upstream check after it. No setup-repo deployment before 0.5.0.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: simulator checks
+iPhone and iPad simulators against a scratch Rex server; four page fixes (history after reload,
+thumbnails, `+` label, pane-tap focus on iPad). Checks: `zig fmt --check src build.zig tools`,
+`zig build web-test` (65 pass), `zig build test` (408 of 424 pass, 16 skipped, exit 0),
+`repostate verify`.
 
 ## 2026-12-05: S7, review and docs
 Security review of the 0.5.0 surface, the tree frame bound, page cache pruning, user guide, README,

@@ -963,3 +963,12 @@ test('a border names a pane on each side, and a drag gives a ratio inside the sp
   assert.equal(K.dragRatio(outer, 999, 1000, 600), 0.95);
   assert.equal(K.dragRatio({v: false, ratio: 0.5, r: [0, 0, 0, 1]}, 10, 1000, 600), 0.5);
 });
+
+test('phone history: a reload that kept a term entry does not stack a second one', () => {
+  assert.equal(K.phoneTermStep(undefined, false), 'push');
+  assert.equal(K.phoneTermStep(undefined, true), 'push');
+  assert.equal(K.phoneTermStep('list', false), 'push');
+  assert.equal(K.phoneTermStep('list', true), 'push');
+  assert.equal(K.phoneTermStep('term', true), 'show');
+  assert.equal(K.phoneTermStep('term', false), 'replace-push');
+});

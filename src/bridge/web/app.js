@@ -1198,7 +1198,7 @@ function renderSwitcher() {
   for (const t of K.phoneTabs(s)) {
     const cur = !!state.current && state.current.session === s.id && t.blocks.includes(state.current.block);
     const card = el('button', 'swcard'); card.type = 'button';
-    const peek = el('div', 'peek'); peek.dataset.session = s.id; peek.dataset.block = t.open;
+    const peek = el('div', 'peek'); peek.dataset.session = s.id; peek.dataset.block = t.open; peek.append(el('div', 'ptxt'));
     const cap = el('div', 'swcap');
     const tile = el('span', 'tile' + (t.blocks.length > 1 ? ' stack' : ''), K.tileLetter(blockLabel(s, t.open)));
     tile.setAttribute('aria-hidden', 'true');
@@ -1238,7 +1238,7 @@ function requestPeeks() {
   // At most PEEK_MAX cards a round: a session with many tabs costs no more than a few reads a second.
   for (const p of [...$('sw-grid').querySelectorAll('.peek')].slice(0, PEEK_MAX)) {
     const key = K.alertKey(p.dataset.session, p.dataset.block), got = peeks.get(key);
-    if (got) p.textContent = got.text;
+    if (got) peekText(p, got.text);
     if (!got || now - got.at >= PEEK_EVERY_MS) { peeks.set(key, {text: got ? got.text : '', at: now}); send({t: 'peek', session: p.dataset.session, block: p.dataset.block}); }
   }
   peekTimer = setTimeout(requestPeeks, PEEK_EVERY_MS);
@@ -1246,8 +1246,11 @@ function requestPeeks() {
 function showPeek(m) {
   const key = K.alertKey(m.session, m.block);
   peeks.set(key, {text: String(m.text || ''), at: (peeks.get(key) || {at: Date.now()}).at});
-  for (const p of $('sw-grid').querySelectorAll('.peek')) if (p.dataset.session === m.session && p.dataset.block === m.block) p.textContent = m.text || '';
+  for (const p of $('sw-grid').querySelectorAll('.peek')) if (p.dataset.session === m.session && p.dataset.block === m.block) peekText(p, m.text || '');
 }
+// The text sits in a block pinned to the card's bottom: a bare text node in a bottom-justified flex box
+// drew nothing in Mobile Safari (iPhone simulator, 2026-12-05).
+function peekText(p, text) { const t = p.querySelector('.ptxt'); if (t) t.textContent = text; }
 $('ph-title').onclick = () => openSwitcher();
 $('sw-close').onclick = () => closeSwitcher();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('switcher').hidden) { e.preventDefault(); closeSwitcher(); } });
@@ -1460,17 +1463,30 @@ function ensurePaneView(sid, bid) {
   host.dataset.b = bid; host.append(body, cover); $('stage').append(host);
   cover.title = 'Click to type here';
   // The cover goes away with this view as the pane becomes the page's own: keep the keyboard on it.
-  cover.onclick = () => { pickPane(sid, bid); if (focusOnOpen()) requestAnimationFrame(() => term.focus()); };
+  // On a touch screen the keyboard stays up when it was up (iPad simulator, 2026-12-05: a tap on another
+  // pane used to drop it): the page's input box is focused again inside the tap, which iOS requires.
+  let typing = false;
+  cover.addEventListener('pointerdown', () => { typing = !!term.textarea && document.activeElement === term.textarea; });
+  cover.onclick = () => {
+    pickPane(sid, bid);
+    if (focusOnOpen()) requestAnimationFrame(() => term.focus());
+    else if (typing) term.focus();
+  };
   cover.ondblclick = () => splitEnlarge(bid);
   const v = {sid, bid, host, body: null, el: body, term: null, ws: null, opened: false, retry: 0, timer: 0, closed: false};
   split.views.set(bid, v);
+  // wterm takes the keyboard as it starts, before its promise settles: give it back to the focused pane,
+  // and never take it. On a touch screen it is given back only when the page's input box is what lost
+  // it, so a tap on another pane keeps the keyboard up (iPad simulator, 2026-12-05).
+  host.addEventListener('focusin', e => {
+    const back = focusOnOpen() || (!!term.textarea && e.relatedTarget === term.textarea);
+    try { e.target.blur(); } catch {}
+    if (split.live && back) term.focus();
+  });
   window.makeWtermTerminal(body, {fontSize: state.fontSize}).then(t => {
     if (v.closed) { try { t.wt.destroy(); } catch {} return; }
     v.term = t; t.onData(() => {});                      // nothing typed here: typing goes to the focused pane
     if (t.textarea) { t.textarea.tabIndex = -1; t.textarea.readOnly = true; }
-    // wterm takes the keyboard when it starts: give it back to the focused pane, and never take it.
-    host.addEventListener('focusin', () => { try { t.blur(); } catch {} if (split.live && focusOnOpen()) term.focus(); });
-    if (host.contains(document.activeElement)) { try { t.blur(); } catch {} if (focusOnOpen()) term.focus(); }
     if (state.termTheme) t.options.theme = state.termTheme;
     paneConnect(v);
   }).catch(e => { console.warn('pane view', e); });
@@ -1589,9 +1605,13 @@ function phoneShow(screen) {
 function phoneScreen() { return document.documentElement.dataset.screen || 'list'; }
 function phoneToTerm(restoring) {
   if (phoneScreen() === 'term') return;
+  // A reload keeps history.state, so the entry may already say 'term' (keys.js `phoneTermStep`).
+  const rw = history.state && history.state.rweb;
+  const step = K.phoneTermStep(rw, restoring);
+  if (step === 'replace-push') history.replaceState({rweb: 'list'}, '');
   // Reopened at load: the list goes under it in the history, as if it had been picked from there.
-  if (restoring && !(history.state && history.state.rweb)) history.replaceState({rweb: 'list'}, '');
-  history.pushState({rweb: 'term'}, '');
+  if (step === 'push' && restoring && !rw) history.replaceState({rweb: 'list'}, '');
+  if (step !== 'show') history.pushState({rweb: 'term'}, '');
   phoneShow('term');
 }
 function phoneBack() {

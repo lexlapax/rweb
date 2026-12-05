@@ -849,10 +849,10 @@ dialog input, dialog textarea {
 }
 .swcard .peek {
   aspect-ratio: 3 / 4; width: 100%; border-radius: 14px; background: var(--term-bg);
-  border: 2px solid var(--line-subtle); overflow: hidden; padding: 6px;
-  font: 7px/1.25 ui-monospace, "SF Mono", Menlo, monospace; color: var(--term-fg); white-space: pre;
-  display: flex; flex-direction: column; justify-content: flex-end;   /* the newest lines at the bottom, as on screen */
+  border: 2px solid var(--line-subtle); overflow: hidden; position: relative;
+  font: 7px/1.25 ui-monospace, "SF Mono", Menlo, monospace; color: var(--term-fg);
 }
+.swcard .peek .ptxt { position: absolute; left: 6px; right: 6px; bottom: 6px; white-space: pre; overflow: hidden; }   /* the newest lines at the bottom, as on screen */
 .swcard[aria-current="true"] .peek { border-color: var(--accent); }
 .swcard.needs-input .peek { border-color: var(--warn); }
 .swcap { display: flex; align-items: center; gap: 8px; min-width: 0; }

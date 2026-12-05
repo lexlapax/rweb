@@ -289,6 +289,36 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### Simulator checks (2026-12-05)
+
+Run on desktop-mac against a scratch Rex server started for the test (its own unix socket, state
+directory and config, `--restore=false`), so the page listed only the test's sessions (`rweb-test-a`:
+one window split left and right; `rweb-test-b`: one shell). Bridge: loopback TCP with a random token,
+`--debug-input` and `?dbg=1` for the page's event log.
+
+iPhone (Mobile Safari, the "Setup-repo iPhone" simulator): the list, search, opening a tab, typing and the Enter key,
+a swipe to the second pane (the pill follows), the joystick (one Left arrow), the back button and
+Safari's edge back gesture, the switcher with session dots. Fixed on the way:
+
+- After a reload on the terminal screen the back button did nothing: the reload kept the history entry
+  and the page pushed a second one. keys.js `phoneTermStep` decides between show, push and
+  replace-then-push; test "phone history: a reload that kept a term entry does not stack a second one".
+- The switcher's thumbnails were blank in Mobile Safari (the text sat in a flex box with
+  `white-space: pre`); the text is now in its own absolutely placed `.ptxt` line box.
+- The pill's `+` said "Split" only; it now says what it does ("Split this pane: a new shell on its right").
+
+iPad ("iPad Air 11-inch (M4)", Mobile Safari): the view picks tablet, with the list docked; the live
+split draws both panes; a tap on a pane moves the focus header; typing reaches only the focused pane
+(checked with `rex block capture` on each pane). Fixed: a tap on the other pane while typing lost the
+keyboard focus. Two causes: the tap on the pane's cover blurred the page's input box, and the pane view
+started for the pane just left took the focus as its wterm started, before its promise settled. The
+cover now focuses the input box again inside the tap when it had it, and each pane view gives the focus
+back from a `focusin` listener set before its wterm starts. After the fix, text typed after each of three
+pane taps landed in the right pane. The simulator types through its hardware keyboard path; a real
+iPad's software keyboard is not shown by it.
+
+Not covered: Android (linux-box), a real phone's keyboard and touch.
+
 ### S7: review and documentation (2026-12-05)
 
 The security review of the new surface is docs/security-review-2026-12-05-split.md: two fixes (the tree
@@ -296,7 +326,7 @@ frame bounded at 512 panes per session, `view.max_panes_per_view`; the page's th
 caches pruned on every tree frame) and the rest checked or accepted with reasons. The user guide (section
 9), the README and the CHANGELOG ("Unreleased (0.5.0)") describe the three views and the split. Not done
 from this session: the live run against Rex revision 31 on Linux (this session cannot reach the Linux
-machine), the iPad simulator, Android, and new screenshots (the shells in the test session print this
+machine), Android, and new screenshots (the shells in the test session print this
 machine's name in their prompt; screenshots for the README need a neutral prompt).
 
 ### S6: splitting and moving borders from the browser (2026-12-05)
@@ -594,6 +624,10 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
   new rects (as Rex.app does when it shows the window)? Today it does not, so a pane narrowed in rweb
   alone may fall back to one pane at a time.
 
+- The tablet's chrome: the plan says the tablet shows the phone view's terminal screen (header, pill,
+  switcher) beside the docked list; what is built shows the desktop's tab strip and pane headers beside
+  the docked list, with the live split. Recommended: keep the desktop chrome on tablets, which have room
+  for it and for the live split; the owner decides.
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.
 - The key row's contents: a screenshot of Rex for iOS with the software keyboard up.
