@@ -134,6 +134,22 @@ permission check added for 0.4.0 returned early on Windows at run time, but its 
 still analysed. The check is now skipped at compile time there. (0.4.0's Windows archive was
 cross-built on macOS and was not affected.)
 
+**2026-12-05, after 0.4.1** (the Rex half on every machine rweb runs on; the network half in the sandbox's
+job profile). Nothing to take in before new work.
+
+| Item | Pinned | Found | To do |
+| --- | --- | --- | --- |
+| `rex-api-revision` | 31 | 24 on the Macs (running servers 0.1.0-preview.25), 31 on the two Linux machines and Windows (preview.27) | nothing |
+| `rex-llms.txt` | preview.25, preview.27 | each running server serves a document already in the lock (`same` on every machine) | nothing |
+| `ghostty-vt` | 1.0.2 | 1.0.2 | nothing |
+| `zig` | 0.17.1 | 0.17.1 | nothing |
+| `@xterm/xterm`, `@xterm/addon-fit`, `@wterm/core`, `@wterm/dom`, `@wterm/ghostty` | 6.0.0, 0.11.0, 0.6.1 ×3 | the same | nothing |
+| `esbuild` | 0.25.12 | 0.28.2 | nothing: kept, as above |
+
+The `rex` command is newer than the running server on four machines: 1.0.1 on the Macs and
+1.0.1-preview.1 on the Linux machines, while their servers still serve preview.25 and preview.27. An
+updated binary is not the running server: when a server restarts, run the `upstream-intake` skill for it.
+
 ## 2026-12-04: Zig 0.17.1's build runner crashes on a first fetch; `tools/release.sh` fetches first
 
 The first `tools/release.sh` run for 0.4.1 stopped before the tests: the build runner (`maker`) ended

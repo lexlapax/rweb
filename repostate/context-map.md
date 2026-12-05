@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05.
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (after the post-0.4.1 upstream check).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -29,18 +29,23 @@ key is `id_rsa` in the owner's 1Password; offer it alone, or the AUR refuses aft
 `ssh-add -L | grep ' id_rsa$' > <tmp>.pub`, then `GIT_SSH_COMMAND="ssh -o IdentitiesOnly=yes -i <tmp>.pub"
 git push origin master` with `SSH_AUTH_SOCK` on the 1Password agent. Pull the clone (https) first.
 
-**In flight.** This commit is unpushed. winget: the 0.4.0 pull request (#496491 in
+**In flight.** `main` holds unpushed commits (the AUR record and the upstream-check record; this work
+was made in worktree `wt/split-s0` and merged fast-forward). winget: the 0.4.0 pull request (#496491 in
 `microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
 
 **Not deployed, on purpose** (owner, 2026-12-05): 0.4.1 is not deployed through `setup-repo`; the hosts
 stay on what they run until the 0.5.0 release.
 
-**Next.** The post-release upstream check (`tools/upstream-check.sh rex` here, `network` in the sandbox
-job profile), recorded in [docs/upstream-check.md](../docs/upstream-check.md); then the release workflow's
-`PACKAGING_PUBLISHED` and `UPSTREAM_CHECK_RECORDED` (it stands at `tagged_and_published`). The Mac's `rex`
-command is 1.0.1 (API 31) while its running server is still 0.1.0-preview.25 (API 24): when the owner
-restarts that server, run the `upstream-intake` skill for it. Then split-layout S0
-([docs/split-layout.md](../docs/split-layout.md)), after the Rex for iOS test below.
+**Done: the post-0.4.1 upstream check** (2026-12-05, [docs/upstream-check.md](../docs/upstream-check.md)):
+every machine's running Rex serves a document already in the lock (Macs preview.25 / 24; Linux and
+Windows preview.27 / 31); network half in the sandbox job (`assistant-sandbox job --data <git archive of
+HEAD> --name ... -- sh tools/upstream-check.sh network`): only esbuild newer, kept. The `rex` binaries
+are newer than their servers on the Macs (1.0.1) and Linux (1.0.1-preview.1): when a server restarts, run
+the `upstream-intake` skill for it. Release workflow: `UPSTREAM_CHECK_RECORDED` sent in the main checkout.
+The sandbox's result is also a proposal (`20261204-175139-job-shell/rweb-upstream-check-041`) aimed at
+notes' inbox; it holds only the table above and can be declined.
+
+**Next.** The Rex for iOS test below, then split-layout S0 ([docs/split-layout.md](../docs/split-layout.md)).
 
 **Rex for iOS test (for the 0.5.0 focus decision).** Needs a desktop session that can control the
 screen (iPhone Mirroring; a terminal session cannot click it on macOS 27). Throwaway session
@@ -56,6 +61,10 @@ findings and the focus decision (page-local, or `session.focus_block` as the app
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: upstream check after 0.4.1
+Rex half on every machine and network half in the sandbox job: nothing to take in (esbuild newer, kept).
+Docs only; checks: `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: 0.4.1 published
 
