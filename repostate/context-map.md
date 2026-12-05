@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (after the Rex for iOS test).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (0.5.0 replanned as three views).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -53,16 +53,29 @@ follow focus moved elsewhere; the pill is panes (layout tree order), the header'
 **tabs**, the page dots are the host's sessions, `+` splits the current pane at once, the list has a row
 per tab. Not observed: swipes (a mouse drag in iPhone Mirroring is a text selection in Rex).
 
-**Waits on the owner.** (1) Yes or no to matching the app's focus behaviour (decision 2 in
-docs/split-layout.md). (2) Swipes on the phone, on session `rweb-test-ios` (kept open for this; ours, close
-it after): on tab `one` (panes A, C, B) swipe left three times and right once on the terminal: order, wrap
-or stop; then swipe on the header.
+**0.5.0 replanned (owner, 2026-12-05): three views.** Phone mirrors Rex for iOS (layout, behaviour,
+colours, key row) without duplicating it; tablet like the phone with the list open by default and
+collapsible; desktop as it is. Written into [docs/split-layout.md](../docs/split-layout.md) "Three views":
+what Rex for iOS shows part by part (session list, header, pill, switcher, `⋯` menu, settings, keyboard
+settings with an arrow joystick), sampled colours against rweb's tokens (already within a few steps), and
+steps V1 to V4 in place of S2 and S3. Order: S0, S1, V1, V2, V3, V4, S4, S6, S7.
 
-**Next.** Split-layout S0 ([docs/split-layout.md](../docs/split-layout.md)): the spike on a live
-`rweb-test-` session and the three technical decisions with measurements in `ReleaseSafe`.
+**Waits on the owner.** (1) Yes or no to matching the app's focus behaviour (decision 2). (2) Swipes on
+the phone, on session `rweb-test-ios` (kept open for this; ours, close it after): tab `one` (panes A, C,
+B), swipe left three times and right once on the terminal, then on the header. (3) A screenshot of Rex for
+iOS with the software keyboard up (iPhone Mirroring shows no software keyboard). (4) The proposed view
+thresholds are checked in V1, not asked.
+
+**Next.** S0 ([docs/split-layout.md](../docs/split-layout.md)): the spike on a live `rweb-test-` session
+and the three technical decisions with measurements in `ReleaseSafe`; V1 can start alongside, as it
+needs no layout data.
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: three views planned
+Owner's direction recorded in docs/split-layout.md with Rex for iOS's parts, colours and keyboard
+settings; steps V1 to V4. Docs only; checks: `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: Rex for iOS observed
 iPhone Mirroring test of the real app recorded in docs/split-layout.md; switcher corrected to tabs; focus

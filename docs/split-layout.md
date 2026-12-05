@@ -1,9 +1,69 @@
-# A Rex window's split layout in the browser (plan for 0.5.0)
+# Three views and a Rex window's split layout (plan for 0.5.0)
 
 Status: **planned, nothing built** (owner, 2026-12-04: plan it for 0.5.0, and think hard about how it
-appears on a phone). This document is the plan and its resume checklist, as [windows.md](windows.md)
+appears on a phone; 2026-12-05: widened to three views, below). This document is the plan and its resume checklist, as [windows.md](windows.md)
 was for 0.4.0. Steps are done in order; each has an exit condition that must be observed and recorded
 here before the next starts.
+
+## Three views (owner, 2026-12-05)
+
+The owner's direction, after the Rex for iOS observations below: redo the page as three views.
+
+- **Phone: match and mirror Rex for iOS** in layout, behaviour, colours and the keyboard's key row, as
+  closely as is useful **without duplicating the app** (rweb keeps its own name, icons and logo, draws its
+  own controls, and copies no image or asset from Rex).
+- **Tablet: like the phone, with the left-hand list open by default and collapsible**, and the live
+  split where it can be read (principle 2).
+- **Desktop: as it is**, plus the live split (S4).
+
+Which view a page gets, decided once at load and again when the viewport changes (proposed; the exit of
+V1 checks it on every simulator): **phone** when the shorter side of the viewport is under 500 CSS px (a
+phone in either orientation); **tablet** when the pointer is coarse and the page is not a phone (an iPad,
+an opened folding phone, an Android tablet); **desktop** otherwise. A `View: Auto / Phone / Tablet /
+Desktop` setting overrides it, kept in the page's storage. The single-terminal code path (typing,
+selection, scrolling, auto-fit) is shared by all three: the views change the chrome around the stage, not
+the terminal.
+
+### The phone view
+
+What Rex for iOS shows (observed 2026-12-05 through iPhone Mirroring; colours sampled from the captures
+with the app's default theme, which is dark):
+
+| Part | Rex for iOS | rweb's phone view |
+| --- | --- | --- |
+| Navigation | Two screens, pushed: the session list, then a terminal; a back button returns. | The same two screens; the drawer is gone on a phone. Back is the browser's history too, so the phone's back gesture returns to the list. |
+| Session list | A host header (name, `⋯`); per session a small grey label with `⊕` (new tab) and a collapse chevron; under it the session's tabs as rows in one rounded, inset card (icon tile, name, folder in grey, chevron; a stacked tile when the tab has several panes; a dot for unread). Bottom bar: settings, search and filter in a pill, an eye button. | The same shape with rweb's own icons: the host is the machine rweb serves; the eye becomes observe-only mode. |
+| Terminal header | No bar: floating round buttons over the terminal's own background. Left a round back button with a blue chevron; the tab's icon tile, its name, and under it the session's name with a down chevron. Right a round `⋯`. | The same. Tapping the name opens the switcher. |
+| Pane pill | Bottom centre, a dark pill with one small terminal icon per pane (the current one on a lighter disc) and a separate round `+`. Hidden when the tab has one pane (only `+` shows). | The same; a mark is the program's initial, coloured by 0.4.0's alert state. |
+| Switcher | The tab shrinks into a two-column grid of the session's tabs; `✕` replaces back; below, a host chooser, the session's name and one page dot per session. | The same; thumbnails are `peek` text. A host chooser is left out (rweb serves one host). |
+| `⋯` menu | Split Pane, Close Pane; New Tab, Rename Tab, Mark as Unread, Move Tab, Close Tab; Settings; Rename Session, Close Session (red). | Grouped the same way with rweb's actions (Copy text, Download, Upload, Fit, Paste join it); split and pane items arrive with S6. |
+| Settings | A full-screen sheet of inset grouped lists (General, Remote Hosts, Tailscale; Interface, Themes; Terminal, Keyboard; Developer; About) and a search field. | rweb's settings (view, auto-fit, theme, keys, About) in the same grouped-list form; today they are menu items. |
+| Keyboard | Settings name an on-screen keyboard (autocorrect off by default, "keep keyboard open", "open keyboard manually") and a **joystick** for the arrows (repeat delay 0.50 s, up and down every 0.25 s, left and right every 0.10 s). The key row itself is not visible through iPhone Mirroring, which uses the Mac's keyboard. | rweb's key bar becomes one row above the keyboard in the same style, with a joystick for the arrows using those timings; its extra keys stay rweb's. The row's exact contents wait for a screenshot from the owner's phone. |
+
+Colours: rweb's dark tokens already sit within a few steps of what was sampled, so the phone view mostly
+reuses them. The values are approximate, read from compressed captures:
+
+| Surface | Sampled | rweb token today |
+| --- | --- | --- |
+| Terminal and header background | `#0d1117` | `--term-bg #0e1117` |
+| List background | `#090d13` | `--canvas #0c0e11` |
+| Inset card | `#1f2024` | `--raised #1e2023` |
+| Round header button | `#1c2028` | new: `--fab` |
+| Pane pill | `#16171b` | new: `--pill` |
+| Cursor and accent | `#2681fc` | `--accent #4582f9` (kept: the owner's 0.3 palette) |
+
+The light scheme follows the same structure with rweb's light tokens.
+
+### The tablet view
+
+The phone view's terminal screen, with the session list as a left column instead of a pushed screen:
+open by default, collapsible by a button in the header and by a swipe from its edge, the choice kept in
+storage. When the legibility rule passes, the stage draws the live split (S4); otherwise the pill and
+switcher, as on the phone.
+
+### The desktop view
+
+Today's page, unchanged, plus the live split (S4) and its focus rules.
 
 ## What is there today
 
@@ -185,7 +245,7 @@ geometry).
    anything else stays what it is today (scroll, selection, input to a full-screen program). Not taken
    from the screen's edges (iOS's back gesture), while text is being selected, or by a program that asked
    for mouse reporting. Feedback #3 was a tap-and-swipe collision, so this has its own exit condition in
-   S3 and an off switch in the menu. A swipe on the **header** steps between tabs, as in Rex. Pinch is
+   V3 and an off switch in the menu. A swipe on the **header** steps between tabs, as in Rex. Pinch is
    **not** taken: Rex's own users report it breaking programs.
 4. **The switcher.** Tap the header: a sheet with a two-column grid of the session's **tabs** (Rex
    windows), as Rex for iOS has it (observed 2026-12-05), each a card with a small text thumbnail of the
@@ -232,30 +292,39 @@ build while typing elsewhere. Tap the strip to swap the two panes.
 | --- | --- | --- |
 | **S0** | Spike, thrown away: read `session.view` on a live `rweb-test-` session with splits made by the test; settle the three decisions above with measurements in `ReleaseSafe`. | Decisions and numbers recorded here. |
 | **S1** | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
-| **S2** | Page, no live split yet: tabs are windows; the pane pill; pure layout functions in `keys.js` (pane order with minimized floating panes last, neighbour by direction, legibility rule) with web tests. | Desktop Chrome, iOS simulator, Android emulator: one-pane windows unchanged; a three-pane window shows three marks in Rex's order and follows changes made in Rex. |
-| **S3** | Phone pane switcher: the sheet, the grid of cards, `peek`, swipe on the terminal and the pill, swipe on the header for tabs, switching with the keyboard kept, alert dots. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, with the soft keyboard up and down; the owner's phone for what a simulator cannot show (real keyboards). |
-| **S4** | Live split where legible: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and a tablet-sized viewport: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
-| **S5** | Watch strip (owner decides after S3 is in use). | As decided. |
-| **S6** | Changing the layout from the browser: split right or down, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
+| **V1** | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
+| **V2** | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
+| **V3** | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
+| **V4** | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
+| **S4** | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
+| **S5** | Watch strip (owner decides after V3 is in use). | As decided. |
+| **S6** | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
 | **S7** | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |
 
 ## Not in 0.5.0
 
 Moving blocks between splits, creating floating layers, and following Rex.app's focus live.
 
-## Owner's decisions (2026-12-04)
+## Owner's decisions (2026-12-04, 2026-12-05)
 
 1. Match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane switcher pill, swipe
    and switcher grid.
 2. **Focus: decided from a test of the real iOS app.** Tested 2026-12-05 (observations above): the app
    moves Rex's focus to the pane and tab chosen on the phone, and does not follow focus moved elsewhere.
    Proposed to match it; until the owner's yes rweb keeps the pane on screen as the page's own state and
-   calls no `session.focus_block`. S1 to S3 do not depend on the answer. The same test showed that `+`
+   calls no `session.focus_block`. S1 to V3 do not depend on the answer. The same test showed that `+`
    splits the current pane and that the page dots step through sessions; swipes still need the owner's
    phone.
 3. **Creating and resizing splits from the browser (S6) is part of 0.5.0.** The work may ship as point
    releases (0.5.0, 0.5.1, ...) as steps are finished.
 
+4. **Three views** (2026-12-05): phone mirrors Rex for iOS (layout, behaviour, colours, key row) without
+   duplicating it; tablet like the phone with the list open by default and collapsible; desktop as it is.
+   The steps S2 and S3 became V1 to V4.
+
 ## Open
 
 - The watch strip (S5): decide after using the switcher.
+- The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.
+- The key row's contents: a screenshot of Rex for iOS with the software keyboard up.
+- Swipes: the owner's check on the phone.
