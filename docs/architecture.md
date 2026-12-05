@@ -211,8 +211,9 @@ next location is not tried). Each refusal is reported as a plain sentence with t
 
 A browser connection that goes quiet for 20 seconds (unless rweb is still working on its last request),
 or whose socket does not take a frame within 30 seconds, is dropped, so a phone that stopped reading
-cannot hold a slot, a viewer or a stream. At most 32 browsers are connected at once, so ordinary
-requests always find one of the 64 connection slots. A page may send at most 200 messages in any one
+cannot hold a slot, a viewer or a stream. At most 64 WebSockets are open at once (a page showing a
+split opens one more for each extra pane on screen, at most 7), so ordinary requests always find one of
+the 128 connection slots. A page may send at most 200 messages in any one
 second; of those, at most 16 reads (terminal info, the clipboard, the tree) and 8 pieces of work
 (opening or sizing a terminal, redraws, Copy, transfers, terminal actions, management). Opening,
 redraws and Copy also share a budget of 32 a second across all browsers, because they run under a

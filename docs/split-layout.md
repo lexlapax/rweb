@@ -289,6 +289,46 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### S4: the live split (2026-12-05)
+
+On tablet and desktop a window with several panes is drawn as Rex lays it out when every terminal pane
+can be read at Rex's size (keys.js `splitDecision`: at least 9 px, at most 8 terminal panes; a pane whose
+size is not known yet is estimated from a known one, since Rex gives a window's panes one cell size).
+Otherwise, and with `Layout: one pane at a time` in the `⋯` menu, the window is shown one pane at a time
+as before, and the tab row (one tab per pane, windows separated) switches panes. The root carries
+`data-split` while the split is live and `data-split-why` (`small`, `many`, `unknown`, `setting`,
+`terminal`, `enlarged`) when a split window is not drawn live.
+
+- **The focused pane is the page's own terminal**, positioned in its rect: typing, selection, the key
+  bar, Copy and transfers work as before and reach only it. The page focus and Rex's focus move together
+  (`pickPane`, as on the phone).
+- **Each other terminal pane is a view on its own pane socket**: a second WebSocket that sends `{t:"pane"}`
+  and then `open`. The bridge then takes only `open`, `close_view`, `redraw`, `pane` and `ping` on it
+  (`Hub.paneAllows`, an exhaustive switch) and sends it no tree and no alerts; anything else is refused
+  with `pane socket`. The view's wterm types nothing and never keeps the keyboard; a cover over it turns
+  a click into focusing that pane.
+- Non-terminal panes are labelled placeholders; floating panes are drawn above at their rects (minimized
+  ones are not drawn; their tabs remain). Each pane has a 20 px header with its label and `⤢`; a
+  double-click or `⤢` enlarges a pane to today's single-terminal view, and `⊞` in the tab row (or the
+  tab menu's `Show the split`) returns. Rex's own zoom is where the page starts, once per window.
+- `Ctrl+Alt+arrow` moves the focus to the pane that way (keys.js `paneToward`).
+- Panes are drawn at Rex's sizes, the font fitted to each box; auto-fit runs only when one pane is shown.
+- The bridge's caps rose with it: 64 WebSockets (was 32) and 128 connections (was 64).
+
+While a pane of the same window opens, the split stays as drawn, so a focus change makes one new pane
+socket (for the pane left) and closes one (for the pane taken).
+
+Checked, live against this Mac's Rex (revision 24) on `rweb-test-v1` in the built-in browser at
+1400 x 900: a two-pane window drawn live; text typed after clicking a pane reached only that pane and
+showed in the other pane's view through its socket; `Ctrl+Alt+Right` and `Left` moved the focus; while
+the unfocused pane printed 600,000 lines, an `echo` in the focused pane appeared 157 ms after Enter; a
+third pane made with `rex split` appeared, and closing it with `rex block close` removed it within a
+second; enlarge and back; one pane socket made per focus change. At 768 x 1024 the same window is shown
+one pane at a time (`small`: 90 columns in 379 px). Tests: `zig build test` (the hub's pane-socket test,
+the rate-class and every-message tests), `zig build web-test` (63, with direction, legibility and the
+groups of panes). Not observed: the iPad simulator (none on this Mac), touch on a tablet, and the
+upgrade time of pane sockets through Tailscale Serve.
+
 ### V4: the key row (2026-12-05)
 
 The phone's key bar becomes one row in Rex for iOS's style: rounded buttons on the terminal's background,
@@ -484,7 +524,7 @@ Decisions:
 | **V2** ✓ (2026-12-05, built; simulator taps and Android with V3) | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
 | **V3** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
 | **V4** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
-| **S4** | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
+| **S4** ✓ (2026-12-05; the iPad simulator and Serve still to see) | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |
 | **S6** | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
 | **S7** | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |

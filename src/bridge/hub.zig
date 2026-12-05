@@ -135,6 +135,9 @@ pub const Viewer = struct {
     history_lines: ?u32,
     /// This viewer's read-only switch.
     observe: bool,
+    /// A pane socket (`pane` message): shows one terminal of a split and nothing else; never cleared.
+    /// Set holding both `Hub.mu` and `mu`, so either lock reads it.
+    pane: bool = false,
     /// The terminal being viewed. Set and cleared holding both `Hub.mu` and `mu`, so either lock
     /// reads it. While set, the viewer holds one of the terminal's references.
     term: ?*Terminal = null,
@@ -916,7 +919,7 @@ pub const Hub = struct {
             .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => .work,
             // Typing and pastes are bounded by the connection's message rate and the input limits;
             // `observe` only narrows what the viewer may do.
-            .close_view, .in, .key, .paste, .observe, .ping, .dbg => .free,
+            .close_view, .in, .key, .paste, .observe, .pane, .ping, .dbg => .free,
         };
     }
 
@@ -925,8 +928,23 @@ pub const Hub = struct {
     fn underMirrorLock(tag: MsgTag) bool {
         return switch (tag) {
             .redraw, .more_history, .text => true,
-            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .ping, .dbg => false,
+            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .pane, .ping, .dbg => false,
         };
+    }
+
+    /// What a pane socket may send: it shows a terminal and types nothing; typing goes through the
+    /// page's main connection. Listed with no `else`, as above.
+    fn paneAllows(tag: MsgTag) bool {
+        return switch (tag) {
+            .open, .close_view, .redraw, .pane, .ping => true,
+            .tree, .in, .key, .paste, .fit, .more_history, .text, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .dbg => false,
+        };
+    }
+
+    fn isPane(h: *Hub, v: *Viewer) bool {
+        v.mu.lockUncancelable(h.io);
+        defer v.mu.unlock(h.io);
+        return v.pane;
     }
 
     comptime {
@@ -976,8 +994,16 @@ pub const Hub = struct {
             const text = std.json.Stringify.valueAlloc(h.gpa, .{ .t = "error", .@"for" = @tagName(msg), .msg = "too many requests", .rate = true }, .{}) catch return;
             return v.pushTextOwned(text);
         }
+        if (!paneAllows(std.meta.activeTag(msg)) and h.isPane(v)) return h.refuse(v, @tagName(msg), "pane socket");
         switch (msg) {
             .ping => v.pushText("{\"t\":\"pong\"}"),
+            .pane => {
+                h.mu.lockUncancelable(h.io);
+                defer h.mu.unlock(h.io);
+                v.mu.lockUncancelable(h.io);
+                defer v.mu.unlock(h.io);
+                v.pane = true;
+            },
             .dbg => {},
             .text => h.sendText(v),
             .info => h.sendInfo(v),
@@ -1947,6 +1973,7 @@ pub const Hub = struct {
         h.tree_dirty = false;
         if (changed) {
             for (h.viewers.items) |v| {
+                if (v.pane) continue;
                 v.push(.tree, text);
                 v.mu.lockUncancelable(h.io);
                 v.tree_gen = h.tree_gen;
@@ -2073,7 +2100,7 @@ pub const Hub = struct {
         h.mu.lockUncancelable(h.io);
         defer h.mu.unlock(h.io);
         h.alerts.clearAll(h.gpa);
-        for (h.viewers.items) |v| v.pushAlert(0, true, "{\"t\":\"alert\",\"kind\":\"reset\"}");
+        for (h.viewers.items) |v| if (!v.pane) v.pushAlert(0, true, "{\"t\":\"alert\",\"kind\":\"reset\"}");
     }
 
     fn knownTerminalLocked(h: *Hub, sid: []const u8, bid: []const u8) bool {
@@ -2120,7 +2147,7 @@ pub const Hub = struct {
         const is_clear = parsed.value.kind == .clear;
         h.mu.lockUncancelable(h.io);
         defer h.mu.unlock(h.io);
-        for (h.viewers.items) |v| v.pushAlert(key_hash, is_clear, text);
+        for (h.viewers.items) |v| if (!v.pane) v.pushAlert(key_hash, is_clear, text);
     }
 
     /// A restarted Rex knows nothing about this client: attach again, and rebuild every stream.
@@ -2589,6 +2616,42 @@ test "hub: peek answers with the end of a terminal's text, read in two calls whe
     // A terminal Rex does not know is an error frame naming it.
     hs.hub.handle(v, .{ .peek = .{ .session = "session:none", .block = at.block } });
     (try waitFrame(v, isError)).?.deinit(testing.allocator);
+}
+
+test "hub: a pane socket shows its terminal and takes nothing else" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    const v = try hs.openViewer();
+    defer hs.hub.removeViewer(v);
+    (try waitFrame(v, isRedraw)).?.deinit(testing.allocator);
+    const w = try hs.openViewer();
+    defer hs.hub.removeViewer(w);
+    (try waitFrame(w, isRedraw)).?.deinit(testing.allocator);
+    hs.hub.handle(v, .pane);
+    // Typing, management and reads are refused on it...
+    hs.hub.handle(v, .{ .in = "hi-there\n" });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    hs.hub.handle(v, .{ .new_session = "x" });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    hs.hub.handle(v, .tree);
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    const at = hs.at();
+    hs.hub.handle(v, .{ .peek = .{ .session = at.session, .block = at.block } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    // ...while its terminal's output still reaches it, and a redraw is answered.
+    try hs.f.feed(hs.block_id, "hi-there");
+    (try waitFrame(v, hasHi)).?.deinit(testing.allocator);
+    hs.hub.handle(v, .redraw);
+    (try waitFrame(v, isRedraw)).?.deinit(testing.allocator);
+    // A new tree goes to the page's main connection and not to the pane socket.
+    hs.hub.handle(w, .{ .new_session = "two" });
+    try hs.hub.refreshTree();
+    (try waitFrame(w, isTree)).?.deinit(testing.allocator);
+    try testing.expect((try waitFrame(v, isTree)) == null);
+    // Nothing typed reached Rex: one session made, by the main connection.
+    hs.f.mu.lockUncancelable(testing.io);
+    defer hs.f.mu.unlock(testing.io);
+    try testing.expectEqual(@as(usize, 2), hs.f.sessions.items.len);
 }
 
 test "hub: picking a pane or a tab moves Rex's focus, and not in observe mode" {
@@ -3422,7 +3485,7 @@ fn expectClosedFor(v: *Viewer, hs: Harness) !void {
 }
 
 test "hub: every message type has a rate class; only typing, pastes and housekeeping are free" {
-    const free = [_]Hub.MsgTag{ .close_view, .in, .key, .paste, .observe, .ping, .dbg };
+    const free = [_]Hub.MsgTag{ .close_view, .in, .key, .paste, .observe, .pane, .ping, .dbg };
     for (std.meta.tags(Hub.MsgTag)) |tag| {
         const is_free = std.mem.indexOfScalar(Hub.MsgTag, &free, tag) != null;
         try testing.expectEqual(is_free, Hub.classOf(tag) == .free);
@@ -3596,6 +3659,8 @@ fn oneOfEach(sid: []const u8, bid: []const u8) [@typeInfo(protocol.Msg).@"union"
         .ping,
         .dbg,
         .close_view,
+        // Last: after it the viewer takes only what a pane socket may send.
+        .pane,
     };
 }
 

@@ -165,10 +165,10 @@ fn listenLoopback(io: Io, family: Family, port: u16) !Io.net.Server {
 pub const Options = struct {
     listen: Listen,
     access: access.Config,
-    max_connections: u32 = 64,
+    max_connections: u32 = 128,
     /// WebSocket viewers at once, at most. Fewer than `max_connections`, so plain requests (the
     /// page's files, transfers) always find a connection slot; one more upgrade gets 503.
-    max_viewers: u32 = 32,
+    max_viewers: u32 = 64,
     /// With a unix listener: where a failed check of the socket's folders was, for the message.
     problem: ?*xfer.Problem = null,
     /// With own addresses read from Tailscale while running: how long the list may go without being

@@ -821,7 +821,82 @@
     return 1 + (ms >= JOY_DELAY_MS ? 1 + Math.floor((ms - JOY_DELAY_MS) / joyInterval(dir)) : 0);
   }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS};
+  // ---- S4: the live split on tablet and desktop (docs/split-layout.md "Desktop and tablet") ----
+  // A pane is drawn live only where it can be read: every terminal pane at least LEGIBLE_PX, at most
+  // MAX_LIVE_PANES of them. The glyph is about 0.6 of the font wide and a row 1.2 of it high.
+  const LEGIBLE_PX = 9, MAX_LIVE_PANES = 8, SPLIT_HEADER_PX = 20, LAYOUT_SETTINGS = ['auto', 'one'];
+  const GLYPH_W = 0.6, ROW_H = 1.2;
+  function normalizeLayoutSetting(v) { return LAYOUT_SETTINGS.includes(v) ? v : 'auto'; }
+  // The window of session `s` that holds terminal `block`, or null.
+  function windowOf(s, block) {
+    if (!s || !Array.isArray(s.windows)) return null;
+    return s.windows.find(w => (w.panes || []).some(p => p.b === block)) || null;
+  }
+  // A window's panes in three groups, in Rex's order: tiled, floating (drawn above), minimized (chips).
+  function splitPanes(w) {
+    const panes = (w && Array.isArray(w.panes)) ? w.panes : [];
+    return {tiled: panes.filter(p => !p.f && !p.m), floating: panes.filter(p => p.f && !p.m), minimized: panes.filter(p => p.m)};
+  }
+  // The font size a grid of cols x rows gets in a box of w x h pixels.
+  function fontFor(cols, rows, w, h) {
+    if (!(cols > 0 && rows > 0 && w > 0 && h > 0)) return 0;
+    return Math.min(w / (GLYPH_W * cols), h / (ROW_H * rows));
+  }
+  // A pane's rect in pixels on a stage of W x H, a pixel of gutter inside, and its body under the header.
+  function paneBox(r, W, H) {
+    const x = Math.round(r[0] * W), y = Math.round(r[1] * H);
+    const w = Math.round((r[0] + r[2]) * W) - x, h = Math.round((r[1] + r[3]) * H) - y;
+    const box = {x: x + 1, y: y + 1, w: Math.max(0, w - 2), h: Math.max(0, h - 2)};
+    return {...box, body: {x: box.x, y: box.y + SPLIT_HEADER_PX, w: box.w, h: Math.max(0, box.h - SPLIT_HEADER_PX)}};
+  }
+  // Whether to draw window `w` as a live split on a W x H stage, and why not. `sizes` maps a block to
+  // its grid {cols, rows} where known; a pane not yet known is estimated from a known one, since Rex
+  // gives every pane of a window the same cell size: cols / rect width is the window's columns.
+  function splitDecision({w, setting, view, kindOk, W, H, sizes}) {
+    if (view === 'phone') return {live: false, why: 'phone'};
+    if (normalizeLayoutSetting(setting) === 'one') return {live: false, why: 'setting'};
+    if (!kindOk) return {live: false, why: 'terminal'};
+    const {tiled} = splitPanes(w);
+    const terms = tiled.filter(p => p.t !== false);
+    if (tiled.length < 2 || terms.length < 1) return {live: false, why: 'single'};
+    if (terms.length > MAX_LIVE_PANES) return {live: false, why: 'many'};
+    const get = b => (sizes && (sizes.get ? sizes.get(b) : sizes[b])) || null;
+    const known = terms.find(p => get(p.b) && p.r[2] > 0 && p.r[3] > 0);
+    if (!known) return {live: false, why: 'unknown'};
+    const k = get(known.b), gridCols = k.cols / known.r[2], gridRows = k.rows / known.r[3];
+    let min = Infinity;
+    for (const p of terms) {
+      const g = get(p.b) || {cols: Math.max(1, Math.round(gridCols * p.r[2])), rows: Math.max(1, Math.round(gridRows * p.r[3]))};
+      const b = paneBox(p.r, W, H).body;
+      min = Math.min(min, fontFor(g.cols, g.rows, b.w, b.h));
+    }
+    return min >= LEGIBLE_PX ? {live: true, why: '', px: min} : {live: false, why: 'small', px: min};
+  }
+  // The pane next to `from` in direction dir ('left'|'right'|'up'|'down'): the nearest whose rect lies
+  // that way, preferring one that overlaps it across; null at the edge.
+  function paneToward(panes, from, dir) {
+    const a = panes.find(p => p.b === from); if (!a) return null;
+    const [ax, ay, aw, ah] = a.r, eps = 1e-3;
+    let best = null, bestKey = null;
+    for (const p of panes) {
+      if (p.b === from) continue;
+      const [x, y, w, h] = p.r;
+      let gap, overlap;
+      if (dir === 'right') { gap = x - (ax + aw); overlap = Math.min(ay + ah, y + h) - Math.max(ay, y); }
+      else if (dir === 'left') { gap = ax - (x + w); overlap = Math.min(ay + ah, y + h) - Math.max(ay, y); }
+      else if (dir === 'down') { gap = y - (ay + ah); overlap = Math.min(ax + aw, x + w) - Math.max(ax, x); }
+      else if (dir === 'up') { gap = ay - (y + h); overlap = Math.min(ax + aw, x + w) - Math.max(ax, x); }
+      else return null;
+      if (gap < -eps) continue;
+      const key = [overlap > eps ? 0 : 1, Math.round(gap * 1e4), -overlap];
+      if (!bestKey || key[0] < bestKey[0] || (key[0] === bestKey[0] && (key[1] < bestKey[1] || (key[1] === bestKey[1] && key[2] < bestKey[2])))) { best = p; bestKey = key; }
+    }
+    return best ? best.b : null;
+  }
+  // The pane to start enlarged on when a window is opened: Rex's own zoom, else none.
+  function rexZoom(w) { return (w && (w.zoomed || w.tiled_zoomed)) || null; }
+
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

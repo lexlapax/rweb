@@ -884,3 +884,65 @@ test('the joystick repeats with Rex for iOS\'s timings', () => {
   assert.equal(K.joyCount('arrow_right', 1000), 7); // 500, 600, ... 1000
   assert.equal(K.joyCount('arrow_right', -1), 0);
 });
+
+// ---- S4: the live split ----
+const W2 = {id: 'window:1', panes: [
+  {b: 'A', r: [0, 0, 0.5, 1], f: false, m: false, t: true, l: 'a'},
+  {b: 'B', r: [0.5, 0, 0.5, 0.5], f: false, m: false, t: true, l: 'b'},
+  {b: 'C', r: [0.5, 0.5, 0.5, 0.5], f: false, m: false, t: false, l: 'files'},
+  {b: 'F', r: [0.2, 0.2, 0.4, 0.4], f: true, m: false, t: true, l: 'float'},
+  {b: 'M', r: [0, 0, 1, 1], f: true, m: true, t: true, l: 'min'},
+]};
+
+test('a window\'s panes split into tiled, floating and minimized, in Rex\'s order', () => {
+  const g = K.splitPanes(W2);
+  assert.deepEqual(g.tiled.map(p => p.b), ['A', 'B', 'C']);
+  assert.deepEqual(g.floating.map(p => p.b), ['F']);
+  assert.deepEqual(g.minimized.map(p => p.b), ['M']);
+  assert.deepEqual(K.splitPanes(null), {tiled: [], floating: [], minimized: []});
+  assert.equal(K.windowOf({windows: [W2]}, 'B'), W2);
+  assert.equal(K.windowOf({windows: [W2]}, 'Z'), null);
+  assert.equal(K.windowOf({blocks: []}, 'A'), null);
+});
+
+test('a pane\'s box has a pixel of gutter and a header over its body', () => {
+  const b = K.paneBox([0.5, 0, 0.5, 0.5], 1000, 600);
+  assert.deepEqual([b.x, b.y, b.w, b.h], [501, 1, 498, 298]);
+  assert.deepEqual([b.body.x, b.body.y, b.body.w, b.body.h], [501, 1 + K.SPLIT_HEADER_PX, 498, 298 - K.SPLIT_HEADER_PX]);
+  assert.equal(K.fontFor(100, 30, 600, 360), 10);
+  assert.equal(K.fontFor(0, 30, 600, 360), 0);
+});
+
+test('a split is live only where every terminal pane can be read', () => {
+  const base = {w: W2, setting: 'auto', view: 'desktop', kindOk: true};
+  // Rex's window is 160 x 48: pane A is 80 x 48. On 1600 x 1000 each pane gets 80 cols in 799 px: 16 px.
+  const sizes = new Map([['A', {cols: 80, rows: 48}]]);
+  const big = K.splitDecision({...base, W: 1600, H: 1000, sizes});
+  assert.equal(big.live, true);
+  assert.ok(big.px >= K.LEGIBLE_PX);
+  // On 700 x 500: 80 cols in 349 px is 7.3 px: one pane at a time.
+  assert.deepEqual(K.splitDecision({...base, W: 700, H: 500, sizes}).live, false);
+  assert.equal(K.splitDecision({...base, W: 700, H: 500, sizes}).why, 'small');
+  assert.equal(K.splitDecision({...base, view: 'phone', W: 1600, H: 1000, sizes}).why, 'phone');
+  assert.equal(K.splitDecision({...base, setting: 'one', W: 1600, H: 1000, sizes}).why, 'setting');
+  assert.equal(K.splitDecision({...base, kindOk: false, W: 1600, H: 1000, sizes}).why, 'terminal');
+  assert.equal(K.splitDecision({...base, W: 1600, H: 1000, sizes: new Map()}).why, 'unknown');
+  assert.equal(K.splitDecision({...base, w: {panes: [W2.panes[0]]}, W: 1600, H: 1000, sizes}).why, 'single');
+  const many = {panes: Array.from({length: 9}, (_, i) => ({b: 'p' + i, r: [i / 9, 0, 1 / 9, 1], f: false, m: false, t: true}))};
+  assert.equal(K.splitDecision({...base, w: many, W: 9000, H: 1000, sizes: new Map([['p0', {cols: 10, rows: 10}]])}).why, 'many');
+  assert.equal(K.normalizeLayoutSetting('one'), 'one');
+  assert.equal(K.normalizeLayoutSetting('x'), 'auto');
+});
+
+test('focus moves to the pane that lies in the direction asked', () => {
+  const tiled = K.splitPanes(W2).tiled;
+  assert.equal(K.paneToward(tiled, 'A', 'right'), 'B');   // overlaps across and nearest (top first)
+  assert.equal(K.paneToward(tiled, 'B', 'down'), 'C');
+  assert.equal(K.paneToward(tiled, 'C', 'up'), 'B');
+  assert.equal(K.paneToward(tiled, 'C', 'left'), 'A');
+  assert.equal(K.paneToward(tiled, 'A', 'left'), null);   // the edge
+  assert.equal(K.paneToward(tiled, 'Z', 'left'), null);
+  assert.equal(K.rexZoom({zoomed: 'B'}), 'B');
+  assert.equal(K.rexZoom({tiled_zoomed: 'C'}), 'C');
+  assert.equal(K.rexZoom({}), null);
+});

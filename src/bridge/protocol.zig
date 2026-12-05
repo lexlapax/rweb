@@ -29,6 +29,9 @@
 //!   focus_block {session, block} / focus_window {session, window}
 //!                                 move Rex's focus as Rex for iOS does when a pane or a tab is picked
 //!                                 on the phone (`session.focus_block`, `session.focus_window`)
+//!   pane                          make this connection a pane socket, for good: it shows one terminal of
+//!                                 a split and takes only `open`, `close_view`, `redraw` and `ping`; no
+//!                                 tree or alerts are sent to it
 //!   ping
 //!   dbg                           keyboard diagnostics (`?dbg=1`), logged only with --debug-input
 //! Server to client: see `hub.zig` (`tree`, `opened`, `theme`, `exited`, `closed`, `mode`, `rex`,
@@ -88,6 +91,8 @@ pub const Msg = union(enum) {
     peek: struct { session: []const u8, block: []const u8 },
     focus_block: struct { session: []const u8, block: []const u8 },
     focus_window: struct { session: []const u8, window: []const u8 },
+    /// Make this connection a pane socket (see the list above).
+    pane,
     ping,
     /// Keyboard diagnostics from the page (`?dbg=1`); logged by a bridge started with
     /// `--debug-input`, ignored otherwise.
@@ -120,6 +125,7 @@ pub fn parse(arena: Allocator, text: []const u8) ParseError!Msg {
         .info => .info,
         .clip => .clip,
         .ping => .ping,
+        .pane => .pane,
         .dbg => .dbg,
         .ls => .{ .ls = .{ .path = try pathField(o, "path", true), .at = try target(o) } },
         .dl => .{ .dl = .{ .path = try pathField(o, "path", false), .at = try target(o) } },
@@ -303,6 +309,7 @@ fn parseT(text: []const u8) ParseError!Msg {
 test "simple messages" {
     try testing.expectEqual(Msg.tree, try parseT("{\"t\":\"tree\"}"));
     try testing.expectEqual(Msg.ping, try parseT("{\"t\":\"ping\"}"));
+    try testing.expectEqual(Msg.pane, try parseT("{\"t\":\"pane\"}"));
     try testing.expectEqual(Msg.redraw, try parseT("{\"t\":\"redraw\"}"));
     try testing.expectEqual(Msg.info, try parseT("{\"t\":\"info\"}"));
     try testing.expectEqual(Msg{ .term_action = .{ .action = .clear } }, try parseT("{\"t\":\"term_action\",\"action\":\"clear\"}"));
@@ -468,6 +475,7 @@ const one_of_each = [_][]const u8{
     "{\"t\":\"peek\",\"session\":\"s\",\"block\":\"b\"}",
     "{\"t\":\"focus_block\",\"session\":\"s\",\"block\":\"b\"}",
     "{\"t\":\"focus_window\",\"session\":\"s\",\"window\":\"w\"}",
+    "{\"t\":\"pane\"}",
     "{\"t\":\"ping\"}",
     "{\"t\":\"dbg\",\"what\":\"anything\"}",
 };

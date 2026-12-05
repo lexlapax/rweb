@@ -57,6 +57,8 @@ if (new URLSearchParams(location.search).has('token')) {
 const kind = K.pickTerm(new URLSearchParams(location.search).get('term'), LS.get('term', 'wterm'));
 const loadScript = src => new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = () => no(new Error('could not load ' + src)); document.head.append(s); });
 let term = null, fitAddon = null, termKind = 'xterm', startupNote = null;
+// The live split's state (see "S4" below); here because layout and the theme read it from the start.
+const split = {live: false, win: null, enlarged: null, zoomSeen: new Set(), views: new Map(), sizes: new Map(), body: null, why: ''};
 let wtermPaste = () => {};                // set to sendPaste once the page is ready
 if (kind === 'wterm') {
   try {
@@ -335,6 +337,11 @@ term.attachCustomKeyEventHandler(e => {
   if (state.soft && (e.key === 'Enter' || e.key === 'Backspace')) return true;
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') return true;      // paste
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) return true; // copy
+  // Ctrl+Alt+arrow moves the focus to the pane that way in a live split (keys.js `paneToward`).
+  if (split.live && e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && /^Arrow/.test(e.key)) {
+    if (e.type === 'keydown') splitMove(e.key.slice(5).toLowerCase());
+    e.preventDefault(); return false;
+  }
   if (!canType()) { if (e.type === 'keydown' && state.current && !link.healthy) notice(whyNot()); return false; }
   const mods = {shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, super: e.metaKey};
   const text = (e.key.length === 1 && !e.ctrlKey && !e.metaKey) ? e.key : '';
@@ -354,7 +361,7 @@ let fitTimer = 0, lastFit = '';
 function scheduleFit() {
   clearTimeout(fitTimer);
   fitTimer = setTimeout(() => {
-    if (!autoFitOn() || !ready() || state.observe || !state.rexUp || document.visibilityState !== 'visible') return;
+    if (!autoFitOn() || split.live || !ready() || state.observe || !state.rexUp || document.visibilityState !== 'visible') return;
     const stage = $('stage'); if ($('pane').hidden) return;
     const d = term.proposeDimensions(stage.clientWidth - 2, stage.clientHeight);
     if (!d || (d.cols === state.cols && d.rows === state.rows)) return;
@@ -365,6 +372,12 @@ function scheduleFit() {
 function layout() {
   const stage = $('stage');
   if ($('pane').hidden) return;
+  if (split.live && split.body) {
+    // A pane of a live split: drawn at Rex's size, the font fitted to its box (never resized from here).
+    term.fitFont(state.fontSize, split.body.w, split.body.h);
+    for (const v of split.views.values()) fitPaneView(v);
+    return;
+  }
   if (autoFitOn()) { $('term').style.transform = ''; term.setFontPx(state.fontSize); scheduleFit(); return; }
   if (termKind === 'wterm') {
     // No CSS scaling for wterm (it would break its cell measuring and typing overlay): the font shrinks instead.
@@ -377,7 +390,7 @@ function layout() {
   const scale = K.fitScale(stage.clientWidth, screen.offsetWidth);
   $('term').style.transform = scale < 1 ? `scale(${scale})` : '';
 }
-new ResizeObserver(layout).observe($('stage'));
+new ResizeObserver(() => { renderSplit(); layout(); }).observe($('stage'));
 
 // The visible height changes when a soft keyboard opens: follow it so the cursor stays in view.
 function followViewport() {
@@ -408,10 +421,12 @@ function applyChromePalette(p) {
   for (const [k, v] of Object.entries(vars)) r.style.setProperty(k, v);
   $('theme-color').setAttribute('content', p.panelSubtle);
   if (termKind === 'wterm') {
-    term.options.theme = {
+    state.termTheme = {
       foreground: p.termFg, background: p.termBg, cursor: p.termCursor,
       palette: p.palette.map((c, i) => `${i}=${String(c).replace(/^#/, '')}`),
     };
+    term.options.theme = state.termTheme;
+    for (const v of split.views.values()) if (v.term) v.term.options.theme = state.termTheme;
   } else {
     const xt = {foreground: p.termFg, background: p.termBg, cursor: p.termCursor, selectionBackground: p.selectionBg};
     p.palette.forEach((c, i) => { if (XTERM_ANSI[i]) xt[XTERM_ANSI[i]] = c; });
@@ -776,7 +791,7 @@ function handleMessage(m) {
       state.exited = (m.exited !== undefined && m.exited !== null) ? m.exited : null;
       $('empty').hidden = true; $('pane').hidden = false; $('keys').hidden = false;
       renderPhoneChrome();
-      term.resize(m.cols, m.rows); layout(); updateControls(); renderStatus();
+      term.resize(m.cols, m.rows); split.sizes.set(m.block, {cols: m.cols, rows: m.rows}); renderSplit(); layout(); updateControls(); renderStatus();
       if (focusOnOpen() && !fromAlert) term.focus();
       pumpUploads();
       break;
@@ -974,7 +989,7 @@ function renderCrumb() {
     $('tab-add').disabled = state.observe;
     $('tab-add').onclick = () => { state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now()}; send({t: 'new_terminal', session: info.s.id}); };
   }
-  renderPhoneChrome(); renderSwitcher();
+  renderPhoneChrome(); renderSwitcher(); renderSplit();
   requestAnimationFrame(layout);
 }
 
@@ -1317,6 +1332,158 @@ function maybeRestore() {
   if (exists) openBlock(last.session, last.block, true);
 }
 
+// ---- S4: the live split on tablet and desktop (keys.js `splitDecision`, docs/split-layout.md) ----
+// A window with several panes is drawn as Rex lays it out where every pane can be read: the focused
+// pane is the page's own terminal (typing, selection and the key bar work as before), each other
+// terminal pane is a view on its own pane socket (`{t:'pane'}`: output only; the bridge refuses
+// anything else on it), a pane that is not a terminal is a labelled placeholder, floating panes are
+// drawn above at their rects. Clicking a pane focuses it (and Rex's focus, as `pickPane` does);
+// Ctrl+Alt+arrow moves by direction; a header's ⤢ or a double-click enlarges a pane to today's
+// single-terminal view. Panes are drawn at Rex's sizes: nothing here resizes Rex.
+function layoutSetting() { return K.normalizeLayoutSetting(LS.get('layout', 'auto')); }
+function splitWindow() { const info = currentInfo(); return info ? {info, w: K.windowOf(info.s, info.b.id)} : null; }
+function splitEnlarge(bid) {
+  split.enlarged = bid;
+  if (bid && state.current && bid !== state.current.block) pickPane(state.current.session, bid);
+  renderSplit(); layout();
+}
+function splitMove(dir) {
+  const sw = splitWindow(); if (!sw || !sw.w) return;
+  const {tiled} = K.splitPanes(sw.w);
+  const to = K.paneToward(tiled.filter(p => p.t !== false), state.current.block, dir);
+  if (to) pickPane(sw.info.s.id, to);
+}
+function renderSplit() {
+  const stage = $('stage');
+  const sw = (views.now && !isPhone()) ? splitWindow() : null;
+  const w = sw && sw.w;
+  // While a pane of the same window opens, the split stays as drawn (its view keeps showing it).
+  if (!ready() && split.live && w && w.id === split.win && !split.enlarged) return;
+  let live = false;
+  if (w) {
+    if (split.win !== w.id) {
+      split.win = w.id; split.enlarged = null;
+      // Rex's own zoom is where the page starts, once per window.
+      const z = K.rexZoom(w);
+      if (z && !split.zoomSeen.has(w.id)) { split.zoomSeen.add(w.id); split.enlarged = z; if (z !== sw.info.b.id && w.panes.some(p => p.b === z && p.t !== false)) { pickPane(sw.info.s.id, z); return; } }
+    }
+    if (split.enlarged && !w.panes.some(p => p.b === split.enlarged)) split.enlarged = null;
+    const d = K.splitDecision({w, setting: layoutSetting(), view: views.now.view, kindOk: termKind === 'wterm', W: stage.clientWidth, H: stage.clientHeight, sizes: split.sizes});
+    split.why = d.why;
+    live = d.live && !split.enlarged && ready();
+  } else split.win = null;
+  split.live = live;
+  document.documentElement.toggleAttribute('data-split', live);
+  // Why a split window is shown one pane at a time (keys.js `splitDecision`), for tests and diagnostics.
+  if (w && !live) document.documentElement.dataset.splitWhy = split.enlarged ? 'enlarged' : split.why; else delete document.documentElement.dataset.splitWhy;
+  $('tab-split').hidden = !(w && split.enlarged && K.splitPanes(w).tiled.length > 1 && !isPhone());
+  const keep = new Set();
+  if (live) {
+    const W = stage.clientWidth, H = stage.clientHeight, sid = sw.info.s.id, cur = sw.info.b.id;
+    const {tiled, floating} = K.splitPanes(w);
+    for (const p of [...tiled, ...floating]) {
+      const box = K.paneBox(p.r, W, H), z = p.f ? 3 : 1;
+      keep.add(p.b);
+      const hdr = splitPart(stage, 'phdr', p.b, () => {
+        const h = el('div', 'phdr'); h.append(el('span', 'plabel'), el('button', 'pbig', '⤢'));
+        h.lastChild.setAttribute('aria-label', 'Enlarge this pane'); h.lastChild.title = 'Enlarge (double-click a header)';
+        return h;
+      });
+      hdr.querySelector('.plabel').textContent = p.l || blockLabel(sw.info.s, p.b) || 'pane';
+      hdr.querySelector('.pbig').onclick = e => { e.stopPropagation(); splitEnlarge(p.b); };
+      hdr.onclick = () => { if (p.t !== false) pickPane(sid, p.b); };
+      hdr.ondblclick = () => { if (p.t !== false) splitEnlarge(p.b); };
+      hdr.classList.toggle('focused', p.b === cur);
+      place(hdr, {x: box.x, y: box.y, w: box.w, h: K.SPLIT_HEADER_PX}, z + 1);
+      if (p.b === cur) { split.body = box.body; place($('term'), box.body, z); $('term').classList.add('in-split'); }
+      else if (p.t === false) {
+        const ph = splitPart(stage, 'pholder', p.b, () => el('div', 'pholder'));
+        ph.textContent = `${p.l || 'pane'}: not a terminal (shown in Rex)`;
+        place(ph, box.body, z);
+      } else {
+        const v = ensurePaneView(sid, p.b);
+        v.body = box.body; place(v.host, box.body, z); fitPaneView(v);
+      }
+    }
+  } else {
+    split.body = null;
+    $('term').classList.remove('in-split'); for (const k of ['left', 'top', 'width', 'height', 'z-index']) $('term').style.removeProperty(k);
+  }
+  for (const n of [...stage.querySelectorAll('.phdr, .pholder')]) if (!keep.has(n.dataset.b)) n.remove();
+  for (const [bid, v] of split.views) if (!keep.has(bid) || bid === (sw && sw.info.b.id) || (sw && v.sid !== sw.info.s.id)) closePaneView(v);
+}
+function splitPart(stage, cls, bid, make) {
+  let n = [...stage.getElementsByClassName(cls)].find(x => x.dataset.b === bid);
+  if (!n) { n = make(); n.dataset.b = bid; stage.append(n); }
+  return n;
+}
+// Important: the page's terminal has a full-stage size in the style sheet outside a split.
+function place(n, b, z) {
+  for (const [k, v] of [['left', b.x + 'px'], ['top', b.y + 'px'], ['width', b.w + 'px'], ['height', b.h + 'px'], ['z-index', String(z)]]) n.style.setProperty(k, v, 'important');
+}
+// ---- pane views: one pane socket and one wterm each ----
+function ensurePaneView(sid, bid) {
+  const had = split.views.get(bid);
+  if (had && had.sid === sid) return had;
+  if (had) closePaneView(had);
+  const host = el('div', 'pview'), body = el('div', 'pterm'), cover = el('div', 'pcover');
+  host.dataset.b = bid; host.append(body, cover); $('stage').append(host);
+  cover.title = 'Click to type here';
+  // The cover goes away with this view as the pane becomes the page's own: keep the keyboard on it.
+  cover.onclick = () => { pickPane(sid, bid); if (focusOnOpen()) requestAnimationFrame(() => term.focus()); };
+  cover.ondblclick = () => splitEnlarge(bid);
+  const v = {sid, bid, host, body: null, el: body, term: null, ws: null, opened: false, retry: 0, timer: 0, closed: false};
+  split.views.set(bid, v);
+  window.makeWtermTerminal(body, {fontSize: state.fontSize}).then(t => {
+    if (v.closed) { try { t.wt.destroy(); } catch {} return; }
+    v.term = t; t.onData(() => {});                      // nothing typed here: typing goes to the focused pane
+    if (t.textarea) { t.textarea.tabIndex = -1; t.textarea.readOnly = true; }
+    // wterm takes the keyboard when it starts: give it back to the focused pane, and never take it.
+    host.addEventListener('focusin', () => { try { t.blur(); } catch {} if (split.live && focusOnOpen()) term.focus(); });
+    if (host.contains(document.activeElement)) { try { t.blur(); } catch {} if (focusOnOpen()) term.focus(); }
+    if (state.termTheme) t.options.theme = state.termTheme;
+    paneConnect(v);
+  }).catch(e => { console.warn('pane view', e); });
+  return v;
+}
+function paneConnect(v) {
+  clearTimeout(v.timer); v.timer = 0;
+  if (v.closed) return;
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws${location.search}`);
+  ws.binaryType = 'arraybuffer'; v.ws = ws; v.opened = false;
+  let first = true;
+  ws.onmessage = ev => {
+    if (v.ws !== ws || v.closed) return;
+    if (first) {
+      first = false;
+      if (state.tokenMode && !K.looksLikeRweb(ev.data)) { try { ws.close(); } catch {} return; }
+      ws.send(JSON.stringify({t: 'pane'})); ws.send(JSON.stringify({t: 'open', session: v.sid, block: v.bid}));
+    }
+    if (typeof ev.data !== 'string') { if (v.opened) v.term.write(new Uint8Array(ev.data)); return; }
+    let m; try { m = JSON.parse(ev.data); } catch { return; }
+    if (m.t === 'opened' && m.session === v.sid && m.block === v.bid) {
+      v.opened = true; v.retry = 0;
+      split.sizes.set(v.bid, {cols: m.cols, rows: m.rows});
+      v.term.resize(m.cols, m.rows); fitPaneView(v);
+    }
+  };
+  ws.onclose = () => {
+    if (v.ws !== ws || v.closed) return;
+    v.opened = false; v.retry = Math.min(8000, (v.retry || 250) * 2);
+    v.timer = setTimeout(() => paneConnect(v), v.retry);
+  };
+}
+function fitPaneView(v) { if (v.term && v.body) v.term.fitFont(state.fontSize, v.body.w, v.body.h); }
+function closePaneView(v) {
+  v.closed = true; clearTimeout(v.timer);
+  if (v.ws) { const ws = v.ws; v.ws = null; try { ws.close(); } catch {} }
+  if (v.term) { try { v.term.wt.destroy(); } catch {} }
+  v.host.remove();
+  if (split.views.get(v.bid) === v) split.views.delete(v.bid);
+}
+setInterval(() => { for (const v of split.views.values()) if (v.ws && v.ws.readyState === 1) v.ws.send('{"t":"ping"}'); }, 3000);
+$('tab-split').onclick = () => splitEnlarge(null);
+
 // ---- the three views: phone, tablet and desktop (keys.js `viewMode`, docs/split-layout.md) ----
 // The View item in the ⋯ menu chooses, remembered on this device; `?view=phone|tablet|desktop|auto`
 // chooses for that page load only. The root element carries `data-view`, and `data-narrow` /
@@ -1519,6 +1686,14 @@ function buildSettings(pop) {
     const vw = item(pop, label, () => { closePop(); setViewSetting(K.nextViewSetting(views.setting)); notice(`View: ${K.VIEW_LABELS[views.setting]}`); }, 'pop-view');
     vw.title = 'Phone, tablet or desktop layout; Auto picks from the screen';
   }
+  if (!isPhone()) {
+    const lay = layoutSetting();
+    const it = item(pop, lay === 'one' ? 'Layout: one pane at a time' : 'Layout: Auto (split where it can be read)', () => {
+      closePop(); LS.set('layout', lay === 'one' ? 'auto' : 'one'); split.enlarged = null; renderSplit(); layout();
+      notice(layoutSetting() === 'one' ? 'Layout: one pane at a time' : 'Layout: Auto');
+    }, 'pop-layout');
+    it.title = 'Draw a split window as Rex does where every pane can be read, or always one pane';
+  }
   { const dg = LS.get('diag', false); const it = item(pop, dg ? 'Touch diagnostics: on' : 'Touch diagnostics: off', () => { LS.set('diag', !dg); location.reload(); }); it.setAttribute('role', 'menuitemcheckbox'); it.setAttribute('aria-pressed', String(dg)); }
   item(pop, termKind === 'wterm' ? 'Terminal: wterm (switch to the older xterm.js)' : 'Terminal: xterm.js (switch back to wterm)', () => {
     LS.set('term', termKind === 'wterm' ? 'xterm' : 'wterm');
@@ -1537,6 +1712,8 @@ function buildSettings(pop) {
 }
 $('tab-menu').onclick = () => openPop($('tab-menu'), pop => {
   const info = currentInfo(); if (!info) return; const {s, b} = info;
+  if (split.live) item(pop, 'Enlarge this pane', () => { closePop(); splitEnlarge(b.id); });
+  else if (split.enlarged) item(pop, 'Show the split', () => { closePop(); splitEnlarge(null); });
   item(pop, 'Rename terminal…', async () => { closePop(); const l = await ask({title: 'Rename terminal', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;
   item(pop, 'New terminal', () => { closePop(); state.pendingNew = {session: s.id, count: s.blocks.length, viewGen: state.viewGen, at: Date.now()}; send({t: 'new_terminal', session: s.id}); }).disabled = state.observe;
   item(pop, 'Close terminal…', async () => { closePop(); if (await confirmAction({title: 'Close terminal?', message: `The program running in "${b.label}" will end.`, ok: 'Close terminal'})) send({t: 'close_block', session: s.id, block: b.id}); }).disabled = state.observe;

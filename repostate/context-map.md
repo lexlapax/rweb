@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V4 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S4 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -104,11 +104,22 @@ Details in docs/split-layout.md "V3, second part".
 **Done: V4** (2026-12-05): the phone's key row in Rex's style with the arrow joystick (keys.js `joyDir`,
 `joyCount`; Rex's 500 / 250 / 100 ms timings). Details in docs/split-layout.md "V4".
 
-**Next.** S4 (the live split on tablet and desktop) in worktree `wt/split-s0`, then S6, S7.
+**Done: S4** (2026-12-05): the live split on tablet and desktop where every pane can be read; the
+focused pane is the page's terminal, the others are views on pane sockets (`{t:"pane"}`, which the
+bridge limits to `open`, `close_view`, `redraw`, `ping`). Caps: 64 WebSockets, 128 connections. Details
+in docs/split-layout.md "S4". The test session's three panes were resized by the test with
+`rex block call … resize` (ours only).
+
+**Next.** S6 (split and resize from the browser) in worktree `wt/split-s0`, then S7.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: S4
+The live split and pane sockets. Checks: `zig build test` (exit 0), `zig build web-test` (63 pass),
+`zig fmt --check src build.zig tools`, `repostate verify`; live in the built-in browser against this
+Mac's Rex (revision 24).
 
 ## 2026-12-05: V4
 The phone's key row and arrow joystick. Checks: `zig build web-test` (59 pass), `zig build test` (exit 0),
