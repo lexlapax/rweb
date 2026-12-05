@@ -326,8 +326,8 @@ frame bounded at 512 panes per session, `view.max_panes_per_view`; the page's th
 caches pruned on every tree frame) and the rest checked or accepted with reasons. The user guide (section
 9), the README and the CHANGELOG ("Unreleased (0.5.0)") describe the three views and the split. Not done
 from this session: the live run against Rex revision 31 on Linux (this session cannot reach the Linux
-machine), Android, and new screenshots (the shells in the test session print this
-machine's name in their prompt; screenshots for the README need a neutral prompt).
+machine) and Android. New README screenshots (desktop, tablet, three phone screens) were taken later
+the same day against a scratch Rex with neutral prompts; how is in assets/screenshots/README.md.
 
 ### S6: splitting and moving borders from the browser (2026-12-05)
 
@@ -603,6 +603,10 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 ## Owner's decisions (2026-12-04, 2026-12-05)
 
+- **Tablet chrome (2026-12-05):** tablets keep the desktop's tab strip and pane headers beside the docked
+  list, with the live split; not the phone's header and pill as the tablet section first said.
+- **Push `main` (2026-12-05):** yes.
+
 1. Match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane switcher pill, swipe
    and switcher grid.
 2. **Focus: decided from a test of the real iOS app.** Tested 2026-12-05 (observations above): the app
@@ -624,10 +628,6 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
   new rects (as Rex.app does when it shows the window)? Today it does not, so a pane narrowed in rweb
   alone may fall back to one pane at a time.
 
-- The tablet's chrome: the plan says the tablet shows the phone view's terminal screen (header, pill,
-  switcher) beside the docked list; what is built shows the desktop's tab strip and pane headers beside
-  the docked list, with the live split. Recommended: keep the desktop chrome on tablets, which have room
-  for it and for the live split; the owner decides.
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.
 - The key row's contents: a screenshot of Rex for iOS with the software keyboard up.

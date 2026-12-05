@@ -11,9 +11,16 @@ away from your Rex machines.** Open your Rex sessions in a phone, tablet or lapt
 prompt that is waiting, run the quick command, and go. Not affiliated with Superlogical.
 
 <p align="center">
-  <img src="assets/screenshots/desktop.png" alt="rweb 0.4.0 in a desktop browser: the Rex-matching Sessions sidebar with a waiting-for-input badge, elevated active tab pill, framed terminal running vim, and a top-anchored Terminal alert toast with an Open button" width="600">
+  <img src="assets/screenshots/desktop.png" alt="rweb in a desktop browser: the Sessions sidebar with a waiting-for-input dot, a window split live into an editor pane and a shell pane, and a Terminal alert toast with an Open button" width="600">
   &nbsp;
-  <img src="assets/screenshots/phone.png" alt="rweb 0.4.0 on a phone: a terminal showing rweb --version and git log, the waiting-for-input dot on the sessions button, and the key bar with Enter, ^C, and Esc emphasized" width="200">
+  <img src="assets/screenshots/phone.png" alt="rweb on a phone: a terminal under a floating header with back, the tab's tile and ⋯, the pane pill with E and S and a + to split, and the key row with the arrow joystick" width="200">
+</p>
+<p align="center">
+  <img src="assets/screenshots/phone-list.png" alt="rweb's phone session list: each session's tabs as rows in inset cards, a split tab showing 2 panes, and the search field" width="200">
+  &nbsp;
+  <img src="assets/screenshots/phone-switcher.png" alt="rweb's phone switcher: a card per tab with the end of its terminal's text, and dots for the host's sessions" width="200">
+  &nbsp;
+  <img src="assets/screenshots/tablet.png" alt="rweb on a tablet: the session list docked on the left and a split window drawn live with two panes" width="400">
 </p>
 <p align="center">
   <img src="assets/screenshots/desktop-light.png" alt="rweb 0.4.0 in Merino Light theme: light sidebar, elevated tab pill, and framed terminal synced to light colours" width="400">
