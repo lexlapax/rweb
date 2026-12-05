@@ -29,9 +29,10 @@ key is `id_rsa` in the owner's 1Password; offer it alone, or the AUR refuses aft
 `ssh-add -L | grep ' id_rsa$' > <tmp>.pub`, then `GIT_SSH_COMMAND="ssh -o IdentitiesOnly=yes -i <tmp>.pub"
 git push origin master` with `SSH_AUTH_SOCK` on the 1Password agent. Pull the clone (https) first.
 
-**In flight.** `main` holds unpushed commits (the AUR record, the upstream-check record and all of the
-0.5.0 work through S7, made in worktree `wt/split-s0` and merged fast-forward; the worktree is kept for
-the rest of S7). winget: the 0.4.0 pull request (#496491 in
+**In flight.** Nothing unpushed: all 0.5.0 work is on `main` and pushed (owner's yes, 2026-12-05). It
+was made in worktree `~/projects/lexlapax/.worktrees/rweb/split-s0` (branch `wt/split-s0`, level with
+`main`), kept for the rest of S7; remove it after the release. No test bridge, scratch Rex or
+`rweb-test-` session is left running. winget: the 0.4.0 pull request (#496491 in
 `microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
 
 **Not deployed, on purpose** (owner, 2026-12-05): 0.4.1 is not deployed through `setup-repo`; the hosts
@@ -142,7 +143,13 @@ the app's clock and compose keys and its layout map. Details in docs/split-layou
 the tab's last pane; rweb now does the same. Header swipes go to the next tab, as rweb did. Test sessions
 `rweb-test-ios` and `rweb-test-sim` (ours) closed. Nothing waits on the owner's phone now.
 
-**Next.** The rest of S7: a live `zig build rex-test` against Rex
+**0.5.0 decisions (owner, 2026-12-05), all built:** three views (phone mirrors Rex for iOS, tablet keeps
+the desktop chrome with the docked list, desktop as it was); picking a pane or tab moves Rex's focus;
+splits and border moves from the browser; after one, `size_pane` sizes only the panes it touched, without
+`own`; the phone key row in Rex's three groups; a swipe past the last pane splits.
+
+**Next (session saved here at the owner's request, 2026-12-05, to restart from the command line).** The
+rest of S7: a live `zig build rex-test` against Rex
 revision 31 on a Linux machine (a session that can reach it: this one was web-tainted and could not read
 the SSH setup) and the Android emulator; then the 0.5.0 release (`release` workflow) and the upstream
 check after it. No setup-repo deployment before 0.5.0. The owner said to carry on to the end and stop
