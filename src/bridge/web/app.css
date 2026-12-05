@@ -875,7 +875,8 @@ dialog input, dialog textarea {
 .pop.sheet .sheet-done { flex: none; color: var(--accent); font-weight: 600; text-align: right; min-height: 32px; }
 
 /* ---- the phone view: the key row (V4), one row above the keyboard with the arrow joystick ---- */
-#joy { display: none; }
+#joy, #kbd-key { display: none; }
+#keys-right { display: contents; }
 :root[data-view="phone"] #keys { background: var(--term-bg); border-top: 0; padding: 4px 8px 6px; }
 :root[data-view="phone"] #keys:not(.expanded) #keys-pad [data-pos="up"],
 :root[data-view="phone"] #keys:not(.expanded) #keys-pad [data-pos="down"],
@@ -889,6 +890,25 @@ dialog input, dialog textarea {
   display: grid; place-items: center; flex: none; position: relative;
   width: 44px !important; height: 38px; padding: 0; border-radius: 19px !important; touch-action: none;
 }
+/* Rex for iOS's groups (the owner's screenshot, 2026-12-05): capsules of keys with no gaps, symbols for
+   the modifiers and Tab, and the joystick with the keyboard key held at the right while the rest scrolls. */
+:root[data-view="phone"] #keys:not(.expanded) #keys-main { gap: 0; align-items: center; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-main button { order: var(--po, 15); border-radius: 0; box-shadow: none; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="1"],
+:root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="10"] { border-radius: 19px 0 0 19px; padding-left: 8px; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="10"] { margin-left: 8px; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="2"],
+:root[data-view="phone"] #keys:not(.expanded) [data-pos="toggle"] { border-radius: 0 19px 19px 0; padding-right: 8px; }
+:root[data-view="phone"] #keys:not(.expanded) [data-pos="toggle"] { box-shadow: none; margin-right: 8px; }
+:root[data-view="phone"] #keys:not(.expanded) button[data-sym] { font-size: 0; }
+:root[data-view="phone"] #keys:not(.expanded) button[data-sym]::after { content: attr(data-sym); content: attr(data-sym) / ""; font: 19px -apple-system, system-ui, sans-serif; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-right {
+  display: flex; order: 30; position: sticky; right: 0; margin-left: auto; flex: none;
+  background: var(--fab); border-radius: 19px; box-shadow: -8px 0 8px var(--term-bg);
+}
+:root[data-view="phone"] #keys:not(.expanded) #keys-right button { order: 0; background: transparent; }
+:root[data-view="phone"] #keys:not(.expanded) #kbd-key { display: grid; place-items: center; color: var(--fg); }
+:root[data-view="phone"] #keys.expanded #keys-right { display: none; }
 #joy::before { content: ""; position: absolute; inset: 6px 9px; border-radius: 50%; border: 1px solid var(--line); }
 #joy .knob { width: 16px; height: 16px; border-radius: 50%; background: var(--dim); transition: transform .08s; pointer-events: none; }
 #joy.active .knob { background: var(--accent); transition: none; }

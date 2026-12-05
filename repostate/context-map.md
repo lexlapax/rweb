@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 done but Linux rev 31 and Android; simulator checks, README screenshots and `size_pane` done; 0.5.0 not released).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 done but Linux rev 31 and Android; simulator checks, README screenshots, `size_pane` and the Rex-style key row done; 0.5.0 not released).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -134,8 +134,11 @@ tablets keep the desktop chrome; push `main` (pushed with this commit).
 **Decided (owner, 2026-12-05):** keep Rex's focus moving when a pane or tab is picked; size the panes a
 split or drag touched (built, `size_pane`). `main` pushed with this commit.
 
-**Waits on the owner (phone in hand):** a screenshot of Rex for iOS with the software keyboard up, and
-the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on
+**Done: the phone key row from the owner's Rex for iOS screenshot** (2026-12-05): three capsules as in
+the app (Esc ^C; ⌃ ⌥ ⇧ ⇥ Enter ⋯; joystick and a hide/show-keyboard key held at the right). Not copied:
+the app's clock and compose keys and its layout map. Details in docs/split-layout.md "V4".
+
+**Waits on the owner (phone in hand):** the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on
 the terminal, then on the header; close the session after). Tried through iPhone Mirroring on
 2026-12-05: no software keyboard there, a drag selects text, a sideways scroll does nothing.
 

@@ -1968,15 +1968,19 @@ async function doPaste() {
     if (k.latch) { b.dataset.latch = k.latch; b.setAttribute('aria-pressed', 'false'); }
     if (k.tone) b.dataset.tone = k.tone;
     if (k.key === 'enter') b.dataset.enter = '';
+    if (k.po) { b.style.setProperty('--po', k.po); b.dataset.po = k.po; }
+    if (k.sym) b.dataset.sym = k.sym;
     b._k = k; parent.append(b);
   };
   K.ROW_MAIN.forEach(k => make(k, main));
   const toggle = el('button', '', '⌃'); toggle.setAttribute('aria-label', 'More keys'); toggle.setAttribute('aria-expanded', 'false');
+  toggle.dataset.sym = '⋯';
   const toggleKeys = () => {
     const open = $('keys-more').hidden;
     $('keys-more').hidden = !open;
     toggle.setAttribute('aria-expanded', String(open));
     toggle.textContent = open ? '⌄' : '⌃';
+    toggle.dataset.sym = open ? '⌄' : '⋯';
     $('keys').classList.toggle('expanded', open);
     // Expanded, Home, End and Paste join the modifiers so the left block is an even 5 x 2 grid.
     const fill = [...$('keys').querySelectorAll('button')].filter(b => (b._k && (b._k.key === 'home' || b._k.key === 'end')) || b.dataset.keep === 'paste');
@@ -2016,11 +2020,28 @@ async function doPaste() {
     if (tap && on && on.closest('button') === paste) doPaste();
   };
   more.append(paste);
-  // The phone's arrow joystick (Rex for iOS's), first in the row; hidden in the other views.
+  // The phone's right-hand group, as in Rex for iOS: the arrow joystick and a key that hides or shows
+  // the keyboard, kept at the row's right end while the rest scrolls; hidden in the other views.
   const joy = el('button', 'joy'); joy.id = 'joy'; joy.type = 'button';
   joy.setAttribute('aria-label', 'Arrow keys: drag up, down, left or right; hold to repeat');
   joy.append(el('span', 'knob'));
-  main.prepend(joy);
+  const kbd = el('button', ''); kbd.id = 'kbd-key'; kbd.type = 'button';
+  // A keyboard with a down chevron, as Rex for iOS draws it (built node by node: the page sets no HTML).
+  const NS = 'http://www.w3.org/2000/svg', svgEl = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const a in attrs) n.setAttribute(a, attrs[a]); return n; };
+  const icon = svgEl('svg', {viewBox: '0 0 26 22', width: 26, height: 22, 'aria-hidden': 'true', fill: 'none', stroke: 'currentColor', 'stroke-width': 1.6, 'stroke-linecap': 'round'});
+  icon.append(svgEl('rect', {x: 1.5, y: 1.5, width: 23, height: 13, rx: 2.5}),
+    svgEl('path', {d: 'M5.5 5.5h1M9.5 5.5h1M13.5 5.5h1M17.5 5.5h1M5.5 8.5h1M9.5 8.5h1M13.5 8.5h1M17.5 8.5h1M8 11.5h10M10 18l3 2.5 3-2.5'}));
+  kbd.append(icon);
+  kbd.setAttribute('aria-label', 'Hide or show the keyboard');
+  // Pressing it must not move the focus itself: the tap decides from where the focus was.
+  kbd.onpointerdown = e => e.preventDefault();
+  kbd.onclick = () => {
+    const t = $('term');
+    if (t && t.contains(document.activeElement)) document.activeElement.blur();
+    else if (term && canType()) term.focus();
+  };
+  const right = el('div', ''); right.id = 'keys-right'; right.append(joy, kbd);
+  main.append(right);
 })();
 
 // ---- the arrow joystick (keys.js `joyDir`, `joyCount`) ----

@@ -10,7 +10,8 @@ the Rex API revisions it speaks.
 - Phone, laid out as Rex for iOS: the session list with a row per tab, the terminal pushed over it with
   the browser's back, the pane pill with `+` (split right), the switcher with each tab's last lines
   (`peek`) and the session dots, swipes between panes and tabs, the grouped ⋯ menu with settings as a
-  sheet, and the key row with the arrow joystick (Rex's 500 / 250 / 100 ms repeat).
+  sheet, and the key row in Rex's three groups (Esc and ^C; ⌃ ⌥ ⇧ ⇥ Enter; the arrow joystick with Rex's
+  500 / 250 / 100 ms repeat and a key that hides or shows the keyboard).
 - Tablet: the list docked on the left, open at first and collapsible.
 - Split windows on tablet and desktop: drawn live where every pane can be read; the focused pane is the
   page's terminal and the others are shown through pane sockets (`{t:"pane"}`, output only); enlarge,

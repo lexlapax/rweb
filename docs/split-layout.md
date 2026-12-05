@@ -41,7 +41,7 @@ with the app's default theme, which is dark):
 | Switcher | The tab shrinks into a two-column grid of the session's tabs; `✕` replaces back; below, a host chooser, the session's name and one page dot per session. | The same; thumbnails are `peek` text. A host chooser is left out (rweb serves one host). |
 | `⋯` menu | Split Pane, Close Pane; New Tab, Rename Tab, Mark as Unread, Move Tab, Close Tab; Settings; Rename Session, Close Session (red). | Grouped the same way with rweb's actions (Copy text, Download, Upload, Fit, Paste join it); split and pane items arrive with S6. |
 | Settings | A full-screen sheet of inset grouped lists (General, Remote Hosts, Tailscale; Interface, Themes; Terminal, Keyboard; Developer; About) and a search field. | rweb's settings (view, auto-fit, theme, keys, About) in the same grouped-list form; today they are menu items. |
-| Keyboard | Settings name an on-screen keyboard (autocorrect off by default, "keep keyboard open", "open keyboard manually") and a **joystick** for the arrows (repeat delay 0.50 s, up and down every 0.25 s, left and right every 0.10 s). The key row itself is not visible through iPhone Mirroring, which uses the Mac's keyboard. | rweb's key bar becomes one row above the keyboard in the same style, with a joystick for the arrows using those timings; its extra keys stay rweb's. The row's exact contents wait for a screenshot from the owner's phone. |
+| Keyboard | Settings name an on-screen keyboard (autocorrect off by default, "keep keyboard open", "open keyboard manually") and a **joystick** for the arrows (repeat delay 0.50 s, up and down every 0.25 s, left and right every 0.10 s). The key row itself is not visible through iPhone Mirroring, which uses the Mac's keyboard. | rweb's key bar becomes one row above the keyboard in the same style, with a joystick for the arrows using those timings; its extra keys stay rweb's. Done in V4 from the owner's screenshot (2026-12-05). |
 
 Colours: rweb's dark tokens already sit within a few steps of what was sampled, so the phone view mostly
 reuses them. The values are approximate, read from compressed captures:
@@ -419,7 +419,22 @@ Checked: web tests for direction, dead zone and repeat counts (`zig build web-te
 built-in browser at the phone size, a scripted drag right held 850 ms sent `arrow_right` press, four
 repeats and a release, then a turn up sent `arrow_up` press and release, matching `joyCount`. Not
 observed: a real finger on the simulator (taps need the owner's `xcode-select`), Android, the owner's
-phone, and the app's key row with the keyboard up (the screenshot is still asked for).
+phone.
+
+**Rex's row with the keyboard up** (the owner's screenshot from the phone, 2026-12-05; not committed, it
+is a capture of a real terminal): three capsules on the terminal's background. Left: `⌘` and a compose key
+(a pencil in a box). Middle, which scrolls: a clock-with-arrow key, then `⌃` `⌥` `⇧` `⇥`. Right, held in
+place: the arrow joystick and a hide-keyboard key. Above the row, the pane pill and `+`; at the top right
+a small map of the window's layout with the shown pane in the accent colour.
+
+rweb's phone row now has that shape: left capsule `Esc` `^C` (rweb's, in the place of `⌘` and compose,
+which a browser terminal has no use for or does not have), middle capsule `⌃` `⌥` `⇧` `⇥` `Enter` `⋯`
+(the last opens rweb's extra keys, which show their text labels), and the right capsule held at the end:
+the joystick and a keyboard key that hides the keyboard when the terminal has the focus and shows it
+otherwise (app.js `buildKeys`; order and symbols from `ROW_MAIN`'s `po` and `sym`). Not copied: the
+clock key and the compose box (their behaviour is not known from a screenshot) and the layout map.
+Checked in headless Chrome at 393x852 with touch: the row, scrolled to its end, the expanded keys, and
+the keyboard key giving and taking the terminal's focus. Tablet and desktop are unchanged.
 
 ### V3, second part: thumbnails (2026-12-05)
 
@@ -633,6 +648,6 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.
-- The key row's contents and swipes: need the real phone. Tried through iPhone Mirroring on
+- Swipes: need the real phone. Tried through iPhone Mirroring on
   2026-12-05: it shows no software keyboard (the Mac's keyboard types), a drag selects text and a
   sideways scroll does nothing, so neither can be checked from the Mac. `rweb-test-ios` is kept for it.
