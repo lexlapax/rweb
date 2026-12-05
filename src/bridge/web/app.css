@@ -873,3 +873,22 @@ dialog input, dialog textarea {
 .sheet-title { display: flex; align-items: center; justify-content: space-between; padding: 10px 8px 8px; position: sticky; top: 0; background: var(--raised); }
 .sheet-title b { font-size: 17px; }
 .pop.sheet .sheet-done { flex: none; color: var(--accent); font-weight: 600; text-align: right; min-height: 32px; }
+
+/* ---- the phone view: the key row (V4), one row above the keyboard with the arrow joystick ---- */
+#joy { display: none; }
+:root[data-view="phone"] #keys { background: var(--term-bg); border-top: 0; padding: 4px 8px 6px; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-pad [data-pos="up"],
+:root[data-view="phone"] #keys:not(.expanded) #keys-pad [data-pos="down"],
+:root[data-view="phone"] #keys:not(.expanded) #keys-pad [data-pos="left"],
+:root[data-view="phone"] #keys:not(.expanded) #keys-pad [data-pos="right"] { display: none; }
+:root[data-view="phone"] #keys button {
+  height: 38px; border: 0; border-radius: 10px; background: var(--fab); box-shadow: 0 1px 0 var(--shadow-sm);
+}
+:root[data-view="phone"] #keys:not(.expanded) [data-pos="toggle"] { background: var(--fab); box-shadow: -8px 0 8px var(--term-bg); }
+:root[data-view="phone"] #joy {
+  display: grid; place-items: center; flex: none; position: relative;
+  width: 44px !important; height: 38px; padding: 0; border-radius: 19px !important; touch-action: none;
+}
+#joy::before { content: ""; position: absolute; inset: 6px 9px; border-radius: 50%; border: 1px solid var(--line); }
+#joy .knob { width: 16px; height: 16px; border-radius: 50%; background: var(--dim); transition: transform .08s; pointer-events: none; }
+#joy.active .knob { background: var(--accent); transition: none; }

@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V3 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V4 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -101,11 +101,18 @@ docs/split-layout.md "V3, first part".
 `format` with `max_bytes: 1`, then one `blob_read`; `src/bridge/peek.zig` cleans the last 24 lines; fuzzed).
 Details in docs/split-layout.md "V3, second part".
 
-**Next.** V4 (the key row with the arrow joystick) in worktree `wt/split-s0`, then S4, S6, S7.
+**Done: V4** (2026-12-05): the phone's key row in Rex's style with the arrow joystick (keys.js `joyDir`,
+`joyCount`; Rex's 500 / 250 / 100 ms timings). Details in docs/split-layout.md "V4".
+
+**Next.** S4 (the live split on tablet and desktop) in worktree `wt/split-s0`, then S6, S7.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: V4
+The phone's key row and arrow joystick. Checks: `zig build web-test` (59 pass), `zig build test` (exit 0),
+`zig fmt --check src build.zig tools`, `repostate verify`; a scripted drag in the built-in browser.
 
 ## 2026-12-05: V3, second part
 `peek` thumbnails. Checks: `zig build test` (exit 0), `zig build rex-test` live against this Mac's Rex

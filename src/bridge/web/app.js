@@ -1734,7 +1734,56 @@ async function doPaste() {
     if (tap && on && on.closest('button') === paste) doPaste();
   };
   more.append(paste);
+  // The phone's arrow joystick (Rex for iOS's), first in the row; hidden in the other views.
+  const joy = el('button', 'joy'); joy.id = 'joy'; joy.type = 'button';
+  joy.setAttribute('aria-label', 'Arrow keys: drag up, down, left or right; hold to repeat');
+  joy.append(el('span', 'knob'));
+  main.prepend(joy);
 })();
+
+// ---- the arrow joystick (keys.js `joyDir`, `joyCount`) ----
+// Drag from its centre: the arrow of the main direction is pressed, held it repeats with Rex for iOS's
+// timings, and moving to another direction switches arrow. Latched or held Ctrl, Alt and Shift apply
+// as on the other keys. A tap without a drag does nothing.
+const joy = {id: null, x: 0, y: 0, p: null, timer: 0, iv: 0};
+function joyStop(sendRelease) {
+  clearTimeout(joy.timer); clearInterval(joy.iv); joy.timer = 0; joy.iv = 0;
+  if (sendRelease && joy.p && joy.p.fired && canType()) send({t: 'key', key: K.keyObject(joy.p.k.key, joy.p.mods, 'release', '')});
+  joy.p = null;
+}
+function joyPress(dir) {
+  joyStop(true);
+  const p = {k: {key: dir}, fired: false, mods: null, text: ''};
+  if (!fireKeyPress(p)) return;
+  joy.p = p;
+  joy.timer = setTimeout(() => {
+    const rep = () => { if (joy.p === p && canType()) send({t: 'key', key: K.keyObject(dir, p.mods, 'repeat', '')}); };
+    rep();
+    joy.iv = setInterval(rep, K.joyInterval(dir));
+  }, K.JOY_DELAY_MS);
+}
+function joyKnob(dx, dy) {
+  const r = Math.hypot(dx, dy), m = r > 12 ? 12 / r : 1;
+  $('joy').firstChild.style.transform = r ? `translate(${Math.round(dx * m)}px, ${Math.round(dy * m)}px)` : '';
+}
+$('joy').addEventListener('pointerdown', e => {
+  e.preventDefault();
+  joyStop(true);
+  joy.id = e.pointerId; joy.x = e.clientX; joy.y = e.clientY;
+  try { $('joy').setPointerCapture(e.pointerId); } catch {}
+  $('joy').classList.add('active');
+});
+$('joy').addEventListener('pointermove', e => {
+  if (e.pointerId !== joy.id) return;
+  const dx = e.clientX - joy.x, dy = e.clientY - joy.y, dir = K.joyDir(dx, dy);
+  joyKnob(dx, dy);
+  if (dir && (!joy.p || joy.p.k.key !== dir)) joyPress(dir);
+  else if (!dir && joy.p) joyStop(true);
+});
+for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) $('joy').addEventListener(type, e => {
+  if (e.pointerId !== joy.id) return;
+  joy.id = null; joyStop(true); joyKnob(0, 0); $('joy').classList.remove('active');
+});
 
 // Per-pointer tracking on #keys: separates taps from horizontal swipes on the collapsed key bar
 // (so swiping across Shift/Alt/Tab to reach ←/→ never fires accidental keys or drops a latched

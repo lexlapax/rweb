@@ -289,6 +289,23 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### V4: the key row (2026-12-05)
+
+The phone's key bar becomes one row in Rex for iOS's style: rounded buttons on the terminal's background,
+no borders, 38 px tall, scrolled sideways. First in it is the arrow joystick: drag from its centre and the
+arrow of the main direction is pressed (12 px dead zone); held, it repeats after 500 ms, every 250 ms up
+and down and every 100 ms left and right (keys.js `joyDir`, `joyInterval`, `joyCount`; the timings
+observed in the app). Moving to another direction releases one arrow and presses the other; latched or
+held Ctrl, Alt and Shift apply as on the other keys; a tap without a drag sends nothing. The four arrow
+buttons leave the collapsed row on the phone; the expand toggle keeps rweb's extra keys (Home, End, PgUp,
+F-keys and the rest), which Rex for iOS does not have. Tablet and desktop keep the bar as it was.
+
+Checked: web tests for direction, dead zone and repeat counts (`zig build web-test`, 59 tests); in the
+built-in browser at the phone size, a scripted drag right held 850 ms sent `arrow_right` press, four
+repeats and a release, then a turn up sent `arrow_up` press and release, matching `joyCount`. Not
+observed: a real finger on the simulator (taps need the owner's `xcode-select`), Android, the owner's
+phone, and the app's key row with the keyboard up (the screenshot is still asked for).
+
 ### V3, second part: thumbnails (2026-12-05)
 
 The switcher's cards show the last lines of each tab's terminal. The browser asks `peek {session,
@@ -466,7 +483,7 @@ Decisions:
 | **V1** ✓ (2026-12-05, built; iPad simulator and Android checks run with V2) | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
 | **V2** ✓ (2026-12-05, built; simulator taps and Android with V3) | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
 | **V3** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
-| **V4** | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
+| **V4** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
 | **S4** | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |
 | **S6** | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |

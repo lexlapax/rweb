@@ -862,3 +862,25 @@ test('a swipe is quick, sideways, away from the edges and not a selection', () =
   assert.equal(K.swipeDir(300, 400, 200, 400, 200, 390, true), 0);      // text selected
   assert.equal(K.swipeDir(300, 400, 200, 400, NaN, 390, false), 0);
 });
+
+test('the joystick presses the main direction past the dead zone', () => {
+  assert.equal(K.joyDir(0, 0), null);
+  assert.equal(K.joyDir(8, 8), null);              // inside the dead zone
+  assert.equal(K.joyDir(20, 5), 'arrow_right');
+  assert.equal(K.joyDir(-20, 5), 'arrow_left');
+  assert.equal(K.joyDir(5, -20), 'arrow_up');
+  assert.equal(K.joyDir(-5, 20), 'arrow_down');
+  assert.equal(K.joyDir(NaN, 3), null);
+});
+
+test('the joystick repeats with Rex for iOS\'s timings', () => {
+  assert.equal(K.JOY_DELAY_MS, 500);
+  assert.equal(K.joyInterval('arrow_up'), 250);
+  assert.equal(K.joyInterval('arrow_left'), 100);
+  assert.equal(K.joyCount('arrow_up', 0), 1);       // the press
+  assert.equal(K.joyCount('arrow_up', 499), 1);
+  assert.equal(K.joyCount('arrow_up', 500), 2);     // first repeat
+  assert.equal(K.joyCount('arrow_up', 1000), 4);    // 500, 750, 1000
+  assert.equal(K.joyCount('arrow_right', 1000), 7); // 500, 600, ... 1000
+  assert.equal(K.joyCount('arrow_right', -1), 0);
+});
