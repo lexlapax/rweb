@@ -343,11 +343,18 @@ Two browser messages, both refused in observe-only mode and on a pane socket, ra
   The page names one pane on each side of the split (`splitSides`); Rex finds the innermost split
   between them, which is that split, since a deeper one lies within one side.
 
-What a split or a moved border does not do: resize the terminals. Rex keeps each terminal at the size its
-owning client last asked for; Rex.app resizes them to the new rects when it shows the window. Until then
-the page draws them at their old sizes, so after a drag that narrows a pane the window can fall back to
-one pane at a time (`small`). Whether rweb should resize the terminals it changed is an open question
-(below).
+Sizing the panes a change touched (owner, 2026-12-05): Rex keeps each terminal at the size its owning
+client last asked for, and Rex.app resizes them to the new rects only when it shows the window. So after a
+split or a border drag made in the page, the page asks Rex to size the panes that change touched, and only
+those: a third message, `size_pane {session, block, cols, rows}`, is `com.superlogical.terminal.resize`
+**without `own`**, so Rex applies it only when no client owns the block (or the bridge does), and a block
+Rex.app or another client owns keeps its size. The page remembers the window's rects and its cell grid
+(columns and rows of the whole window, from the panes' known sizes) before the change; on the next layout
+it sends, for each terminal pane that is new or whose rect moved, the floor of grid times rect (keys.js
+`paneSizeRequests`, columns within [2, 1000], rows within [1, 1000]), gives up after 5 s, and drops the
+sizes it knew for those panes so the split is judged from the new ones. Same class and refusals as the
+other two. Checked against a scratch Rex (revision 24, its own socket) on a 120x40 terminal: `Split right`
+from the page gave 60x40 and 60x40, drawn live; dragging the border then gave 78x40 and 41x40.
 
 Checked live against this Mac's Rex (revision 24): the Rex client test splits a pane right, sees the new
 pane focused at x > 0.4, moves the border to 0.7 (and a refused `vertical` move between side-by-side
@@ -594,7 +601,7 @@ Decisions:
 | **V4** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
 | **S4** ✓ (2026-12-05; the iPad simulator and Serve still to see) | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |
-| **S6** ✓ (2026-12-05; terminal resizing after a change is the owner's call) | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
+| **S6** ✓ (2026-12-05; with `size_pane` for the panes a change touched) | Changing the layout from the browser: `+` and Split Pane split right as in Rex for iOS, drag a border (`session.new_split`, `session.resize_pane`). In the 0.5.x series (owner, 2026-12-04). | A split made and a border dragged in the browser show in Rex.app, and the reverse; refused in observe-only mode. |
 | **S7** ✓ in part (2026-12-05: review, docs; the Linux run at revision 31 and screenshots still to do) | Security review of the new surface (more sockets per page, `peek`, the larger tree frame), docs, screenshots, release. | Review recorded; user guide and README updated. |
 
 ## Not in 0.5.0
@@ -606,13 +613,13 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 - **Tablet chrome (2026-12-05):** tablets keep the desktop's tab strip and pane headers beside the docked
   list, with the live split; not the phone's header and pill as the tablet section first said.
 - **Push `main` (2026-12-05):** yes.
+- **Size the panes a change touched (2026-12-05):** yes, without taking ownership (S6, `size_pane`).
 
 1. Match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane switcher pill, swipe
    and switcher grid.
 2. **Focus: decided from a test of the real iOS app.** Tested 2026-12-05 (observations above): the app
    moves Rex's focus to the pane and tab chosen on the phone, and does not follow focus moved elsewhere.
-   Proposed to match it; until the owner's yes rweb keeps the pane on screen as the page's own state and
-   calls no `session.focus_block`. S1 to V3 do not depend on the answer. The same test showed that `+`
+   Owner, 2026-12-05: keep it (picking a pane or a tab moves Rex's focus, `focus_block`, `focus_window`). The same test showed that `+`
    splits the current pane and that the page dots step through sessions; swipes still need the owner's
    phone.
 3. **Creating and resizing splits from the browser (S6) is part of 0.5.0.** The work may ship as point
@@ -623,10 +630,6 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
    The steps S2 and S3 became V1 to V4.
 
 ## Open
-
-- After a split or a border moved from rweb, should rweb also resize the terminals it changed to their
-  new rects (as Rex.app does when it shows the window)? Today it does not, so a pane narrowed in rweb
-  alone may fall back to one pane at a time.
 
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.

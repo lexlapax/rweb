@@ -772,6 +772,7 @@ function handleMessage(m) {
       // Thumbnails and pane sizes of terminals that are gone are dropped, so neither grows without bound.
       for (const k of [...peeks.keys()]) { let sb = null; try { sb = JSON.parse(k); } catch {} if (!Array.isArray(sb) || !knownInTree(sb[0], sb[1])) peeks.delete(k); }
       for (const b of [...split.sizes.keys()]) if (!state.tree.some(x => x.blocks.some(y => y.id === b))) split.sizes.delete(b);
+      sizeChangedPanes();
       const pn = state.pendingNew;                               // a terminal was just added with +: switch to it
       if (pn) {
         if (Date.now() - pn.at > 5000 || pn.viewGen !== state.viewGen) {
@@ -1166,9 +1167,33 @@ function renderPhoneChrome() {
 }
 // `+` splits the pane on screen and starts a shell on its right, as Rex for iOS's does.
 $('pill-add').onclick = () => splitPane(false);
+// After a split or a border moved from this page, the panes it touched are sized to their new rects
+// (owner, 2026-12-05; keys.js `paneSizeRequests`). Rex applies a size only when no other client owns
+// the terminal, so a layout Rex.app shows keeps Rex.app's sizes.
+function notePaneChange(ses, w) {
+  if (!ses || !w || state.observe) { state.pendingSize = null; return; }
+  const sizes = new Map(split.sizes);
+  if (state.current && state.current.session === ses.id && state.cols > 0 && state.rows > 0) sizes.set(state.current.block, {cols: state.cols, rows: state.rows});
+  const grid = K.windowGrid(w, sizes);
+  state.pendingSize = grid ? {session: ses.id, win: w.id, rects: K.paneRects(w), grid, at: Date.now()} : null;
+}
+function sizeChangedPanes() {
+  const ps = state.pendingSize; if (!ps) return;
+  if (Date.now() - ps.at > 5000 || state.observe) { state.pendingSize = null; return; }
+  const ses = state.tree.find(x => x.id === ps.session);
+  const w = ses && (ses.windows || []).find(x => x.id === ps.win);
+  if (!w) return;
+  const reqs = K.paneSizeRequests(ps.rects, w, ps.grid);
+  if (!reqs.length) return;                                  // Rex has not changed the layout yet
+  state.pendingSize = null;
+  // The sizes known for these panes are from before the change: dropped, so the split is judged from the
+  // panes that report a size (the open one does at once) until each pane's own view says it.
+  for (const r of reqs) { split.sizes.delete(r.b); send({t: 'size_pane', session: ps.session, block: r.b, cols: r.cols, rows: r.rows}); }
+}
 function splitPane(below) {
   const info = currentInfo(); if (!info || state.observe) return;
   state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now(), anchor: info.b.id};
+  notePaneChange(info.s, K.windowOf(info.s, info.b.id));
   send({t: 'split', session: info.s.id, block: info.b.id, below: !!below});
 }
 function newTab() {
@@ -1549,8 +1574,11 @@ $('stage').addEventListener('pointerdown', e => {
     if (ev.pointerId !== id) return;
     bd.removeEventListener('pointermove', move); bd.removeEventListener('pointerup', end); bd.removeEventListener('pointercancel', end);
     delete bd.dataset.dragging;
-    if (ev.type === 'pointerup' && Math.abs(ratio - sp.ratio) >= 0.005) send({t: 'resize_split', session: bd._sid, before: bd._sides.before, after: bd._sides.after, v: !!sp.v, ratio});
-    else place(bd, K.borderBox(sp, W, H), 5);
+    if (ev.type === 'pointerup' && Math.abs(ratio - sp.ratio) >= 0.005) {
+      const ses = state.tree.find(x => x.id === bd._sid);
+      notePaneChange(ses, ses && K.windowOf(ses, bd._sides.before));
+      send({t: 'resize_split', session: bd._sid, before: bd._sides.before, after: bd._sides.after, v: !!sp.v, ratio});
+    } else place(bd, K.borderBox(sp, W, H), 5);
   };
   bd.addEventListener('pointermove', move); bd.addEventListener('pointerup', end); bd.addEventListener('pointercancel', end);
 });

@@ -906,6 +906,38 @@
     const before = panes.find(p => inside(p, rb)), after = panes.find(p => inside(p, ra));
     return before && after ? {before: before.b, after: after.b} : null;
   }
+  // After a split or a border moved from this page (owner, 2026-12-05): rweb asks Rex to size the panes
+  // the change touched to their new rects, as Rex.app does when it shows the window. The window's grid
+  // (columns and rows for its whole area) comes from a pane of known size before the change: Rex gives
+  // every pane of a window the same cell size. Null when no pane's size is known.
+  function windowGrid(w, sizes) {
+    const get = b => (sizes && (sizes.get ? sizes.get(b) : sizes[b])) || null;
+    const p = splitPanes(w).tiled.find(q => q.t !== false && get(q.b) && q.r[2] > 0 && q.r[3] > 0);
+    if (!p) return null;
+    const k = get(p.b);
+    return {cols: k.cols / p.r[2], rows: k.rows / p.r[3]};
+  }
+  // Each tiled pane's rect, to compare with the window after the change.
+  function paneRects(w) {
+    const m = {};
+    for (const p of splitPanes(w).tiled) m[p.b] = p.r.slice();
+    return m;
+  }
+  // The sizes to ask for: every terminal pane of `w` that is new or whose rect moved since `before`,
+  // at the old grid's columns and rows for its new rect (rounded down, within the protocol's bounds).
+  function paneSizeRequests(before, w, grid) {
+    if (!w || !grid || !(grid.cols > 0 && grid.rows > 0)) return [];
+    const same = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
+    const out = [];
+    for (const p of splitPanes(w).tiled) {
+      if (p.t === false || same(before[p.b], p.r)) continue;
+      const cols = Math.max(2, Math.min(PANE_MAX_CELLS, Math.floor(grid.cols * p.r[2])));
+      const rows = Math.max(1, Math.min(PANE_MAX_CELLS, Math.floor(grid.rows * p.r[3])));
+      out.push({b: p.b, cols, rows});
+    }
+    return out;
+  }
+  const PANE_MAX_CELLS = 1000;                // protocol.zig max_cols_rows
   // The border's handle on a W x H stage: a strip `grip` px wide centred on the border.
   function borderBox(sp, W, H, grip) {
     const [x, y, w, h] = sp.r, q = sp.ratio, g = grip || 8;
@@ -934,7 +966,7 @@
   }
   function rexZoom(w) { return (w && (w.zoomed || w.tiled_zoomed)) || null; }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio};
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

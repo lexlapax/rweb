@@ -35,6 +35,10 @@
 //!   resize_split {session, before, after, v, ratio}
 //!                                 move the border between two panes (`session.resize_pane`); `v`: a
 //!                                 border between top and bottom; `ratio` in [0.05, 0.95]
+//!   size_pane {session, block, cols, rows}
+//!                                 ask Rex for a pane's new size after a split or a border moved from the
+//!                                 page; without taking the block, so it applies only when no other
+//!                                 client owns it (`com.superlogical.terminal.resize`)
 //!   pane                          make this connection a pane socket, for good: it shows one terminal of
 //!                                 a split and takes only `open`, `close_view`, `redraw` and `ping`; no
 //!                                 tree or alerts are sent to it
@@ -99,6 +103,7 @@ pub const Msg = union(enum) {
     focus_window: struct { session: []const u8, window: []const u8 },
     split: struct { session: []const u8, block: []const u8, below: bool = false },
     resize_split: struct { session: []const u8, before: []const u8, after: []const u8, vertical: bool, ratio: f64 },
+    size_pane: struct { session: []const u8, block: []const u8, cols: u16, rows: u16 },
     /// Make this connection a pane socket (see the list above).
     pane,
     ping,
@@ -186,6 +191,7 @@ pub fn parse(arena: Allocator, text: []const u8) ParseError!Msg {
             if (!std.math.isFinite(ratio) or ratio < min_split_ratio or ratio > 1 - min_split_ratio) return error.BadField;
             break :blk .{ .resize_split = .{ .session = try str(o, "session", max_id_bytes), .before = before, .after = after, .vertical = try optBool(o, "v"), .ratio = ratio } };
         },
+        .size_pane => .{ .size_pane = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes), .cols = try dim(o, "cols"), .rows = try dim(o, "rows") } },
     };
 }
 
@@ -333,7 +339,7 @@ fn parseT(text: []const u8) ParseError!Msg {
     const m = try parse(arena.allocator(), text);
     // Copy out nothing: only check tags and simple values in the tests below.
     return switch (m) {
-        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split => .tree, // marker: parsed
+        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane => .tree, // marker: parsed
         else => m,
     };
 }
@@ -356,6 +362,15 @@ test "simple messages" {
         try testing.expect(m.resize_split.vertical and m.resize_split.ratio == 0.1);
         const sp = try parse(arena.allocator(), "{\"t\":\"split\",\"session\":\"s\",\"block\":\"b\"}");
         try testing.expect(!sp.split.below);
+    }
+    try testing.expectError(error.BadField, parseT("{\"t\":\"size_pane\",\"session\":\"s\",\"block\":\"b\",\"cols\":0,\"rows\":5}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"size_pane\",\"session\":\"s\",\"block\":\"b\",\"cols\":80}"));
+    try testing.expectError(error.BadField, parseT("{\"t\":\"size_pane\",\"session\":\"s\",\"cols\":80,\"rows\":24}"));
+    {
+        var arena = std.heap.ArenaAllocator.init(testing.allocator);
+        defer arena.deinit();
+        const m = try parse(arena.allocator(), "{\"t\":\"size_pane\",\"session\":\"s\",\"block\":\"b\",\"cols\":70,\"rows\":40}");
+        try testing.expect(m.size_pane.cols == 70 and m.size_pane.rows == 40 and std.mem.eql(u8, m.size_pane.block, "b"));
     }
     try testing.expectEqual(Msg.redraw, try parseT("{\"t\":\"redraw\"}"));
     try testing.expectEqual(Msg.info, try parseT("{\"t\":\"info\"}"));
@@ -524,6 +539,7 @@ const one_of_each = [_][]const u8{
     "{\"t\":\"focus_window\",\"session\":\"s\",\"window\":\"w\"}",
     "{\"t\":\"split\",\"session\":\"s\",\"block\":\"b\",\"below\":true}",
     "{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"v\":false,\"ratio\":0.6}",
+    "{\"t\":\"size_pane\",\"session\":\"s\",\"block\":\"b\",\"cols\":80,\"rows\":24}",
     "{\"t\":\"pane\"}",
     "{\"t\":\"ping\"}",
     "{\"t\":\"dbg\",\"what\":\"anything\"}",

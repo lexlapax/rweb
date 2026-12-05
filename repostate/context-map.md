@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 done but Linux rev 31 and Android; simulator checks and README screenshots done; 0.5.0 not released).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (S7 done but Linux rev 31 and Android; simulator checks, README screenshots and `size_pane` done; 0.5.0 not released).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -107,8 +107,10 @@ in docs/split-layout.md "S4". The test session's three panes were resized by the
 
 **Done: S6** (2026-12-05): `split` and `resize_split` browser messages (`session.new_split`,
 `session.resize_pane`), the phone's `+` splits right, `Split right` / `Split below` in the menus, border
-handles in a live split. Open for the owner: whether rweb should resize terminals after a split or a drag.
-Details in docs/split-layout.md "S6".
+handles in a live split. Then (owner's yes, 2026-12-05) `size_pane`: after a split or a border drag made in
+the page, the panes it touched are sized to their new rects with `terminal.resize` **without `own`**, so a
+block another client owns keeps its size. Checked against a scratch Rex: split right 120x40 to 60+60, drag
+to 78+41. Details in docs/split-layout.md "S6".
 
 **Done: S7, review and docs** (2026-12-05): docs/security-review-2026-12-05-split.md (fixes: tree frame
 bounded at 512 panes per session; page caches pruned), user guide section 9, README, CHANGELOG
@@ -129,10 +131,8 @@ phone's width. Since then tests use the scratch server only.
 (assets/screenshots/README.md); `tools/dist.sh` ships the new ones. Owner's decisions the same day:
 tablets keep the desktop chrome; push `main` (pushed with this commit).
 
-**Waits on the owner:** yes or no on Rex focus moving when a pane or tab is picked (recommended: keep;
-easy to drop, the `send` calls in `pickPane` / `pickTab`) and on resizing terminals after a split or a
-border drag made in rweb (recommended: request new sizes for just the panes it touched; Rex applies them
-only when no other client owns them).
+**Decided (owner, 2026-12-05):** keep Rex's focus moving when a pane or tab is picked; size the panes a
+split or drag touched (built, `size_pane`). `main` pushed with this commit.
 
 **Waits on the owner (phone in hand):** a screenshot of Rex for iOS with the software keyboard up, and
 the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on

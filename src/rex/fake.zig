@@ -150,6 +150,8 @@ pub const Fake = struct {
     /// `resize <before> <after> <dir> <ratio>` (read with `lastFocus`).
     last_focus_buf: [256]u8 = undefined,
     last_focus_len: usize = 0,
+    /// How many `session.own_block` calls the fake answered.
+    own_calls: u32 = 0,
     /// What `com.superlogical.terminal.format` answers as the plain text of any terminal (owned by the
     /// test; `max_bytes` and `blob_read` are served from it as Rex serves them).
     format_text: []const u8 = "fake-block\n$ ",
@@ -476,13 +478,21 @@ pub const Fake = struct {
         for (f.streams.items) |st| st.dead = true;
     }
 
-    /// The last focus call the fake answered (`block <id>` or `window <id>`), copied into `buf`.
+    /// The last focus, split, border or size call the fake answered (`block <id>`, `window <id>`,
+    /// `split ...`, `resize ...`, `size <id> <cols>x<rows>`), copied into `buf`.
     pub fn lastFocus(f: *Fake, buf: []u8) []const u8 {
         f.mu.lockUncancelable(f.io);
         defer f.mu.unlock(f.io);
         const n = @min(buf.len, f.last_focus_len);
         @memcpy(buf[0..n], f.last_focus_buf[0..n]);
         return buf[0..n];
+    }
+
+    /// How many times a client took a block (`session.own_block`).
+    pub fn ownCalls(f: *Fake) u32 {
+        f.mu.lockUncancelable(f.io);
+        defer f.mu.unlock(f.io);
+        return f.own_calls;
     }
 
     /// End a block's streams with a WebSocket close frame (4000 `block closed`, 1013
@@ -989,6 +999,7 @@ pub const Fake = struct {
             s.label = new;
             return f.respond(c, id, .{ .revision = 2 });
         } else if (std.mem.eql(u8, method, "session.own_block")) {
+            f.own_calls += 1;
             const bid = if (p.get("block_ids")) |b| (if (b == .array and b.array.items.len == 1 and b.array.items[0] == .string) b.array.items[0].string else null) else null;
             return f.respond(c, id, .{ .blocks = .{.{ .block_id = bid orelse "", .owner = "client:fake" }} });
         } else if (std.mem.eql(u8, method, "com.superlogical.terminal.resize")) {
@@ -997,6 +1008,8 @@ pub const Fake = struct {
             const cols = intField(args, "columns") orelse return f.respondError(c, id, "bad_request", 400, "columns required");
             const rows = intField(args, "rows") orelse return f.respondError(c, id, "bad_request", 400, "rows required");
             try f.resizeLocked(bid, @intCast(cols), @intCast(rows));
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "size {s} {d}x{d}", .{ bid, cols, rows }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
             return f.respond(c, id, .{});
         } else if (std.mem.eql(u8, method, "client.key")) {
             // Echo the text of a press or repeat. A release does not echo.

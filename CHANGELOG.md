@@ -15,7 +15,8 @@ the Rex API revisions it speaks.
 - Split windows on tablet and desktop: drawn live where every pane can be read; the focused pane is the
   page's terminal and the others are shown through pane sockets (`{t:"pane"}`, output only); enlarge,
   `Ctrl+Alt+arrow`, placeholders for panes that are not terminals, floating panes above.
-- Split a pane and move a border from the page (`split`, `resize_split`).
+- Split a pane and move a border from the page (`split`, `resize_split`); the panes the change touched
+  are then sized to their new space (`size_pane`, without taking them from another client).
 - Picking a pane or a tab moves Rex's focus there (`focus_block`, `focus_window`), as Rex for iOS does.
 - The bridge allows 64 WebSockets (was 32) and 128 connections (was 64); the tree frame carries each
   session's windows and is bounded at 512 panes per session. Security review:

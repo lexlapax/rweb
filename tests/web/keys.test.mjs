@@ -972,3 +972,25 @@ test('phone history: a reload that kept a term entry does not stack a second one
   assert.equal(K.phoneTermStep('term', true), 'show');
   assert.equal(K.phoneTermStep('term', false), 'replace-push');
 });
+
+test('after a split or a border drag, only the panes that moved are sized, at the old grid', () => {
+  // Before: one pane of 120 x 40 filling the window.
+  const before = {id: 'w', panes: [{b: 'A', r: [0, 0, 1, 1]}]};
+  const grid = K.windowGrid(before, new Map([['A', {cols: 120, rows: 40}]]));
+  assert.deepEqual(grid, {cols: 120, rows: 40});
+  const rects = K.paneRects(before);
+  // After a split right: A keeps the left 60 %, B is new.
+  const after = {id: 'w', panes: [{b: 'A', r: [0, 0, 0.6, 1]}, {b: 'B', r: [0.6, 0, 0.4, 1]}]};
+  assert.deepEqual(K.paneSizeRequests(rects, after, grid), [{b: 'A', cols: 72, rows: 40}, {b: 'B', cols: 48, rows: 40}]);
+  // Nothing moved yet (the tree frame came before Rex changed the layout): nothing to ask.
+  assert.deepEqual(K.paneSizeRequests(rects, before, grid), []);
+  // A third pane that did not move is left alone; a pane that is not a terminal is never sized.
+  const three = {id: 'w', panes: [{b: 'A', r: [0, 0, 0.5, 0.5]}, {b: 'B', r: [0.5, 0, 0.5, 1]}, {b: 'C', r: [0, 0.5, 0.5, 0.5], t: false}]};
+  const moved = {id: 'w', panes: [{b: 'A', r: [0, 0, 0.3, 0.5]}, {b: 'B', r: [0.3, 0, 0.7, 1]}, {b: 'C', r: [0, 0.5, 0.3, 0.5], t: false}]};
+  assert.deepEqual(K.paneSizeRequests(K.paneRects(three), moved, {cols: 100, rows: 30}).map(r => r.b), ['A', 'B']);
+  // No known size: no grid, nothing asked. Sizes stay within the protocol's bounds.
+  assert.equal(K.windowGrid(before, new Map()), null);
+  assert.deepEqual(K.paneSizeRequests(rects, after, null), []);
+  assert.deepEqual(K.paneSizeRequests({}, {panes: [{b: 'A', r: [0, 0, 0.001, 0.001]}]}, {cols: 100, rows: 30}), [{b: 'A', cols: 2, rows: 1}]);
+  assert.deepEqual(K.paneSizeRequests({}, {panes: [{b: 'A', r: [0, 0, 1, 1]}]}, {cols: 5000, rows: 5000}), [{b: 'A', cols: 1000, rows: 1000}]);
+});
