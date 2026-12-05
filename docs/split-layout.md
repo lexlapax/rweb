@@ -36,8 +36,10 @@ here before the next starts.
 ## Principles
 
 1. **Draw, do not rearrange (0.5.0).** rweb shows the layout Rex has and does not zoom, move or resize
-   panes in Rex. Creating and resizing splits from the browser is step S6, in the 0.5.x series. **Focus** waits for a test of the real iOS app (decisions, below): Rex for iOS moves Rex's
-   focus to the pane it shows; until the test, the pane on screen is the page's own state.
+   panes in Rex. Creating and resizing splits from the browser is step S6, in the 0.5.x series. **Focus** is the
+   one exception, as the real iOS app does it (observed 2026-12-05, below): choosing a pane or a tab moves
+   Rex's focus to it, and focus moved elsewhere does not move the page. Pending the owner's yes, until
+   which the pane on screen stays the page's own state.
 2. **A split is drawn live only where it can be read.** One rule decides, on every device: the page
    works out the font size each pane would get at its real columns and rows inside its rect. If every
    pane reaches the legible minimum (proposed: 9 px), the split is drawn live. If not, the page shows one
@@ -81,9 +83,10 @@ iPhone:
 - **A pill at the bottom centre** with one small program icon per pane of the tab, the current one
   highlighted, and a `+` beside it.
 - **Swipe between panes.** Panes of minimized floating windows come after the others in the swipe order.
-- **Pane switcher.** A grid, two columns, of live thumbnails of the panes, each captioned with icon,
-  program and folder, the current one outlined. Below it a host chooser and the session's name with page
-  dots. The grid is **not** the split's geometry: panes are in order, all the same size.
+- **Switcher.** A grid, two columns, of live thumbnails, each captioned with icon, program and folder,
+  the current one outlined. Below it a host chooser and the session's name with page dots. The grid is
+  **not** the split's geometry: cards are in order, all the same size. (The store's screenshot looks like a
+  grid of panes; on the phone it is a grid of the session's **tabs**: see the observations below.)
 - **Sizes.** "Tabs open at the right size": a tab another computer left larger opens at this device's
   size. That is rweb's auto-fit, on by default.
 - **The desktop is left alone.** "Your desktop layout stays exactly as you left it"; showing a pane from
@@ -113,7 +116,42 @@ From Discord:
 - **Users still ask for the phone behaviour on a large screen**: more than one wants a setting to keep
   "swipe between panes" when the device is unfolded. That supports a `Layout` setting in rweb.
 
-Not found: what `+` creates (a pane or a tab), and what the page dots under the switcher step through.
+### Observed in the app (2026-12-05)
+
+Rex for iOS 1.0 on an iPhone, driven through iPhone Mirroring on a Mac, against a throwaway session
+`rweb-test-ios` on that Mac's Rex (0.1.0-preview.25, API revision 24) with three tabs: `one` (A top left,
+C bottom left, B the right half), `two` (D), `three` (E above F); each pane printed its letter every 5 s.
+After each step `session.view` was read on the Mac for `active_window_id` and each window's
+`focused_block_id`.
+
+| Step | What the app did | Rex's state afterwards |
+| --- | --- | --- |
+| Session list | One row per **tab** (Rex window), not per terminal; a stacked icon marks a tab with several panes; `+` beside the session's name. | unchanged |
+| Open tab `one` from the list | Shows the pane Rex has focused in that window (C). Pill: three marks in the order A, C, B (the layout tree depth first: before, then after), C lit, `+` beside it. | unchanged (opening from the list moved neither focus nor the active window) |
+| Tap the first mark, then the third | Shows A, then B, with a short slide. | `focused_block_id` C → A → B: **the app calls `session.focus_block`** |
+| Tap the header | Opens the switcher: a two-column grid of the session's **tabs** (`one`, `two`, `three`), each card a thumbnail of that tab's focused pane, the current tab outlined. A card far from the current tab stayed blank (not loaded). Below: host chooser, session name, **five page dots with the fifth lit: the host's five sessions**, this one fifth. | unchanged |
+| Choose `two` in the switcher | Shows D; one pane, so the pill is hidden and only `+` shows. | `active_window_id` one → two: **the app makes the chosen tab Rex's active window** |
+| `+` | **No menu: splits the current pane at once**, new shell on the right, focused. | tab `two` gains a horizontal split, ratio 0.5, the new block focused |
+| `⋯` | Split Pane, Close Pane; New Tab, Rename Tab, Mark as Unread, Move Tab ›, Close Tab; Settings; Rename Session, Close Session. Close Pane closed the new pane and went back to D. | the split removed, D focused |
+| Open tab `three` from the list | Shows F (Rex's focus in that window). | unchanged (`active_window_id` stayed `two`) |
+| Mac side: `session.focus_block` on E | **The phone stayed on F.** | E focused, `three` active |
+
+Not observed: **swipes.** iPhone Mirroring sends a mouse drag on the terminal as a pointer drag, which Rex
+takes as a text selection, and the trackpad-style scroll it was given changed nothing on the header. Swipe
+order, whether it wraps or stops at the ends (Rex's own `session.focus_next_pane` stops), the header swipe
+between tabs, and holding the pill need a finger on the phone. Pinch was not tried.
+
+What follows for rweb:
+
+- **Focus (decision 2): match the app.** Choosing a pane (pill, swipe) calls `session.focus_block`;
+  choosing a tab in the switcher calls `session.focus_window`; opening from the session list calls
+  neither; focus moved elsewhere does not move the page. Both calls exist at revisions 24 and 31. Not in
+  observe-only mode.
+- **The pill steps through panes, the switcher through tabs, the page dots through sessions.** Item 4 of
+  the phone plan below is corrected to this.
+- **`+` splits** the current pane to the right (`session.new_split`), which is S6's call; until S6, rweb's
+  `+` keeps opening a new terminal in the session as today. New tabs and closing are in a `⋯` menu.
+- **The session list** has a row per tab, not per terminal.
 
 ## Phone: one pane, the pane pill and the pane switcher
 
@@ -149,14 +187,16 @@ geometry).
    for mouse reporting. Feedback #3 was a tap-and-swipe collision, so this has its own exit condition in
    S3 and an off switch in the menu. A swipe on the **header** steps between tabs, as in Rex. Pinch is
    **not** taken: Rex's own users report it breaking programs.
-4. **The pane switcher.** Tap and hold the pill, or tap the header: a sheet with a two-column grid of the
-   tab's panes, in the same order as the pill, each a card with a small text thumbnail of its screen
-   (`peek`, below), captioned with program and folder, the current one outlined, a dot on any that waits.
-   Tap a card to open it. Above the grid, the session's tabs (Rex windows) as a row to step through.
+4. **The switcher.** Tap the header: a sheet with a two-column grid of the session's **tabs** (Rex
+   windows), as Rex for iOS has it (observed 2026-12-05), each a card with a small text thumbnail of the
+   tab's focused pane (`peek`, below), captioned with its name and program, the current one outlined, a dot
+   on any that waits. Tap a card to open that tab. Under the grid, the session's name with one page dot per
+   session, to step to another session. Panes are chosen with the pill and the swipe.
 5. **Keep typing.** If the soft keyboard was up, choosing a pane puts focus back in the terminal inside
    the same tap, so the keyboard does not drop and return.
 6. **The drawer's session list** takes Rex's shape: host is this machine, so session, then one row per
-   terminal with program, folder, status line and waiting badge. Most of that is there since 0.4.0.
+   tab (Rex window, as the app has it), marked when it holds several panes, with program, folder, status
+   line and waiting badge. Most of that is there since 0.4.0.
 
 Auto-fit stays as it is and now matches Rex for iOS: the pane on screen takes the phone's size, and Rex
 on the desktop sizes it back when it is used there. Turning auto-fit off keeps Rex's sizes and shrinks
@@ -207,10 +247,12 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 1. Match Rex for iOS. Tabs are Rex windows; a phone shows one pane with Rex's pane switcher pill, swipe
    and switcher grid.
-2. **Focus: decided from a test of the real iOS app**, once the owner has an iOS device (the Simulator
-   cannot install App Store apps). Until then rweb keeps the pane on screen as the page's own state and
-   calls no `session.focus_block`; S1 to S3 do not depend on the answer. The same test settles what `+`
-   creates and what the page dots step through.
+2. **Focus: decided from a test of the real iOS app.** Tested 2026-12-05 (observations above): the app
+   moves Rex's focus to the pane and tab chosen on the phone, and does not follow focus moved elsewhere.
+   Proposed to match it; until the owner's yes rweb keeps the pane on screen as the page's own state and
+   calls no `session.focus_block`. S1 to S3 do not depend on the answer. The same test showed that `+`
+   splits the current pane and that the page dots step through sessions; swipes still need the owner's
+   phone.
 3. **Creating and resizing splits from the browser (S6) is part of 0.5.0.** The work may ship as point
    releases (0.5.0, 0.5.1, ...) as steps are finished.
 

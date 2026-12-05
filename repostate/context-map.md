@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (after the post-0.4.1 upstream check).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (after the Rex for iOS test).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -45,22 +45,28 @@ the `upstream-intake` skill for it. Release workflow: `UPSTREAM_CHECK_RECORDED` 
 The sandbox's result is also a proposal (`20261204-175139-job-shell/rweb-upstream-check-041`) aimed at
 notes' inbox; it holds only the table above and can be declined.
 
-**Next.** The Rex for iOS test below, then split-layout S0 ([docs/split-layout.md](../docs/split-layout.md)).
+**Done: the Rex for iOS test** (2026-12-05), driven through iPhone Mirroring from a desktop session
+with computer use (background app control; full-screen control only for the swipe attempts). Results and
+what follows are in [docs/split-layout.md](../docs/split-layout.md) "Observed in the app": the app moves
+Rex's focus when a pane or tab is chosen on the phone (`session.focus_block`, active window) and does not
+follow focus moved elsewhere; the pill is panes (layout tree order), the header's switcher is a grid of
+**tabs**, the page dots are the host's sessions, `+` splits the current pane at once, the list has a row
+per tab. Not observed: swipes (a mouse drag in iPhone Mirroring is a text selection in Rex).
 
-**Rex for iOS test (for the 0.5.0 focus decision).** Needs a desktop session that can control the
-screen (iPhone Mirroring; a terminal session cannot click it on macOS 27). Throwaway session
-**`rweb-test-ios`** exists on this Mac's Rex and is ours: close it when done. Three tabs; every pane
-prints `PANE <letter>` every 5 s. Tab `one`: A top left, C bottom left, B the right half; `two`: D;
-`three`: E above F. Touching only that session in the app, find: (1) which pane a tab opens on;
-(2) swipe left on the terminal three times then right: order, and whether it wraps, stops or changes
-tab; (3) swipe on the header between tabs; (4) the page dots; (5) tap an icon in the pane pill; (6) the
-pane switcher grid; (7) what `+` offers; (8) after each step, whether Rex's focus moved
-(`focused_block_id`, `active_window_id` in `rex api call -s rweb-test-ios session.view`). Write the
-findings and the focus decision (page-local, or `session.focus_block` as the app does) into
-`docs/split-layout.md`.
+**Waits on the owner.** (1) Yes or no to matching the app's focus behaviour (decision 2 in
+docs/split-layout.md). (2) Swipes on the phone, on session `rweb-test-ios` (kept open for this; ours, close
+it after): on tab `one` (panes A, C, B) swipe left three times and right once on the terminal: order, wrap
+or stop; then swipe on the header.
+
+**Next.** Split-layout S0 ([docs/split-layout.md](../docs/split-layout.md)): the spike on a live
+`rweb-test-` session and the three technical decisions with measurements in `ReleaseSafe`.
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: Rex for iOS observed
+iPhone Mirroring test of the real app recorded in docs/split-layout.md; switcher corrected to tabs; focus
+proposed to match the app. Docs only; checks: `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: upstream check after 0.4.1
 Rex half on every machine and network half in the sandbox job: nothing to take in (esbuild newer, kept).
