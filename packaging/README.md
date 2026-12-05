@@ -32,8 +32,8 @@ At a release, after `tools/release.sh` and the GitHub Release:
 **0.4.1, 2026-12-05:** from the signed release (`v0.4.1` at `9dddd58`; `SHA256SUMS` signed with the
 release key and verified, also after downloading the release back). Homebrew passes `brew style`, `brew
 audit --strict` and `brew fetch` (temporary tap `lexlapax/rweb-check`), pushed as `a095186`. `rweb-bin`
-0.4.1 builds on Arch (`makepkg -f`, both checksums pass, binary reports `rweb 0.4.1` and `vt-1.0.2`);
-not yet pushed to the AUR. winget not submitted: the 0.4.0 pull request (`#496491`) is still open.
+0.4.1 builds on Arch (`makepkg -f`, both checksums pass, binary reports `rweb 0.4.1` and `vt-1.0.2`),
+pushed as `079c303` (the `id_rsa` key from 1Password, offered alone with `IdentitiesOnly`). winget not submitted: the 0.4.0 pull request (`#496491`) is still open.
 
 **0.4.0, 2026-12-03:** from the signed release (`v0.4.0` at `c4f7520`; `SHA256SUMS` signed with the
 release key and verified). Homebrew passes `brew style`, `brew audit --strict`, and `brew fetch` for 0.4.0

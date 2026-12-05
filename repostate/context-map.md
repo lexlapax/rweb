@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-05 (0.4.1 published: tag, GitHub Release, Homebrew; AUR built, not pushed).
+Last updated: 2026-12-05 (0.4.1 published: tag, GitHub Release, Homebrew, AUR; not deployed until 0.5.0).
 Read first; load linked
 context lazily. Keep this file short: current
 state, decisions, blockers and next actions. Put durable evidence in `docs/`.
@@ -22,15 +22,15 @@ signature verifies against `tools/release-signers`, all checksums pass, every fi
 and `brew fetch` (temporary tap `lexlapax/rweb-check`, removed with its trust), pushed as `a095186`.
 Before publishing: live check of the macOS binary against a throwaway `rweb-test-` session passed.
 
-**In flight.** AUR `rweb-bin` 0.4.1: `tools/packaging.sh 0.4.1` output built with `makepkg -f` on
-linux-box (checksums pass; the binary reports 0.4.1, `vt-1.0.2`, Rex API 18-31; unit, docs and licences
-packaged) and `.SRCINFO` made, but **not pushed**: the push from desktop-mac was refused (none of its
-agent's keys is the AUR account's). The AUR still has 0.4.0 (`296e821`). This commit is unpushed.
+**AUR `rweb-bin` 0.4.1 pushed** as `079c303` from the local clone `~/projects/lexlapax/aur-rweb-bin`
+on desktop-mac, after `makepkg -f` on linux-box (checksums pass; the binary reports 0.4.1, `vt-1.0.2`,
+Rex API 18-31; unit, docs and licences packaged) and `.SRCINFO`. **How to push to the AUR:** the account's
+key is `id_rsa` in the owner's 1Password; offer it alone, or the AUR refuses after the agent's other keys:
+`ssh-add -L | grep ' id_rsa$' > <tmp>.pub`, then `GIT_SSH_COMMAND="ssh -o IdentitiesOnly=yes -i <tmp>.pub"
+git push origin master` with `SSH_AUTH_SOCK` on the 1Password agent. Pull the clone (https) first.
 
-**Waits on the owner.** Where the AUR key is, so the `rweb-bin` 0.4.1 commit can be pushed (redo it from
-`zig-out/release/0.4.1/packaging/aur/` per [packaging/README.md](../packaging/README.md) step 3 if the
-local clone is gone). Push of this commit. winget: the 0.4.0
-pull request (#496491 in `microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
+**In flight.** This commit is unpushed. winget: the 0.4.0 pull request (#496491 in
+`microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
 
 **Not deployed, on purpose** (owner, 2026-12-05): 0.4.1 is not deployed through `setup-repo`; the hosts
 stay on what they run until the 0.5.0 release.
@@ -60,7 +60,7 @@ the owner); a download folder allow-list (paused).
 ## 2026-12-05: 0.4.1 published
 
 Owner's yes (2026-12-05): pushed `main`, tag `v0.4.1` at `9dddd58`, GitHub Release (downloaded back and
-verified), Homebrew tap `a095186`. AUR built on linux-box but not pushed; winget waits for the 0.4.0 pull
+verified), Homebrew tap `a095186`, AUR `rweb-bin` `079c303`; winget waits for the 0.4.0 pull
 request. No deployment until 0.5.0 (owner). Details in the Handoff. Checks: `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: handoff rule; 0.4.1 signed
