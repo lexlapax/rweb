@@ -14,6 +14,7 @@ const access = @import("bridge/access.zig");
 const fsparse = @import("bridge/fsparse.zig");
 const escape = @import("rex/escape.zig");
 const view = @import("rex/view.zig");
+const peek = @import("bridge/peek.zig");
 
 /// A corpus entry for a target that reads its input with `smith.slice`: the length first.
 fn seed(comptime bytes: []const u8) []const u8 {
@@ -481,4 +482,19 @@ test "fuzz alert.parse: untrusted Rex event JSON produces only bounded, valid UT
         seed("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"program_status_changed\",\"payload\":{\"id\":\"\",\"reason\":\"report\",\"record\":{\"state\":\"blocked\",\"kind\":\"permission\",\"msg\":\"ok?\"}}}}}}}"),
         seed("{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"name\":\"desktop_notification\",\"payload\":{\"title\":\"t\",\"body\":\"b\"}}}}}}"),
     } });
+}
+
+test "fuzz peek text: any bytes give whole UTF-8 lines within the buffer, without controls" {
+    try testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            var in: [512]u8 = undefined;
+            const n = smith.slice(&in);
+            var out: [96]u8 = undefined;
+            const got = peek.text(&out, in[0..n], 24);
+            try testing.expect(got.len <= out.len);
+            try testing.expect(std.unicode.utf8ValidateSlice(got));
+            for (got) |b| try testing.expect(b == '\n' or (b >= 0x20 and b != 0x7f));
+            try testing.expect(std.mem.count(u8, got, "\n") < 24);
+        }
+    }.run, .{ .corpus = &.{ seed("a\nb\x1b[0m\xc3"), seed("\xa9\xe2\x82\xac\n\xff") } });
 }

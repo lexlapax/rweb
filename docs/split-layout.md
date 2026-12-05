@@ -289,6 +289,30 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### V3, second part: thumbnails (2026-12-05)
+
+The switcher's cards show the last lines of each tab's terminal. The browser asks `peek {session,
+block}`; the bridge answers `peek {session, block, text}` from Rex, not from its own mirror (a card's
+terminal is usually not open, and Rex's two calls take about 30 ms): `Api.textTail` sends `format` with
+`max_bytes: 1`, which gives the length and an id, then one `blob_read` of the last 2 KiB (asking for six
+times that in `max_bytes`, which counts JSON escapes, so the read reaches the end); a short text comes
+whole in the first reply. `peek.zig` keeps the last 24 lines that are not blank at the end, turns control
+characters (C0, DEL, C1) into spaces and invalid UTF-8 into `?`, drops a character cut at either end, and
+never writes past its 2 KiB buffer. The page sets it as text, bottom-aligned, in 7 px monospace; it asks
+for at most 12 cards when the switcher opens and again every 3 s while it stays open, each card at most
+once in 3 s; a peek is a read in the rate limits, allowed in View only, and a failed one leaves its card
+blank without a notice. (S0 proposed 8 lines and the mirror first; 24 lines fill the card, and Rex alone
+keeps one path.)
+
+Checks: `peek: a thumbnail keeps the last lines, cleaned, within its buffer`; `hub: peek answers with the
+end of a terminal's text, read in two calls when it is long` (the fake serves `format` with `max_bytes`
+and `blob_read` as Rex does; 400 lines give the last 24); an unknown session is an error frame; the
+fuzz target `fuzz peek text` (valid UTF-8, no controls, within the buffer, under 24 line breaks;
+`zig build fuzz --fuzz=200000` ran clean); the live Rex test now also calls `focus_window`,
+`focus_block` (read back from `session.view`), an unknown window (refused) and `textTail` (revision 24,
+144 of 147 passed, 3 skipped). In the browser at phone size: both cards of `rweb-test-v1` show their
+terminals' last lines.
+
 ### V3, first part (2026-12-05)
 
 The phone's terminal screen: no bar, the header drawn on the terminal's background with a round back
@@ -441,7 +465,7 @@ Decisions:
 | **S1** ✓ (2026-12-05) | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
 | **V1** ✓ (2026-12-05, built; iPad simulator and Android checks run with V2) | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
 | **V2** ✓ (2026-12-05, built; simulator taps and Android with V3) | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
-| **V3** (first part ✓ 2026-12-05; `peek` thumbnails next) | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
+| **V3** ✓ (2026-12-05; real fingers, Android and the owner's phone still to see) | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
 | **V4** | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
 | **S4** | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |

@@ -21,6 +21,7 @@ const Api = rex.api.Api;
 const Mirror = rex.mirror.Mirror;
 const Data = rex.data.Data;
 const Input = rex.input.Input;
+const peek = @import("peek.zig");
 const protocol = @import("protocol.zig");
 const alert = @import("alert.zig");
 const xfer = @import("xfer.zig");
@@ -79,6 +80,10 @@ pub const live_pool_max = 2;
 /// built from: the rows are chosen before anything is formatted.
 pub const max_copy_bytes: usize = 1 << 20;
 pub const max_copy_rows: u32 = 20_000;
+/// A switcher thumbnail (`peek`): the end of a terminal's text read from Rex, and the lines of it kept.
+pub const peek_tail_bytes: u32 = 2048;
+pub const max_peek_lines: usize = 24;
+
 /// Most scrollback rows in a redraw, even when a viewer asked for all of it.
 pub const max_redraw_history_rows: u32 = 10_000;
 /// Most reply frames, and their bytes, held for one viewer. State frames (mode, Rex state, theme)
@@ -906,7 +911,8 @@ pub const Hub = struct {
     /// decides its rate class.
     fn classOf(tag: MsgTag) Class {
         return switch (tag) {
-            .info, .clip, .tree => .read,
+            // A peek is two quick Rex reads; the page asks for each card at most every few seconds.
+            .info, .clip, .tree, .peek => .read,
             .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => .work,
             // Typing and pastes are bounded by the connection's message rate and the input limits;
             // `observe` only narrows what the viewer may do.
@@ -919,7 +925,7 @@ pub const Hub = struct {
     fn underMirrorLock(tag: MsgTag) bool {
         return switch (tag) {
             .redraw, .more_history, .text => true,
-            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .ping, .dbg => false,
+            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .ping, .dbg => false,
         };
     }
 
@@ -975,6 +981,7 @@ pub const Hub = struct {
             .dbg => {},
             .text => h.sendText(v),
             .info => h.sendInfo(v),
+            .peek => |pk| h.sendPeek(v, pk.session, pk.block),
             .ls, .dl, .ul => h.transfer(v, msg),
             .clip => {
                 const term = h.pin(v) orelse return h.refuse(v, "clip", "no terminal open");
@@ -1121,6 +1128,21 @@ pub const Hub = struct {
         defer res.deinit();
         const i = res.value;
         const out = std.json.Stringify.valueAlloc(h.gpa, .{ .t = "info", .state = i.state, .status_kind = i.status_kind, .status_msg = i.status_msg, .progress = i.progress, .title = i.title, .pwd = i.pwd, .program = i.program, .exit_code = i.exit_code, .ports = i.ports }, .{}) catch return;
+        v.pushTextOwned(out);
+    }
+
+    /// A thumbnail's text: the last lines of a terminal, any terminal the viewer could open.
+    fn sendPeek(h: *Hub, v: *Viewer, sid: []const u8, bid: []const u8) void {
+        var api = h.rexApi();
+        defer api.deinit();
+        var res = api.textTail(sid, bid, peek_tail_bytes) catch |e| {
+            const text = std.json.Stringify.valueAlloc(h.gpa, .{ .t = "error", .@"for" = "peek", .session = sid, .block = bid, .msg = api.last_error orelse errorText(e) }, .{}) catch return;
+            return v.pushTextOwned(text);
+        };
+        defer res.deinit();
+        var buf: [peek_tail_bytes]u8 = undefined;
+        const text = peek.text(&buf, res.value, max_peek_lines);
+        const out = std.json.Stringify.valueAlloc(h.gpa, .{ .t = "peek", .session = sid, .block = bid, .text = text }, .{}) catch return;
         v.pushTextOwned(out);
     }
 
@@ -2405,6 +2427,9 @@ fn isRedraw(d: []const u8, bin: bool) bool {
 fn isTree(d: []const u8, bin: bool) bool {
     return !bin and std.mem.indexOf(u8, d, "\"t\":\"tree\"") != null;
 }
+fn isPeek(d: []const u8, bin: bool) bool {
+    return !bin and std.mem.indexOf(u8, d, "\"t\":\"peek\"") != null;
+}
 fn isError(d: []const u8, bin: bool) bool {
     return !bin and std.mem.indexOf(u8, d, "\"t\":\"error\"") != null;
 }
@@ -2538,6 +2563,32 @@ test "hub: observe mode refuses input, resize and management" {
     defer hs.f.mu.unlock(testing.io);
     try testing.expectEqual(@as(usize, 1), hs.f.sessions.items.len);
     try testing.expectEqual(@as(u16, 80), hs.f.sessions.items[0].block.term.cols);
+}
+
+test "hub: peek answers with the end of a terminal's text, read in two calls when it is long" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    const v = try hs.openViewer();
+    defer hs.hub.removeViewer(v);
+    (try waitFrame(v, isRedraw)).?.deinit(testing.allocator);
+    const at = hs.at();
+    var long: std.ArrayList(u8) = .empty;
+    defer long.deinit(testing.allocator);
+    for (0..400) |k| try long.print(testing.allocator, "line {d}\n", .{k});
+    {
+        hs.f.mu.lockUncancelable(testing.io);
+        defer hs.f.mu.unlock(testing.io);
+        hs.f.format_text = long.items;
+    }
+    hs.hub.handle(v, .{ .peek = .{ .session = at.session, .block = at.block } });
+    const fr = (try waitFrame(v, isPeek)).?;
+    defer fr.deinit(testing.allocator);
+    try testing.expect(std.mem.indexOf(u8, fr.data, "line 399") != null);
+    try testing.expect(std.mem.indexOf(u8, fr.data, "line 376") != null);
+    try testing.expect(std.mem.indexOf(u8, fr.data, "line 375") == null);
+    // A terminal Rex does not know is an error frame naming it.
+    hs.hub.handle(v, .{ .peek = .{ .session = "session:none", .block = at.block } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
 }
 
 test "hub: picking a pane or a tab moves Rex's focus, and not in observe mode" {
@@ -3539,6 +3590,7 @@ fn oneOfEach(sid: []const u8, bid: []const u8) [@typeInfo(protocol.Msg).@"union"
         .{ .rename_block = .{ .session = sid, .block = bid, .label = "renamed" } },
         .{ .close_block = .{ .session = "session:none", .block = "block:none" } },
         .{ .destroy_session = "session:none" },
+        .{ .peek = .{ .session = sid, .block = bid } },
         .{ .focus_block = .{ .session = sid, .block = bid } },
         .{ .focus_window = .{ .session = sid, .window = "window:none" } },
         .ping,

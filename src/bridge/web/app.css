@@ -851,6 +851,7 @@ dialog input, dialog textarea {
   aspect-ratio: 3 / 4; width: 100%; border-radius: 14px; background: var(--term-bg);
   border: 2px solid var(--line-subtle); overflow: hidden; padding: 6px;
   font: 7px/1.25 ui-monospace, "SF Mono", Menlo, monospace; color: var(--term-fg); white-space: pre;
+  display: flex; flex-direction: column; justify-content: flex-end;   /* the newest lines at the bottom, as on screen */
 }
 .swcard[aria-current="true"] .peek { border-color: var(--accent); }
 .swcard.needs-input .peek { border-color: var(--warn); }

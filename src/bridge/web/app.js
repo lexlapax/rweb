@@ -780,6 +780,7 @@ function handleMessage(m) {
       if (focusOnOpen() && !fromAlert) term.focus();
       pumpUploads();
       break;
+    case 'peek': if (typeof m.session === 'string' && typeof m.block === 'string') showPeek(m); break;
     case 'theme': if (ready()) applyTheme(m); break;
     case 'info':
       if (ready()) {
@@ -826,6 +827,8 @@ function onError(m) {
   // A refused open names the terminal it asked for; one for a terminal the page has left since is
   // ignored (H3). An old bridge's unnamed rate refusal while a terminal is opening is taken as that
   // open's: it is the only message sent then.
+  // A thumbnail that could not be read stays blank: nothing to tell the person.
+  if (f === 'peek') return;
   if (f === 'open') { openRefused(m, msg); return; }
   if (f === 'rate' && state.current && !state.opened) { openRefused({for: 'open', rate: true}, msg); return; }
   if (f === 'paste' && m.code === 'confirm_multiline') { askMultiline(msg); return; }
@@ -1155,7 +1158,7 @@ function openSwitcher() {
   renderSwitcher();
   const cur = $('sw-grid').querySelector('[aria-current="true"]') || $('sw-close'); cur.focus();
 }
-function closeSwitcher() { if ($('switcher').hidden) return; $('switcher').hidden = true; $('ph-title').focus(); }
+function closeSwitcher() { if ($('switcher').hidden) return; $('switcher').hidden = true; clearTimeout(peekTimer); $('ph-title').focus(); }
 function renderSwitcher() {
   if ($('switcher').hidden) return;
   const s = state.tree.find(x => x.id === sw.session);
@@ -1192,7 +1195,28 @@ function switcherStep(dir) {
   const i = state.tree.findIndex(x => x.id === sw.session), n = state.tree[i + dir];
   if (n) { sw.session = n.id; renderSwitcher(); }
 }
-function requestPeeks() {}   // thumbnails: filled in by `peek` (V3, second part)
+// Thumbnails: the last lines of each card's terminal (`peek`), asked for when the switcher shows them
+// and again every few seconds while it stays open, each card at most once in PEEK_EVERY_MS.
+const PEEK_EVERY_MS = 3000, PEEK_MAX = 12;
+const peeks = new Map();                 // alertKey(session, block) -> {text, at}
+let peekTimer = 0;
+function requestPeeks() {
+  clearTimeout(peekTimer);
+  if ($('switcher').hidden || !link.healthy) return;
+  const now = Date.now();
+  // At most PEEK_MAX cards a round: a session with many tabs costs no more than a few reads a second.
+  for (const p of [...$('sw-grid').querySelectorAll('.peek')].slice(0, PEEK_MAX)) {
+    const key = K.alertKey(p.dataset.session, p.dataset.block), got = peeks.get(key);
+    if (got) p.textContent = got.text;
+    if (!got || now - got.at >= PEEK_EVERY_MS) { peeks.set(key, {text: got ? got.text : '', at: now}); send({t: 'peek', session: p.dataset.session, block: p.dataset.block}); }
+  }
+  peekTimer = setTimeout(requestPeeks, PEEK_EVERY_MS);
+}
+function showPeek(m) {
+  const key = K.alertKey(m.session, m.block);
+  peeks.set(key, {text: String(m.text || ''), at: (peeks.get(key) || {at: Date.now()}).at});
+  for (const p of $('sw-grid').querySelectorAll('.peek')) if (p.dataset.session === m.session && p.dataset.block === m.block) p.textContent = m.text || '';
+}
 $('ph-title').onclick = () => openSwitcher();
 $('sw-close').onclick = () => closeSwitcher();
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('switcher').hidden) { e.preventDefault(); closeSwitcher(); } });

@@ -1393,4 +1393,5 @@ test {
     _ = proc;
     _ = win_sec;
     _ = @import("bench.zig");
+    _ = @import("peek.zig");
 }

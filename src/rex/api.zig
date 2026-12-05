@@ -74,6 +74,8 @@ pub const Payload = struct {
     pub const BlockList = struct { blocks: ?[]Block };
     pub const NewWindow = struct { window_id: []const u8, block_ids: []const []const u8 };
     pub const Format = struct { content: []const u8 };
+    pub const FormatPart = struct { content: []const u8, id: ?i64 = null, total: ?i64 = null };
+    pub const BlobRead = struct { data: []const u8, total: i64 = 0 };
     pub const Process = struct {
         last_exit: ?struct { exit_code: ?i64 = null } = null,
         foreground: ?struct { name: ?[]const u8 = null, cwd: ?[]const u8 = null } = null,
@@ -293,6 +295,23 @@ pub const Api = struct {
     pub fn format(a: *Api, sid: []const u8, bid: []const u8, kind: []const u8) Error!Owned([]const u8) {
         const res = try a.callT(Payload.Format, "com.superlogical.terminal.format", .{ .session_id = sid, .block_id = bid, .args = .{ .format = kind } });
         return into([]const u8, res, res.value.content);
+    }
+
+    /// About the last `tail` bytes of a terminal's plain text (screen and scrollback) in at most two
+    /// calls: `format` with `max_bytes: 1` gives the length and an id (`max_bytes` alone returns the
+    /// start, not the end), then one `blob_read` from `total - tail`. The text may begin inside a line
+    /// or a character. Caller frees with `deinit`.
+    pub fn textTail(a: *Api, sid: []const u8, bid: []const u8, tail: u32) Error!Owned([]const u8) {
+        var first = try a.callT(Payload.FormatPart, "com.superlogical.terminal.format", .{ .session_id = sid, .block_id = bid, .args = .{ .format = "text", .trim = true, .max_bytes = 1 } });
+        const id = first.value.id orelse return into([]const u8, first, first.value.content);
+        const total = first.value.total orelse 0;
+        first.deinit();
+        if (id < 0 or total < 0) return error.BadShape;
+        const offset: i64 = @max(0, total - @as(i64, tail));
+        // `max_bytes` counts the JSON-escaped text: room for every byte escaped, so the read reaches
+        // the end, where the newest lines are.
+        const res = try a.callT(Payload.BlobRead, "com.superlogical.terminal.blob_read", .{ .session_id = sid, .block_id = bid, .args = .{ .id = id, .offset = offset, .max_bytes = @as(u64, tail) * 6 } });
+        return into([]const u8, res, res.value.data);
     }
 
     pub fn process(a: *Api, sid: []const u8, bid: []const u8) Error!Owned(ProcessInfo) {
@@ -575,6 +594,26 @@ test "live: every typed call on a throwaway session, and what ownership does (ne
         }
         try testing.expectEqualStrings(second.value.block_id, v.value.windows[1].panes[0].block_id);
     }
+    // Focus: picking the second window, then the first's block, as the phone does.
+    try api.focusWindow(sid, second.value.window_id);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        try testing.expectEqualStrings(second.value.window_id, v.value.active_window_id.?);
+    }
+    try api.focusBlock(sid, made.value.block_id);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        try testing.expectEqualStrings(made.value.window_id, v.value.active_window_id.?);
+    }
+    // A thumbnail's text: the end of the terminal's text, whichever way Rex answers (one reply or two).
+    {
+        var tt = try api.textTail(sid, made.value.block_id, 64);
+        defer tt.deinit();
+        try testing.expect(tt.value.len > 0);
+    }
+    try testing.expectError(error.RexError, api.focusWindow(sid, "window:00000000-0000-0000-0000-000000000000"));
     try api.closeBlock(sid, second.value.block_id);
     {
         var bl = try api.blocks(sid);

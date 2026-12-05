@@ -149,6 +149,9 @@ pub const Fake = struct {
     /// `block <id>` or `window <id>` (read with `lastFocus`).
     last_focus_buf: [256]u8 = undefined,
     last_focus_len: usize = 0,
+    /// What `com.superlogical.terminal.format` answers as the plain text of any terminal (owned by the
+    /// test; `max_bytes` and `blob_read` are served from it as Rex serves them).
+    format_text: []const u8 = "fake-block\n$ ",
 
     mu: Io.Mutex = .init,
     server: ?Io.net.Server = null,
@@ -926,6 +929,22 @@ pub const Fake = struct {
                     }},
                 }},
             });
+        } else if (std.mem.eql(u8, method, "com.superlogical.terminal.format") or std.mem.eql(u8, method, "com.superlogical.terminal.blob_read")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const args = if (p.get("args")) |x| (if (x == .object) x.object else no_object) else no_object;
+            const text = f.format_text;
+            const total: i64 = @intCast(text.len);
+            if (std.mem.eql(u8, method, "com.superlogical.terminal.blob_read")) {
+                if ((intField(args, "id") orelse 0) != 7) return f.respondError(c, id, "not_found", 404, "no such result");
+                const off: usize = @min(text.len, intField(args, "offset") orelse 0);
+                const max: usize = std.math.clamp(intField(args, "max_bytes") orelse 49152, 1, 983040);
+                const end = @min(text.len, off + max);
+                return f.respond(c, id, .{ .id = 7, .data = text[off..end], .total = total, .eof = end == text.len });
+            }
+            const max = intField(args, "max_bytes") orelse 0;
+            if (max <= 0 or text.len <= max) return f.respond(c, id, .{ .content = text });
+            return f.respond(c, id, .{ .content = text[0..@intCast(max)], .id = 7, .total = total, .eof = false });
         } else if (std.mem.eql(u8, method, "session.focus_block") or std.mem.eql(u8, method, "session.focus_window")) {
             const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
             const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");

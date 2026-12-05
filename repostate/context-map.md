@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V3 first part done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V3 done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -97,12 +97,20 @@ with session dots, grouped `⋯` menu, settings sheet, swipes) and the browser m
 two `send` calls in `pickPane` / `pickTab`). Live-checked against this Mac's Rex. Details in
 docs/split-layout.md "V3, first part".
 
-**Next.** V3's second part (`peek` thumbnails in the switcher: a bridge message reading the last lines of
-a terminal, bounded and rate-limited) in worktree `wt/split-s0`, then V4, S4, S6, S7.
+**Done: V3, second part** (2026-12-05): switcher thumbnails through the new `peek` message (`Api.textTail`:
+`format` with `max_bytes: 1`, then one `blob_read`; `src/bridge/peek.zig` cleans the last 24 lines; fuzzed).
+Details in docs/split-layout.md "V3, second part".
+
+**Next.** V4 (the key row with the arrow joystick) in worktree `wt/split-s0`, then S4, S6, S7.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: V3, second part
+`peek` thumbnails. Checks: `zig build test` (exit 0), `zig build rex-test` live against this Mac's Rex
+(revision 24), `zig build fuzz` and 200,000 runs of the peek target, `zig build web-test`, `zig fmt
+--check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: V3, first part
 The phone's terminal chrome and the `focus_block` / `focus_window` messages. Checks: `zig build test`
