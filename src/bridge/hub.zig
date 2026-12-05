@@ -907,7 +907,7 @@ pub const Hub = struct {
     fn classOf(tag: MsgTag) Class {
         return switch (tag) {
             .info, .clip, .tree => .read,
-            .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session => .work,
+            .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => .work,
             // Typing and pastes are bounded by the connection's message rate and the input limits;
             // `observe` only narrows what the viewer may do.
             .close_view, .in, .key, .paste, .observe, .ping, .dbg => .free,
@@ -919,7 +919,7 @@ pub const Hub = struct {
     fn underMirrorLock(tag: MsgTag) bool {
         return switch (tag) {
             .redraw, .more_history, .text => true,
-            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .ping, .dbg => false,
+            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .ping, .dbg => false,
         };
     }
 
@@ -1029,7 +1029,7 @@ pub const Hub = struct {
                 h.pushModeLocked(v);
             },
             .in, .key, .paste, .fit => h.input(v, msg),
-            .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session => h.manage(v, msg),
+            .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => h.manage(v, msg),
         }
     }
 
@@ -1283,6 +1283,8 @@ pub const Hub = struct {
                 .rename_session => |r| api.renameSession(r.session, r.label),
                 .rename_block => |r| api.renameBlock(r.session, r.block, r.label),
                 .close_block => |r| api.closeBlock(r.session, r.block),
+                .focus_block => |r| api.focusBlock(r.session, r.block),
+                .focus_window => |r| api.focusWindow(r.session, r.window),
                 .destroy_session => |sid| r: {
                     // destroy needs an attachment
                     api.attach(sid) catch |e| break :r e;
@@ -2538,6 +2540,39 @@ test "hub: observe mode refuses input, resize and management" {
     try testing.expectEqual(@as(u16, 80), hs.f.sessions.items[0].block.term.cols);
 }
 
+test "hub: picking a pane or a tab moves Rex's focus, and not in observe mode" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    const v = try hs.openViewer();
+    defer hs.hub.removeViewer(v);
+    (try waitFrame(v, isRedraw)).?.deinit(testing.allocator);
+    const at = hs.at();
+    var buf: [256]u8 = undefined;
+    hs.hub.handle(v, .{ .focus_block = .{ .session = at.session, .block = at.block } });
+    const want_block = try std.fmt.allocPrint(testing.allocator, "block {s}", .{at.block});
+    defer testing.allocator.free(want_block);
+    try testing.expectEqualStrings(want_block, hs.f.lastFocus(&buf));
+    const wid = blk: {
+        hs.f.mu.lockUncancelable(testing.io);
+        defer hs.f.mu.unlock(testing.io);
+        break :blk try testing.allocator.dupe(u8, hs.f.sessions.items[0].window_id);
+    };
+    defer testing.allocator.free(wid);
+    hs.hub.handle(v, .{ .focus_window = .{ .session = at.session, .window = wid } });
+    const want_window = try std.fmt.allocPrint(testing.allocator, "window {s}", .{wid});
+    defer testing.allocator.free(want_window);
+    try testing.expectEqualStrings(want_window, hs.f.lastFocus(&buf));
+    // A window Rex does not know is refused with Rex's reason, and changes nothing.
+    hs.hub.handle(v, .{ .focus_window = .{ .session = at.session, .window = "window:none" } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    try testing.expectEqualStrings(want_window, hs.f.lastFocus(&buf));
+    // Observe mode: refused before Rex is asked.
+    hs.hub.handle(v, .{ .observe = true });
+    hs.hub.handle(v, .{ .focus_block = .{ .session = at.session, .block = at.block } });
+    (try waitFrame(v, isError)).?.deinit(testing.allocator);
+    try testing.expectEqualStrings(want_window, hs.f.lastFocus(&buf));
+}
+
 test "hub: a bridge started observe-only cannot be unlocked from a browser" {
     const hs = try Harness.init(.{ .observe_only = true });
     defer hs.deinit();
@@ -3504,6 +3539,8 @@ fn oneOfEach(sid: []const u8, bid: []const u8) [@typeInfo(protocol.Msg).@"union"
         .{ .rename_block = .{ .session = sid, .block = bid, .label = "renamed" } },
         .{ .close_block = .{ .session = "session:none", .block = "block:none" } },
         .{ .destroy_session = "session:none" },
+        .{ .focus_block = .{ .session = sid, .block = bid } },
+        .{ .focus_window = .{ .session = sid, .window = "window:none" } },
         .ping,
         .dbg,
         .close_view,

@@ -791,7 +791,19 @@
     return h.split('.')[0];
   }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel};
+  // A swipe: a quick, clearly sideways stroke of at least SWIPE_MIN px that did not start within
+  // SWIPE_EDGE px of the screen's sides (the browser's own back and forward), with no text selected.
+  // 1 is towards the next (finger moving left), -1 the previous, 0 none.
+  const SWIPE_MIN = 60, SWIPE_EDGE = 24, SWIPE_MAX_MS = 600;
+  function swipeDir(x0, y0, x1, y1, ms, width, selecting) {
+    const dx = x1 - x0, dy = y1 - y0;
+    if (selecting || !(ms >= 0) || ms > SWIPE_MAX_MS) return 0;
+    if (x0 < SWIPE_EDGE || (width > 0 && x0 > width - SWIPE_EDGE)) return 0;
+    if (Math.abs(dx) < SWIPE_MIN || Math.abs(dx) < 2.5 * Math.abs(dy)) return 0;
+    return dx < 0 ? 1 : -1;
+  }
+
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

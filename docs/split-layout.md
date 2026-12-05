@@ -289,6 +289,49 @@ build while typing elsewhere. Tap the strip to swap the two panes.
    not. Bounded (lines, bytes, rate), cleaned as the Copy view's text is.
 3. **The legible minimum** (9 px proposed) and the cap on live panes (8 proposed).
 
+### V3, first part (2026-12-05)
+
+The phone's terminal screen: no bar, the header drawn on the terminal's background with a round back
+button (accent chevron), the tab's tile, its name and the session's name with `⌄` (tapping it opens the
+switcher), and a round `⋯`. Under the terminal, on the same background, the pane pill: one round mark per
+pane of the tab in Rex's layout order (the pane's initial, lit when current, a dot for an alert), hidden
+with one pane, and a round `+` that opens a new terminal in the session until S6 makes it split. The pill
+sits in its own strip, not over the terminal as in the app, so it never hides the prompt line.
+
+The switcher: a full-screen grid, two columns, of the session's tabs (a card per tab: a thumbnail area
+that `peek` fills in the second part, the tile, the name, the pane count; the current one outlined in the
+accent, one with an alert in amber), `✕` to close, and under it the session's name and a dot per session;
+a dot or a sideways swipe on the grid shows another session's tabs.
+
+The `⋯` menu, grouped as the app groups it: Close pane, Rename pane; New tab; the terminal's text and
+file actions (Copy text, Text copied in the terminal, Paste, Download, Upload, Clear, Reset, Fit, Load
+all scrollback); Settings, which opens a sheet from the bottom with the settings (text size, View only,
+alert sound, notifications, Fit Rex to this screen, theme, view, terminal, diagnostics, Reconnect,
+About); Rename session, Close session (red). Desktop and tablet keep the one menu, split in the code into
+`buildActions` and `buildSettings`.
+
+Focus, matching the app (decision 2, the owner's yes pending): picking a pane in the pill or by a swipe
+sends the new browser message `focus_block` (Rex `session.focus_block`); picking a tab in the switcher or
+by a swipe on the header sends `focus_window` (`session.focus_window`); both refused in View only and
+counted as work in the rate limits. Opening from the list sends neither.
+
+Swipes (keys.js `swipeDir`): a one-finger stroke of 60 px or more, at least 2.5 times wider than tall,
+under 600 ms, not starting within 24 px of the screen's sides (the browser's back and forward), with no
+text selected. On the terminal: next (finger left) or previous pane; on the header: tab; on the
+switcher's grid: session. They stop at the first and last. A vertical drag stays the terminal's scroll
+(wterm's own handler), and a sideways one moves under a row, so nothing reaches a program.
+
+Checks: protocol samples and parsing for both messages; hub test "picking a pane or a tab moves Rex's
+focus, and not in observe mode" (the fake records the calls; an unknown window is refused with Rex's
+reason; View only refuses before Rex is asked); the hub's out-of-memory rounds include both; web tests
+for `swipeDir`. Live, Debug bridge on loopback against this Mac's Rex (revision 24) and `rweb-test-v1`, in
+the built-in browser at 375 × 812 with touch: header and pill drawn; the switcher lists the session's two
+tabs and a dot per session; choosing a tab made it Rex's active window (read back from the tree's
+`windows`), a pill mark moved Rex's focused block; synthetic touch swipes moved pane and tab and stopped
+at the ends, a steep one did nothing; the grouped menu and the settings sheet; the desktop view
+unchanged. Not observed: real fingers (simulator taps wait for `xcode-select`; the owner's phone check of
+the app's own swipes is still open), Android.
+
 ### V2 (2026-12-05)
 
 On a phone the drawer is gone: the page has two screens, the session list and a terminal pushed over it
@@ -398,7 +441,7 @@ Decisions:
 | **S1** ✓ (2026-12-05) | Rex client: typed `session.view` (layers, layout tree, focus, zoom), bounded and fuzzed; the fake server answers it. Hub: tree built from the view; browser `tree` frame gains each window's layout (rects, pane order, floating, non-terminal placeholders). | Allocation-failure and fuzz tests; live test against revisions 24 and 31; an old page still works with the new frame. |
 | **V1** ✓ (2026-12-05, built; iPad simulator and Android checks run with V2) | View modes: phone, tablet, desktop chosen as above, the `View` setting, the tablet's collapsible list; desktop unchanged. Tokens for the new surfaces. | Desktop Chrome unchanged (screenshot comparison); iOS simulator (iPhone and iPad) and Android emulator (phone and tablet) each get the right view in both orientations. |
 | **V2** ✓ (2026-12-05, built; simulator taps and Android with V3) | Phone: the session list screen in Rex's shape (rows per tab, inset cards, bottom bar) and the push to a terminal and back, with the browser's history. | Both phone simulators: list, open, back by button and by the system's back; nothing typed is lost. |
-| **V3** | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
+| **V3** (first part ✓ 2026-12-05; `peek` thumbnails next) | Phone terminal chrome: floating header, the pane pill and `+`, the switcher grid with `peek` and the session dots, the `⋯` menu regrouped, settings as a grouped sheet, swipes (as the owner's phone check shows them), switching with the keyboard kept. | A scripted touch run shows no pane change from a vertical scroll, a selection drag or a key bar swipe, and none sent to a program with mouse reporting. Both simulators, keyboard up and down; the owner's phone for real keyboards. |
 | **V4** | The key row: Rex's style above the keyboard, the arrow joystick with Rex's timings, rweb's extra keys. | Web tests for the joystick's repeat; both simulators; the owner's phone. |
 | **S4** | Live split where legible, on tablet and desktop: pane sockets (or S0's choice), focus, enlarge, floating layers, placeholders; the `Layout` menu item. | Desktop Chrome and the iPad simulator: typing reaches only the focused pane; a flooding pane does not stall another; closing a pane in Rex removes it at once. |
 | **S5** | Watch strip (owner decides after V3 is in use). | As decided. |

@@ -850,3 +850,15 @@ test('tiles, the search and the host name', () => {
   assert.equal(K.hostLabel('localhost'), '');
   assert.equal(K.hostLabel('::1'), '');
 });
+
+test('a swipe is quick, sideways, away from the edges and not a selection', () => {
+  assert.equal(K.swipeDir(300, 400, 200, 410, 200, 390, false), 1);     // left: next
+  assert.equal(K.swipeDir(100, 400, 200, 395, 200, 390, false), -1);    // right: previous
+  assert.equal(K.swipeDir(300, 400, 250, 400, 200, 390, false), 0);     // too short
+  assert.equal(K.swipeDir(300, 400, 200, 460, 200, 390, false), 0);     // too steep (a scroll)
+  assert.equal(K.swipeDir(300, 400, 200, 400, 900, 390, false), 0);     // too slow (a drag)
+  assert.equal(K.swipeDir(10, 400, 150, 400, 200, 390, false), 0);      // from the left edge
+  assert.equal(K.swipeDir(380, 400, 250, 400, 200, 390, false), 0);     // from the right edge
+  assert.equal(K.swipeDir(300, 400, 200, 400, 200, 390, true), 0);      // text selected
+  assert.equal(K.swipeDir(300, 400, 200, 400, NaN, 390, false), 0);
+});

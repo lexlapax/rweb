@@ -24,6 +24,9 @@
 //!   observe {on}                  this browser's read-only switch
 //!   new_session {label?} / new_terminal {session} / rename_session {session, label}
 //!   rename_block {session, block, label} / close_block {session, block} / destroy_session {session}
+//!   focus_block {session, block} / focus_window {session, window}
+//!                                 move Rex's focus as Rex for iOS does when a pane or a tab is picked
+//!                                 on the phone (`session.focus_block`, `session.focus_window`)
 //!   ping
 //!   dbg                           keyboard diagnostics (`?dbg=1`), logged only with --debug-input
 //! Server to client: see `hub.zig` (`tree`, `opened`, `theme`, `exited`, `closed`, `mode`, `rex`,
@@ -80,6 +83,8 @@ pub const Msg = union(enum) {
     rename_block: struct { session: []const u8, block: []const u8, label: []const u8 },
     close_block: struct { session: []const u8, block: []const u8 },
     destroy_session: []const u8,
+    focus_block: struct { session: []const u8, block: []const u8 },
+    focus_window: struct { session: []const u8, window: []const u8 },
     ping,
     /// Keyboard diagnostics from the page (`?dbg=1`); logged by a bridge started with
     /// `--debug-input`, ignored otherwise.
@@ -147,6 +152,8 @@ pub fn parse(arena: Allocator, text: []const u8) ParseError!Msg {
         .rename_session => .{ .rename_session = .{ .session = try str(o, "session", max_id_bytes), .label = try label(o, "label") } },
         .rename_block => .{ .rename_block = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes), .label = try label(o, "label") } },
         .close_block => .{ .close_block = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes) } },
+        .focus_block => .{ .focus_block = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes) } },
+        .focus_window => .{ .focus_window = .{ .session = try str(o, "session", max_id_bytes), .window = try str(o, "window", max_id_bytes) } },
     };
 }
 
@@ -284,7 +291,7 @@ fn parseT(text: []const u8) ParseError!Msg {
     const m = try parse(arena.allocator(), text);
     // Copy out nothing: only check tags and simple values in the tests below.
     return switch (m) {
-        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session => .tree, // marker: parsed
+        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window => .tree, // marker: parsed
         else => m,
     };
 }
@@ -454,6 +461,8 @@ const one_of_each = [_][]const u8{
     "{\"t\":\"rename_block\",\"session\":\"s\",\"block\":\"b\",\"label\":\"y\"}",
     "{\"t\":\"close_block\",\"session\":\"s\",\"block\":\"b\"}",
     "{\"t\":\"destroy_session\",\"session\":\"s\"}",
+    "{\"t\":\"focus_block\",\"session\":\"s\",\"block\":\"b\"}",
+    "{\"t\":\"focus_window\",\"session\":\"s\",\"window\":\"w\"}",
     "{\"t\":\"ping\"}",
     "{\"t\":\"dbg\",\"what\":\"anything\"}",
 };

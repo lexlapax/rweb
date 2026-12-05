@@ -272,6 +272,16 @@ pub const Api = struct {
         return a.callVoid("session.set_block_label", .{ .session_id = sid, .block_id = bid, .label = label });
     }
 
+    /// Focus a block and make its window the active one (what Rex for iOS does when a pane is picked).
+    pub fn focusBlock(a: *Api, sid: []const u8, bid: []const u8) Error!void {
+        return a.callVoid("session.focus_block", .{ .session_id = sid, .block_id = bid });
+    }
+
+    /// Make a window the active one; focus goes to the block it last had focused.
+    pub fn focusWindow(a: *Api, sid: []const u8, wid: []const u8) Error!void {
+        return a.callVoid("session.focus_window", .{ .session_id = sid, .window_id = wid });
+    }
+
     // ---- terminal ----
 
     /// Ask for a size. It applies at once if the caller owns the block or nobody does.

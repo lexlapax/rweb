@@ -775,6 +775,7 @@ function handleMessage(m) {
       state.cols = m.cols; state.rows = m.rows; state.historyRows = m.history_rows;
       state.exited = (m.exited !== undefined && m.exited !== null) ? m.exited : null;
       $('empty').hidden = true; $('pane').hidden = false; $('keys').hidden = false;
+      renderPhoneChrome();
       term.resize(m.cols, m.rows); layout(); updateControls(); renderStatus();
       if (focusOnOpen() && !fromAlert) term.focus();
       pumpUploads();
@@ -898,6 +899,7 @@ function clearView(text) {
   state.pendingNew = null; state.current = null; state.opened = false; state.openedFromAlert = false; state.exited = null; state.viewGen++;
   dropForeignUploads();
   $('pane').hidden = true; $('keys').hidden = true; $('empty').hidden = false; $('empty').textContent = text;
+  $('pill').hidden = true;
   renderAll(); updateControls(); renderStatus();
 }
 
@@ -969,6 +971,7 @@ function renderCrumb() {
     $('tab-add').disabled = state.observe;
     $('tab-add').onclick = () => { state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now()}; send({t: 'new_terminal', session: info.s.id}); };
   }
+  renderPhoneChrome(); renderSwitcher();
   requestAnimationFrame(layout);
 }
 
@@ -1090,6 +1093,166 @@ function sessionMenu(pop, s) {
   });
   close.disabled = state.observe; close.classList.add('danger');
 }
+
+// ---- the phone's terminal screen: header, pane pill, switcher, ⋯ menu, swipes (V3) ----
+// What Rex for iOS does, as observed (docs/split-layout.md "Observed in the app"): the pill steps
+// through the panes of the tab on screen and moves Rex's focus to the one picked
+// (`session.focus_block`); the switcher steps through the session's tabs and makes the one picked Rex's
+// active window (`session.focus_window`); the page dots are the sessions. Opening from the list moves
+// nothing, and focus moved elsewhere does not move this page. In View only nothing is moved.
+function currentTab() {
+  const info = currentInfo(); if (!info) return null;
+  const tabs = K.phoneTabs(info.s);
+  return {info, tabs, tab: K.tabOf(tabs, info.b.id)};
+}
+function pickPane(sid, bid) {
+  if (state.current && state.current.session === sid && state.current.block === bid) return;
+  openBlock(sid, bid);
+  if (!state.observe) send({t: 'focus_block', session: sid, block: bid});
+}
+function pickTab(sid, tab) {
+  openBlock(sid, tab.open);
+  if (!state.observe && String(tab.id).startsWith('window:')) send({t: 'focus_window', session: sid, window: tab.id});
+}
+function blockLabel(s, id) { const b = s.blocks.find(x => x.id === id); return b ? b.label : ''; }
+function renderPhoneChrome() {
+  const ct = isPhone() ? currentTab() : null;
+  $('pill').hidden = !ct || $('pane').hidden;
+  if (!ct || !ct.tab) { $('ph-tab').textContent = ''; $('ph-ses').textContent = ''; $('ph-tile').textContent = ''; return; }
+  const {info, tab} = ct;
+  $('ph-tile').textContent = K.tileLetter(info.b.label);
+  $('ph-tile').classList.toggle('stack', tab.blocks.length > 1);
+  $('ph-tab').textContent = tab.label;
+  $('ph-ses').textContent = info.s.label;
+  const marks = $('pill-marks'); marks.replaceChildren();
+  marks.hidden = tab.blocks.length < 2;
+  tab.blocks.forEach((id, i) => {
+    const label = blockLabel(info.s, id), a = state.alerts.get(K.alertKey(info.s.id, id));
+    const m = el('button', 'mark' + (a ? ' needs-input ' + (a.kind === 'error' ? 'error' : 'blocked') : ''), K.tileLetter(label));
+    m.type = 'button';
+    m.setAttribute('aria-label', `Pane ${i + 1} of ${tab.blocks.length}: ${label}`);
+    if (id === info.b.id) m.setAttribute('aria-current', 'true');
+    m.onclick = () => pickPane(info.s.id, id);
+    marks.append(m);
+  });
+  $('pill-add').disabled = state.observe;
+}
+$('pill-add').onclick = () => {
+  const info = currentInfo(); if (!info || state.observe) return;
+  state.pendingNew = {session: info.s.id, count: info.s.blocks.length, viewGen: state.viewGen, at: Date.now()};
+  send({t: 'new_terminal', session: info.s.id});
+};
+
+// The switcher: the session's tabs in a two-column grid, the current one outlined; under it the
+// session's name and a dot per session. Choosing a dot (or swiping the grid) shows that session's tabs.
+const sw = {session: null};
+function openSwitcher() {
+  const info = currentInfo(); if (!info) return;
+  closePop();
+  sw.session = info.s.id;
+  try { term.blur(); } catch {}
+  $('switcher').hidden = false;
+  renderSwitcher();
+  const cur = $('sw-grid').querySelector('[aria-current="true"]') || $('sw-close'); cur.focus();
+}
+function closeSwitcher() { if ($('switcher').hidden) return; $('switcher').hidden = true; $('ph-title').focus(); }
+function renderSwitcher() {
+  if ($('switcher').hidden) return;
+  const s = state.tree.find(x => x.id === sw.session);
+  if (!s) { closeSwitcher(); return; }
+  const grid = $('sw-grid'); grid.replaceChildren();
+  for (const t of K.phoneTabs(s)) {
+    const cur = !!state.current && state.current.session === s.id && t.blocks.includes(state.current.block);
+    const card = el('button', 'swcard'); card.type = 'button';
+    const peek = el('div', 'peek'); peek.dataset.session = s.id; peek.dataset.block = t.open;
+    const cap = el('div', 'swcap');
+    const tile = el('span', 'tile' + (t.blocks.length > 1 ? ' stack' : ''), K.tileLetter(blockLabel(s, t.open)));
+    tile.setAttribute('aria-hidden', 'true');
+    const text = el('span', 'ptext'); text.append(el('span', 'pname', t.label));
+    if (t.blocks.length > 1) text.append(el('span', 'psub', `${t.blocks.length} panes`));
+    cap.append(tile, text);
+    card.append(peek, cap);
+    if (t.blocks.some(b => state.alerts.has(K.alertKey(s.id, b)))) card.classList.add('needs-input');
+    if (cur) card.setAttribute('aria-current', 'true');
+    card.onclick = () => { closeSwitcher(); pickTab(s.id, t); };
+    grid.append(card);
+  }
+  $('sw-session').textContent = s.label;
+  const dots = $('sw-dots'); dots.replaceChildren();
+  state.tree.forEach((x, i) => {
+    const d = el('button', 'swdot'); d.type = 'button'; d.setAttribute('role', 'tab');
+    d.setAttribute('aria-label', `${x.label} (session ${i + 1} of ${state.tree.length})`);
+    d.setAttribute('aria-selected', String(x.id === s.id));
+    d.onclick = () => { sw.session = x.id; renderSwitcher(); };
+    dots.append(d);
+  });
+  requestPeeks();
+}
+function switcherStep(dir) {
+  const i = state.tree.findIndex(x => x.id === sw.session), n = state.tree[i + dir];
+  if (n) { sw.session = n.id; renderSwitcher(); }
+}
+function requestPeeks() {}   // thumbnails: filled in by `peek` (V3, second part)
+$('ph-title').onclick = () => openSwitcher();
+$('sw-close').onclick = () => closeSwitcher();
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('switcher').hidden) { e.preventDefault(); closeSwitcher(); } });
+
+// The phone's ⋯ menu, grouped as Rex for iOS groups it: the pane, the tab, the terminal's text and
+// files, settings, the session.
+function phoneMore(pop) {
+  const ct = currentTab(), info = ct && ct.info;
+  const rule = () => pop.append(el('div', 'pop-rule'));
+  if (info) {
+    const {s, b} = info;
+    item(pop, 'Close pane…', async () => { closePop(); if (await confirmAction({title: 'Close this pane?', message: `The program running in "${b.label}" will end.`, ok: 'Close pane'})) send({t: 'close_block', session: s.id, block: b.id}); }).disabled = state.observe;
+    item(pop, 'Rename pane…', async () => { closePop(); const l = await ask({title: 'Rename pane', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;
+    rule();
+    item(pop, 'New tab', () => { closePop(); $('pill-add').onclick(); }).disabled = state.observe;
+    rule();
+  }
+  buildActions(pop);
+  rule();
+  item(pop, 'Settings…', () => { closePop(); openPop($('more'), buildSettings, 'Settings'); }, 'pop-settings');
+  if (info) {
+    rule();
+    item(pop, 'Rename session…', async () => { closePop(); const l = await ask({title: 'Rename session', label: 'Name', value: info.s.label, ok: 'Rename'}); if (l) send({t: 'rename_session', session: info.s.id, label: l}); }).disabled = state.observe;
+    const cs = item(pop, 'Close session…', async () => { closePop(); if (await confirmAction({title: 'Close session?', message: `"${info.s.label}" and every terminal in it will end, and the programs running in them.`, ok: 'Close session'})) send({t: 'destroy_session', session: info.s.id}); });
+    cs.disabled = state.observe; cs.classList.add('danger');
+  }
+  updateControls();
+}
+
+// Swipes, as Rex for iOS takes them: across the terminal to the next or previous pane of the tab,
+// across the header to the next or previous tab; across the switcher's grid to another session.
+// Only a quick, clearly sideways, one-finger stroke counts (keys.js `swipeDir`), not one from the
+// screen's edge (the browser's back gesture) and not while text is selected; it moves no further
+// than the first or last.
+function onSwipe(elm, step) {
+  let t0 = null;
+  elm.addEventListener('touchstart', e => {
+    t0 = e.touches.length === 1 && isPhone() ? {x: e.touches[0].clientX, y: e.touches[0].clientY, at: performance.now()} : null;
+  }, {passive: true});
+  elm.addEventListener('touchmove', e => { if (e.touches.length !== 1) t0 = null; }, {passive: true});
+  elm.addEventListener('touchcancel', () => { t0 = null; }, {passive: true});
+  elm.addEventListener('touchend', e => {
+    if (!t0 || e.changedTouches.length !== 1) { t0 = null; return; }
+    const c = e.changedTouches[0], sel = String(window.getSelection ? window.getSelection() : '');
+    const dir = K.swipeDir(t0.x, t0.y, c.clientX, c.clientY, performance.now() - t0.at, innerWidth, sel.length > 0);
+    t0 = null;
+    if (dir) step(dir);
+  }, {passive: true});
+}
+onSwipe($('stage'), dir => {
+  const ct = currentTab(); if (!ct || !ct.tab) return;
+  const i = ct.tab.blocks.indexOf(ct.info.b.id), n = ct.tab.blocks[i + dir];
+  if (n) pickPane(ct.info.s.id, n);
+});
+onSwipe($('bar'), dir => {
+  const ct = currentTab(); if (!ct || !ct.tab) return;
+  const i = ct.tabs.indexOf(ct.tab), n = ct.tabs[i + dir];
+  if (n) pickTab(ct.info.s.id, n);
+});
+onSwipe($('sw-grid'), dir => switcherStep(dir));
 
 function updateControls() {
   $('new-session').disabled = state.observe;
@@ -1223,18 +1386,22 @@ $('new-session').onclick = async () => {
 // ---- popovers: the ... menu and the terminal switcher ----
 let popFor = null;
 function closePop() { $('pop').hidden = true; if (popFor) popFor.setAttribute('aria-expanded', 'false'); popFor = null; }
-function openPop(anchor, build) {
+// A dropdown from `anchor`, or with a `title` a sheet from the bottom of the screen (the phone's
+// settings, as Rex for iOS shows them).
+function openPop(anchor, build, title) {
   if (popFor === anchor) return closePop();
   closePop();
   const pop = $('pop'); pop.replaceChildren();
-  const sheet = false; pop.classList.remove('sheet');   // a dropdown from the button, not a bottom sheet
+  const sheet = typeof title === 'string';
+  pop.classList.toggle('sheet', sheet);
   if (sheet) {
-    const info = currentInfo(), t = el('div', 'sheet-title');
-    const b = el('b', '', info ? info.s.label : 'rweb'), sm = el('small', '', info ? info.b.label : '');
-    t.append(b, sm); pop.append(t);
+    pop.style.top = ''; pop.style.left = '';
+    const t = el('div', 'sheet-title');
+    t.append(el('b', '', title));
+    const done = el('button', 'sheet-done', 'Done'); done.onclick = closePop;
+    t.append(done); pop.append(t);
   }
   build(pop);
-  if (sheet) { const c = el('button', 'sheet-cancel', 'Cancel'); c.onclick = closePop; pop.append(c); }
   pop.hidden = false;
   if (!sheet) {
     const r = anchor.getBoundingClientRect(), h = pop.offsetHeight;
@@ -1258,11 +1425,14 @@ function renderUpdate() {
   more.classList.toggle('has-update', !!state.update);
   more.setAttribute('aria-label', state.update ? `More (rweb ${state.update} is available)` : 'More');
 }
-$('more').onclick = () => openPop($('more'), buildMore);
+$('more').onclick = () => openPop($('more'), isPhone() ? phoneMore : buildMore);
 $('list-settings').onclick = () => openPop($('list-settings'), buildMore);
 $('list-eye').onclick = () => { if (!state.locked) send({t: 'observe', on: !state.observe}); };
 $('list-search').oninput = () => renderTree();
-function buildMore(pop) {
+// The ⋯ menu: what can be done to the open terminal, then this page's settings. The phone's own ⋯
+// menu (`phoneMore`) groups the actions as Rex for iOS does and puts the settings in a sheet.
+function buildMore(pop) { buildActions(pop); buildSettings(pop); }
+function buildActions(pop) {
   item(pop, 'Copy text…', () => { closePop(); requestCopy(); }, 'pop-copy').disabled = !ready();
   const clip = item(pop, 'Text copied in the terminal…', () => { closePop(); copyPendingView = holdView(); try { term.blur(); } catch {} send({t: 'clip'}); }, 'pop-clip');
   clip.disabled = !ready(); clip.title = 'Shows the last text a program such as vim or tmux copied inside the terminal, so you can copy it to your phone';
@@ -1279,6 +1449,16 @@ function buildMore(pop) {
     if (!canType() || !ready()) { notice(whyNot()); return; }
     send({t: 'term_action', action: 'reset', session: held.session, block: held.block});
   }).disabled = !ready() || state.observe;
+  item(pop, 'Fit terminal to this window…', async () => {
+    closePop();
+    const d = fitAddon.proposeDimensions(), held = holdView();
+    if (!d || !held || !await confirmAction({title: 'Resize the terminal?', message: `Resize it to ${d.cols} × ${d.rows}. It changes for everyone viewing it, including the desktop.`, ok: 'Resize'})) return;
+    if (!stillView(held)) { notice(VIEW_CHANGED); return; }
+    if (canType()) send({t: 'fit', cols: d.cols, rows: d.rows, session: held.session, block: held.block}); else notice(whyNot());
+  }, 'pop-fit');
+  item(pop, 'Load all scrollback', () => { closePop(); send({t: 'more_history'}); }, 'pop-hist');
+}
+function buildSettings(pop) {
   const sz = el('div', 'sizer'); sz.append(el('span', '', 'Text size'));
   const minus = el('button', '', '−'); minus.setAttribute('aria-label', 'Smaller text'); minus.onclick = () => setFontSize(state.fontSize - 1);
   const now = el('span', 'dim', state.fontSize + ' px'); now.id = 'font-now'; now.style.flex = '0 0 auto'; now.style.minWidth = '48px'; now.style.textAlign = 'center';
@@ -1315,14 +1495,6 @@ function buildMore(pop) {
     const vw = item(pop, label, () => { closePop(); setViewSetting(K.nextViewSetting(views.setting)); notice(`View: ${K.VIEW_LABELS[views.setting]}`); }, 'pop-view');
     vw.title = 'Phone, tablet or desktop layout; Auto picks from the screen';
   }
-  item(pop, 'Fit terminal to this window…', async () => {
-    closePop();
-    const d = fitAddon.proposeDimensions(), held = holdView();
-    if (!d || !held || !await confirmAction({title: 'Resize the terminal?', message: `Resize it to ${d.cols} × ${d.rows}. It changes for everyone viewing it, including the desktop.`, ok: 'Resize'})) return;
-    if (!stillView(held)) { notice(VIEW_CHANGED); return; }
-    if (canType()) send({t: 'fit', cols: d.cols, rows: d.rows, session: held.session, block: held.block}); else notice(whyNot());
-  }, 'pop-fit');
-  item(pop, 'Load all scrollback', () => { closePop(); send({t: 'more_history'}); }, 'pop-hist');
   { const dg = LS.get('diag', false); const it = item(pop, dg ? 'Touch diagnostics: on' : 'Touch diagnostics: off', () => { LS.set('diag', !dg); location.reload(); }); it.setAttribute('role', 'menuitemcheckbox'); it.setAttribute('aria-pressed', String(dg)); }
   item(pop, termKind === 'wterm' ? 'Terminal: wterm (switch to the older xterm.js)' : 'Terminal: xterm.js (switch back to wterm)', () => {
     LS.set('term', termKind === 'wterm' ? 'xterm' : 'wterm');

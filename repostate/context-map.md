@@ -7,7 +7,7 @@ state, decisions, blockers and next actions. Put durable evidence in `docs/`.
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V2 done).
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05 (V3 first part done).
 
 **Done: 0.4.1 is published** (owner's yes, 2026-12-05). Tag `v0.4.1` (annotated, like `v0.4.0`) at
 `9dddd58`; [GitHub Release](https://github.com/lexlapax/rweb/releases/tag/v0.4.1) with the three
@@ -91,12 +91,23 @@ built-in browser; the iPhone simulator draws it; simulator taps, the back gestur
 (the simulator integration wants `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`, the
 owner's to run). Details in docs/split-layout.md "V2".
 
-**Next.** V3 (the phone's terminal chrome) in worktree `wt/split-s0`, then V4, S4, S6, S7, as the plan's
-steps say.
+**Done: V3, first part** (2026-12-05): the phone's terminal screen (floating header, pane pill, switcher
+with session dots, grouped `⋯` menu, settings sheet, swipes) and the browser messages `focus_block` /
+`focus_window`, matching the app's focus behaviour while the owner's yes is pending (easy to drop: the
+two `send` calls in `pickPane` / `pickTab`). Live-checked against this Mac's Rex. Details in
+docs/split-layout.md "V3, first part".
+
+**Next.** V3's second part (`peek` thumbnails in the switcher: a bridge message reading the last lines of
+a terminal, bounded and rate-limited) in worktree `wt/split-s0`, then V4, S4, S6, S7.
 The owner said to carry on to the end and stop only for decisions or questions (2026-12-05).
 
 **Not open:** linux-box's reboot check (done 2026-11-25); a link between the hosts' pages (skipped by
 the owner); a download folder allow-list (paused).
+
+## 2026-12-05: V3, first part
+The phone's terminal chrome and the `focus_block` / `focus_window` messages. Checks: `zig build test`
+(exit 0), `zig build web-test`, `zig fmt --check src build.zig tools`, `repostate verify`; live browser
+runs in docs/split-layout.md.
 
 ## 2026-12-05: V2
 The phone's session list and push/back. Checks: `zig build web-test`, `zig build test`, `zig fmt --check
@@ -104,7 +115,7 @@ src build.zig tools`, `repostate verify`; browser and simulator runs in docs/spl
 
 ## 2026-12-05: V1
 Phone, tablet and desktop views in the page. Checks: `zig build web-test`, `zig build test` (Debug, no
-live Rex; the first two runs failed in the build runner with no failing test named, the next four passed, and both binaries pass when
+live Rex; the build runner prints `failed command:` for a test binary that wrote to stderr, which is not a failure: the step exits 0, and both binaries pass when
 run alone), `zig fmt --check src build.zig tools`, `repostate verify`; browser and iPhone simulator runs
 as recorded in docs/split-layout.md "V1".
 

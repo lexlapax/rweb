@@ -145,6 +145,10 @@ pub const Fake = struct {
     /// The payload `session.view` answers with, as JSON, for every session (null: one window holding
     /// the session's one block). Set under `mu`; owned by the test.
     view_payload: ?[]const u8 = null,
+    /// The last `session.focus_block` or `session.focus_window` it was asked for, as
+    /// `block <id>` or `window <id>` (read with `lastFocus`).
+    last_focus_buf: [256]u8 = undefined,
+    last_focus_len: usize = 0,
 
     mu: Io.Mutex = .init,
     server: ?Io.net.Server = null,
@@ -466,6 +470,15 @@ pub const Fake = struct {
         f.mu.lockUncancelable(f.io);
         defer f.mu.unlock(f.io);
         for (f.streams.items) |st| st.dead = true;
+    }
+
+    /// The last focus call the fake answered (`block <id>` or `window <id>`), copied into `buf`.
+    pub fn lastFocus(f: *Fake, buf: []u8) []const u8 {
+        f.mu.lockUncancelable(f.io);
+        defer f.mu.unlock(f.io);
+        const n = @min(buf.len, f.last_focus_len);
+        @memcpy(buf[0..n], f.last_focus_buf[0..n]);
+        return buf[0..n];
     }
 
     /// End a block's streams with a WebSocket close frame (4000 `block closed`, 1013
@@ -913,6 +926,16 @@ pub const Fake = struct {
                     }},
                 }},
             });
+        } else if (std.mem.eql(u8, method, "session.focus_block") or std.mem.eql(u8, method, "session.focus_window")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const is_block = std.mem.eql(u8, method, "session.focus_block");
+            const target = strField(p, if (is_block) "block_id" else "window_id") orelse return f.respondError(c, id, "bad_request", 400, "target required");
+            const known = if (is_block) s.block.id else s.window_id;
+            if (!std.mem.eql(u8, target, known)) return f.respondError(c, id, "not_found", 404, "not in a window");
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "{s} {s}", .{ if (is_block) "block" else "window", target }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .revision = 3 });
         } else if (std.mem.eql(u8, method, "session.set_label")) {
             const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
             const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");

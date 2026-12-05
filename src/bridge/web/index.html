@@ -31,6 +31,7 @@
   <div id="workspace">
     <header id="bar">
       <button id="menu" class="icon" aria-label="Sessions and terminals" aria-controls="list" aria-expanded="true">&#9776;</button>
+      <button id="ph-title" type="button" aria-haspopup="dialog" aria-label="Tabs in this session"><span id="ph-tile" class="tile" aria-hidden="true"></span><span id="ph-text"><span id="ph-tab"></span><span id="ph-ses"></span></span></button>
       <div id="crumb" aria-live="polite"><div id="crumb-main"><a id="crumb-home" href="https://github.com/lexlapax/rweb" target="_blank" rel="noopener noreferrer" title="About rweb (opens its page on GitHub)" aria-label="About rweb (opens its page on GitHub)"><img id="crumb-logo" src="icons/favicon.svg" alt="" width="20" height="20"></a><span id="crumb-session"></span><span id="crumb-sep" aria-hidden="true"> &rsaquo; </span><span id="crumb-term"></span><span id="crumb-count" class="dim"></span></div><div id="crumb-sub" class="dim"></div></div>
       <button id="tabsel" hidden aria-haspopup="menu" aria-expanded="false" aria-label="Switch terminal"></button>
       <span class="spacer"></span>
@@ -43,6 +44,7 @@
     <section id="view">
       <div id="empty" class="dim">Pick a terminal from the list.</div>
       <div id="pane" hidden><div id="stage"><div id="term"></div></div></div>
+      <div id="pill" hidden><div id="pill-marks" aria-label="Panes in this tab"></div><button id="pill-add" class="fab" type="button" aria-label="New terminal in this session" title="New terminal">+</button></div>
       <div id="keys" hidden aria-label="Extra keys">
         <div id="keys-more" hidden></div>
         <div id="keys-main"></div>
@@ -52,6 +54,11 @@
 </main>
 
 <div id="pop" class="pop" role="menu" hidden></div>
+<div id="switcher" role="dialog" aria-modal="true" aria-label="Tabs" hidden>
+  <div id="sw-head"><button id="sw-close" class="fab" type="button" aria-label="Close">&#10005;</button></div>
+  <div id="sw-grid"></div>
+  <div id="sw-foot"><div id="sw-session"></div><div id="sw-dots" role="tablist" aria-label="Sessions"></div></div>
+</div>
 <div id="notice" role="status" aria-live="polite" hidden></div>
 
 <dialog id="dlg" aria-labelledby="dlg-title">
