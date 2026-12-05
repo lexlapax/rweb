@@ -630,5 +630,6 @@ Moving blocks between splits, creating floating layers, and following Rex.app's 
 
 - The watch strip (S5): decide after using the switcher.
 - The view thresholds (500 CSS px, coarse pointer): proposed, checked in V1.
-- The key row's contents: a screenshot of Rex for iOS with the software keyboard up.
-- Swipes: the owner's check on the phone.
+- The key row's contents and swipes: need the real phone. Tried through iPhone Mirroring on
+  2026-12-05: it shows no software keyboard (the Mac's keyboard types), a drag selects text and a
+  sideways scroll does nothing, so neither can be checked from the Mac. `rweb-test-ios` is kept for it.

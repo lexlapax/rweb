@@ -134,10 +134,12 @@ easy to drop, the `send` calls in `pickPane` / `pickTab`) and on resizing termin
 border drag made in rweb (recommended: request new sizes for just the panes it touched; Rex applies them
 only when no other client owns them).
 
-**Next.** The owner handed the Rex for iOS checks to the assistant (2026-12-05): a screenshot of Rex for
-iOS with the keyboard up and the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left
-three times and right once on the terminal, then on the header; close the session after), through
-iPhone Mirroring with computer use. Then the rest of S7: a live `zig build rex-test` against Rex
+**Waits on the owner (phone in hand):** a screenshot of Rex for iOS with the software keyboard up, and
+the swipe check on `rweb-test-ios` (tab `one`, panes A, C, B: swipe left three times and right once on
+the terminal, then on the header; close the session after). Tried through iPhone Mirroring on
+2026-12-05: no software keyboard there, a drag selects text, a sideways scroll does nothing.
+
+**Next.** The rest of S7: a live `zig build rex-test` against Rex
 revision 31 on a Linux machine (a session that can reach it: this one was web-tainted and could not read
 the SSH setup) and the Android emulator; then the 0.5.0 release (`release` workflow) and the upstream
 check after it. No setup-repo deployment before 0.5.0. The owner said to carry on to the end and stop
