@@ -29,8 +29,11 @@ agent's keys is the AUR account's). The AUR still has 0.4.0 (`296e821`). This co
 
 **Waits on the owner.** Where the AUR key is, so the `rweb-bin` 0.4.1 commit can be pushed (redo it from
 `zig-out/release/0.4.1/packaging/aur/` per [packaging/README.md](../packaging/README.md) step 3 if the
-local clone is gone). Push of this commit. Deployment of 0.4.1 through `setup-repo`. winget: the 0.4.0
+local clone is gone). Push of this commit. winget: the 0.4.0
 pull request (#496491 in `microsoft/winget-pkgs`) is still open, so 0.4.1 is not submitted.
+
+**Not deployed, on purpose** (owner, 2026-12-05): 0.4.1 is not deployed through `setup-repo`; the hosts
+stay on what they run until the 0.5.0 release.
 
 **Next.** The post-release upstream check (`tools/upstream-check.sh rex` here, `network` in the sandbox
 job profile), recorded in [docs/upstream-check.md](../docs/upstream-check.md); then the release workflow's
@@ -58,7 +61,7 @@ the owner); a download folder allow-list (paused).
 
 Owner's yes (2026-12-05): pushed `main`, tag `v0.4.1` at `9dddd58`, GitHub Release (downloaded back and
 verified), Homebrew tap `a095186`. AUR built on linux-box but not pushed; winget waits for the 0.4.0 pull
-request. Details in the Handoff. Checks: `zig fmt --check src build.zig tools`, `repostate verify`.
+request. No deployment until 0.5.0 (owner). Details in the Handoff. Checks: `zig fmt --check src build.zig tools`, `repostate verify`.
 
 ## 2026-12-05: handoff rule; 0.4.1 signed
 
