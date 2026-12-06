@@ -509,7 +509,7 @@ fn dupeOpt(al: Allocator, s: ?[]const u8) Allocator.Error!?[]const u8 {
 // ---- tests ----
 
 const testing = std.testing;
-const fake = @import("fake.zig");
+const fake = @import("rex_fake");
 const Io = std.Io;
 
 test "api: sessions, create, rename, attach and destroy against the fake" {

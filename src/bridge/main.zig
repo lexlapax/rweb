@@ -155,7 +155,7 @@ pub fn main(init: std.process.Init) !void {
     // step 2): std's `SafeAllocator` over the page allocator, which is what `init.gpa` is in the
     // ReleaseSafe build the archives use. It turns a use-after-free or double free into a crash. It
     // was measured against `smp_allocator` and the C allocator (src/bridge/bench.zig): 5 to 12 % more
-    // CPU, the same latency and memory; kept for the bridge's safety. The comptime check below makes a
+    // CPU, the same latency and memory; kept for the bridge's safety. The comptime check above makes a
     // build mode that would hand this a different allocator fail to compile instead of changing it.
     const gpa = init.gpa;
     const io = init.io;
@@ -165,85 +165,99 @@ pub fn main(init: std.process.Init) !void {
     const arena = arena_state.allocator();
 
     const cmd = try commandLine(init, arena);
-    const argv = cmd.argv;
-    const env_map = cmd.env_map;
     const parsed = cmd.parsed;
     if (parsed.token != null) say("rweb: WARNING: --token is visible to every user in the process list; use --token-file (or `rweb ssh`, which makes one)\n", .{});
 
-    // ---- configuration: checked before the listener is taken, so a refusal never holds a port ----
-
-    // `tailscale`, when this node's login, name or addresses are needed: by absolute path, checked
-    // like a secret file's folders (never found through PATH, which another user may be able to
-    // change).
     const ts: []const u8 = if (parsed.detect_own_addresses or parsed.owner_from_tailscale) tailscaleProgram(arena, io, parsed.tailscale) else "";
 
-    // ---- the listener: taken now and kept through outages of Tailscale and Rex. First, so that a
-    // listener that cannot be taken is refused before any file or folder is made for it; a refusal
-    // after this releases it (`refuseFile`) ----
-    const listen: server.Listen = switch (parsed.listen) {
-        .unix => |p| .{ .unix = p },
-        .tcp => |port| .{ .tcp_loopback = port },
-    };
+    // Taken before any file or folder is created, and kept through outages of Tailscale and Rex.
     var listen_problem: xfer.Problem = .{};
-    var bound = server.bind(gpa, io, listen, &listen_problem) catch |e| listenFailed(listen, e, &listen_problem, parsed.command, argv);
+    var bound = bindListener(gpa, io, parsed, cmd.argv, &listen_problem);
     held = .{ .bound = &bound, .io = io };
     defer releaseListener();
     handleStopSignals(&bound);
 
     const secrets = try readSecrets(arena, io, parsed);
-    const backend_secret = secrets.backend_secret;
-    const token = secrets.token;
-
-    var uids: std.ArrayList(u32) = .empty;
-    if (parsed.peer_uids) |list| for (list) |u| try uids.append(arena, switch (u) {
-        .uid => |n| n,
-        .self => sys.uid(),
-    });
-
+    const uids = try resolvePeerUids(arena, parsed.peer_uids);
     const transfer = fileTransfer(arena, io, parsed);
     defer if (transfer.upload_dir_handle) |d| d.close(io);
     defer if (transfer.upload_parts_handle) |d| d.close(io);
-    var hub_cfg: hub.Config = .{ .observe_only = parsed.observe_only, .history_lines = parsed.history_lines, .transfer = transfer };
-    // The page may send its debug messages only when the bridge logs them (`--debug-input`).
-    hub_cfg.debug_input = parsed.debug_input;
-    // The page's mode frame says token mode (a dropped connection then waits for a tap).
-    hub_cfg.token_mode = token != null;
-    // The page's About item names this rweb (over the authenticated socket only).
-    hub_cfg.version = build_options.version;
 
-    announce(arena, io, parsed, bound, backend_secret, token);
+    announce(arena, io, parsed, bound, secrets.backend_secret, secrets.token);
+    const rule = try accessRule(gpa, arena, io, parsed, bound, secrets.token, ts);
 
-    const rule = try accessRule(gpa, arena, io, parsed, bound, token, ts);
+    const hub_cfg: hub.Config = .{
+        .observe_only = parsed.observe_only,
+        .history_lines = parsed.history_lines,
+        .transfer = transfer,
+        .debug_input = parsed.debug_input,
+        .token_mode = secrets.token != null,
+        .version = build_options.version,
+    };
+    const link = try openRexLink(gpa, arena, io, cmd.env_map, parsed.rex_socket, hub_cfg);
+    defer link.ctl.close();
+    defer link.hub.close();
 
-    // ---- Rex: asked until it answers ----
-    var finder = RexFinder.init(arena, io, env_map, parsed.rex_socket) catch |e| {
+    try runServer(gpa, io, parsed, bound, &listen_problem, secrets, uids, rule, link, ts);
+}
+
+fn bindListener(gpa: std.mem.Allocator, io: Io, parsed: cli.Parsed, argv: []const []const u8, problem: *xfer.Problem) server.Bound {
+    const listen: server.Listen = switch (parsed.listen) {
+        .unix => |p| .{ .unix = p },
+        .tcp => |port| .{ .tcp_loopback = port },
+    };
+    return server.bind(gpa, io, listen, problem) catch |e| listenFailed(listen, e, problem, parsed.command, argv);
+}
+
+fn resolvePeerUids(arena: std.mem.Allocator, peer_uids: ?[]const cli.PeerUid) ![]const u32 {
+    var uids: std.ArrayList(u32) = .empty;
+    if (peer_uids) |list| for (list) |u| try uids.append(arena, switch (u) {
+        .uid => |n| n,
+        .self => sys.uid(),
+    });
+    return uids.items;
+}
+
+fn openRexLink(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: Io, env_map: *std.process.Environ.Map, rex_socket: ?[]const u8, hub_cfg: hub.Config) !RexLink {
+    var finder = RexFinder.init(arena, io, env_map, rex_socket) catch |e| {
         releaseListener();
         return e;
     };
     var rex_backoff: Backoff = .{};
-    const link = connectRex(gpa, io, &finder, hub_cfg, &rex_backoff) catch |e| {
+    return connectRex(gpa, io, &finder, hub_cfg, &rex_backoff) catch |e| {
         releaseListener();
         say("rweb: stopped while waiting for Rex\n", .{});
         if (e == error.Canceled) std.process.exit(1);
         return e;
     };
-    defer link.ctl.close();
-    defer link.hub.close();
+}
 
+fn runServer(
+    gpa: std.mem.Allocator,
+    io: Io,
+    parsed: cli.Parsed,
+    bound: server.Bound,
+    listen_problem: *xfer.Problem,
+    secrets: Secrets,
+    uids: []const u32,
+    rule: AccessRuleResult,
+    link: RexLink,
+    ts: []const u8,
+) !void {
     const srv = server.Server.startBound(gpa, io, link.hub, .{
         .listen = bound.listen,
-        .problem = &listen_problem,
+        .problem = listen_problem,
         .debug_input = parsed.debug_input,
-        .backend_secret = backend_secret,
+        .backend_secret = secrets.backend_secret,
         .lab = parsed.lab,
         .own_address_max_age_ms = if (parsed.detect_own_addresses and !parsed.allow_own_address) own_address_max_age_ms else null,
         .own_addresses_read_ms = rule.own_read_ms,
         .access = .{
             .owner = rule.owner,
-            .token = token,
+            .token = secrets.token,
             .own_addresses = rule.own,
             .allow_own_address = parsed.allow_own_address,
-            .allowed_peer_uids = if (parsed.peer_uids != null) uids.items else null,
+            .allowed_peer_uids = if (parsed.peer_uids != null) uids else null,
             .allowed_hosts = rule.hosts,
         },
     }, bound) catch |e| {
@@ -256,12 +270,10 @@ pub fn main(init: std.process.Init) !void {
     defer srv.stop();
     say("rweb: serving (Rex at {s})\n", .{link.socket});
 
-    // Ask GitHub once a day whether a newer rweb is out (`update.zig`); told in the log and to every page.
     var checker: update.Checker = .{ .gpa = gpa, .io = io, .current = this_version, .ctx = link.hub, .found = updateFound };
     var check_task: ?Io.Future(void) = if (parsed.update_check) io.concurrent(update.Checker.run, .{&checker}) catch null else null;
     defer if (check_task) |*t| t.cancel(io);
 
-    // Serve until the process is stopped, keeping this node's own addresses current meanwhile.
     if (parsed.detect_own_addresses) keepOwnAddresses(gpa, io, srv, ts) else while (true) io.sleep(.fromSeconds(3600), .awake) catch return;
 }
 
@@ -328,7 +340,9 @@ fn commandLine(init: std.process.Init, arena: std.mem.Allocator) !struct { argv:
 /// The backend secret and the token, from files only their owner can read (never the command line,
 /// which every user on the machine can see). A layout's own files are made when missing. A refusal
 /// releases the listener and ends the process.
-fn readSecrets(arena: std.mem.Allocator, io: Io, parsed: cli.Parsed) !struct { backend_secret: ?[]const u8, token: ?[]const u8 } {
+const Secrets = struct { backend_secret: ?[]const u8, token: ?[]const u8 };
+
+fn readSecrets(arena: std.mem.Allocator, io: Io, parsed: cli.Parsed) !Secrets {
     var problem: xfer.Problem = .{};
     const secret_hints: xfer.Hints = .{ .item_option = "--backend-secret-file", .folder_option = if (parsed.make_backend_secret) "--config-dir" else null, .made_by_rweb = parsed.make_backend_secret };
     const token_hints: xfer.Hints = .{ .item_option = "--token-file", .folder_option = if (parsed.make_token_file) "--config-dir" else null, .made_by_rweb = parsed.make_token_file };
@@ -432,12 +446,14 @@ fn announce(arena: std.mem.Allocator, io: Io, parsed: cli.Parsed, bound: server.
 /// Who may use the bridge: the owner, this node's own addresses (refused) and the host names requests
 /// may be for, from the options and, when asked, from Tailscale (asked until it answers). Fails closed:
 /// a rule that cannot be applied ends the process. For `rweb tailscale` it prints the step left.
-fn accessRule(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: Io, parsed: cli.Parsed, bound: server.Bound, token: ?[]const u8, ts: []const u8) !struct {
+const AccessRuleResult = struct {
     owner: ?[]const u8,
     own: []const access.Ip,
     hosts: []const []const u8,
     own_read_ms: ?i64,
-} {
+};
+
+fn accessRule(gpa: std.mem.Allocator, arena: std.mem.Allocator, io: Io, parsed: cli.Parsed, bound: server.Bound, token: ?[]const u8, ts: []const u8) !AccessRuleResult {
     // Kept as text until every source has answered, then parsed once below (`own`).
     var own_text: std.ArrayList([]const u8) = .empty;
     try own_text.appendSlice(arena, parsed.own_addresses);
@@ -1321,7 +1337,7 @@ test "the listener is taken first and held while Rex is away; a waiting request 
     }
 
     // Rex comes up.
-    const f = try rex.fake.Fake.start(gpa, io);
+    const f = try @import("rex_fake").Fake.start(gpa, io);
     defer f.deinit();
     late.paths[1] = f.path;
     late.which.store(2, .release);

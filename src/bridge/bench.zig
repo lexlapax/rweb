@@ -15,7 +15,7 @@ const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const testing = std.testing;
 const rex = @import("rex");
-const fake = rex.fake;
+const fake = @import("rex_fake");
 const Hub = @import("hub.zig").Hub;
 const server = @import("server.zig");
 

@@ -103,7 +103,7 @@ pub const Input = struct {
     block_id: []u8,
 
     mu: Io.Mutex = .init,
-    queue: std.ArrayList(Item) = .empty,
+    queue: std.Deque(Item) = .empty,
     queued_bytes: usize = 0,
     /// The request being written, kept between calls (only the worker writes it): once it has grown to
     /// the usual request size, a call allocates nothing for its body.
@@ -143,7 +143,10 @@ pub const Input = struct {
         q.mu.unlock(q.io);
         q.wake.set(q.io);
         if (q.worker) |*w| w.cancel(q.io);
-        for (q.queue.items) |*i| i.deinit(q.gpa);
+        while (q.queue.popFront()) |item_val| {
+            var item = item_val;
+            item.deinit(q.gpa);
+        }
         q.queue.deinit(q.gpa);
         q.gpa.free(q.session_id);
         q.gpa.free(q.block_id);
@@ -166,8 +169,7 @@ pub const Input = struct {
         if (q.closed) return error.Closed;
         if (q.queued_bytes + bytes.len > max_queued_bytes) return error.Backpressure;
         // Merge into the text item at the tail, if the tail is text.
-        if (q.queue.items.len > 0) {
-            const last = &q.queue.items[q.queue.items.len - 1];
+        if (q.queue.backPtr()) |last| {
             if (last.* == .text) {
                 try last.text.appendSlice(q.gpa, bytes);
                 q.queued_bytes += bytes.len;
@@ -178,7 +180,7 @@ pub const Input = struct {
         var t: std.ArrayList(u8) = .empty;
         errdefer t.deinit(q.gpa);
         try t.appendSlice(q.gpa, bytes);
-        try q.queue.append(q.gpa, .{ .text = t });
+        try q.queue.pushBack(q.gpa, .{ .text = t });
         q.queued_bytes += bytes.len;
         q.kick();
     }
@@ -208,11 +210,11 @@ pub const Input = struct {
             it.deinit(q.gpa);
             return error.Closed;
         }
-        if (q.queue.items.len >= 4096 or q.queued_bytes + it.size() > max_queued_bytes) {
+        if (q.queue.len >= 4096 or q.queued_bytes + it.size() > max_queued_bytes) {
             it.deinit(q.gpa);
             return error.Backpressure;
         }
-        q.queue.append(q.gpa, it) catch |e| {
+        q.queue.pushBack(q.gpa, it) catch |e| {
             it.deinit(q.gpa);
             return e;
         };
@@ -241,7 +243,7 @@ pub const Input = struct {
                     q.mu.unlock(q.io);
                     return;
                 }
-                if (q.queue.items.len == 0) {
+                if (q.queue.len == 0) {
                     q.wake.reset();
                     q.in_flight = false;
                     q.idle.set(q.io);
@@ -275,7 +277,7 @@ pub const Input = struct {
     /// would end inside (so a program never sees half a key or mouse report on its own), and the
     /// rest stays at the head.
     fn takeHead(q: *Input) Item {
-        const head = &q.queue.items[0];
+        const head = q.queue.frontPtr().?;
         if (head.* == .text) {
             const t = &head.text;
             const n = escCut(t.items, utf8Cut(t.items, q.maxWriteBytes()));
@@ -287,7 +289,7 @@ pub const Input = struct {
                 return .{ .text = part };
             }
         }
-        return q.queue.orderedRemove(0);
+        return q.queue.popFront().?;
     }
 
     /// Most text bytes one `terminal.write` may carry so its request fits the connection's
@@ -378,7 +380,7 @@ fn utf8Cut(text: []const u8, max: usize) usize {
 // ---- tests ----
 
 const testing = std.testing;
-const fake = @import("fake.zig");
+const fake = @import("rex_fake");
 
 /// A sender that records what it was asked, checks that calls never overlap, and is slow
 /// enough for input to pile up behind it.
@@ -507,7 +509,7 @@ test "input: through the control connection to the fake, the echo arrives in ord
     const mirror = @import("mirror.zig");
     const m = try mirror.Mirror.initPending(a, testing.io);
     defer m.deinit();
-    const d = try @import("data.zig").Data.openTerminal(a, testing.io, ctl, made.session_id, made.block_id, m.sink());
+    const d = try @import("data.zig").TerminalStream.openTerminal(a, testing.io, ctl, made.session_id, made.block_id, m.sink());
     defer d.close();
 
     const q = try Input.open(a, testing.io, Sender.forControl(ctl), made.session_id, made.block_id);
@@ -555,7 +557,7 @@ test "live: characters submitted one at a time reach a real shell in order (need
     const mirror = @import("mirror.zig");
     const m = try mirror.Mirror.initPending(a, testing.io);
     defer m.deinit();
-    const d = try @import("data.zig").Data.openTerminal(a, testing.io, ctl, sid, bid, m.sink());
+    const d = try @import("data.zig").TerminalStream.openTerminal(a, testing.io, ctl, sid, bid, m.sink());
     defer d.close();
     const q = try Input.open(a, testing.io, Sender.forControl(ctl), sid, bid);
     defer q.close();
@@ -713,4 +715,62 @@ test "input: open fails cleanly at every allocation" {
     const ctl = try Control.open(testing.allocator, testing.io, .{ .socket_path = f.path });
     defer ctl.close();
     try testing.checkAllAllocationFailures(testing.allocator, openAndClose, .{ctl});
+}
+
+test "input: a full 4096-item backlog drains in order" {
+    const a = testing.allocator;
+    const Gate = struct {
+        io: Io,
+        gpa: Allocator,
+        first_entered: Io.Event = .unset,
+        release: Io.Event = .unset,
+        mu: Io.Mutex = .init,
+        seen: std.ArrayList(u32) = .empty,
+        first_done: bool = false,
+
+        fn deinit(g: *@This()) void {
+            g.seen.deinit(g.gpa);
+        }
+
+        fn call(ctx: *anyopaque, _: []const u8, payload: []const u8) Sender.CallError!void {
+            const g: *@This() = @ptrCast(@alignCast(ctx));
+            if (!g.first_done) {
+                g.first_done = true;
+                g.first_entered.set(g.io);
+                g.release.wait(g.io) catch return error.Canceled;
+            }
+            // Extract `"n":<idx>` from the key JSON.
+            const tag = "\"n\":";
+            const pos = std.mem.indexOf(u8, payload, tag) orelse return;
+            const tail = payload[pos + tag.len ..];
+            var end: usize = 0;
+            while (end < tail.len and std.ascii.isDigit(tail[end])) : (end += 1) {}
+            const n = std.fmt.parseInt(u32, tail[0..end], 10) catch return;
+            g.mu.lockUncancelable(g.io);
+            defer g.mu.unlock(g.io);
+            g.seen.append(g.gpa, n) catch return error.OutOfMemory;
+        }
+    };
+    var gate: Gate = .{ .io = testing.io, .gpa = a };
+    defer gate.deinit();
+    const q = try Input.open(a, testing.io, .{ .ctx = &gate, .call = Gate.call }, "s", "b");
+    defer q.close();
+
+    // Item 0 enters flight and pauses on `release`.
+    try q.key("{\"n\":0}");
+    try gate.first_entered.waitTimeout(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } });
+
+    // Queue the full 4,096-item backlog (1..4096); item 4097 must hit Backpressure.
+    var kb: [32]u8 = undefined;
+    for (1..4097) |i| {
+        const k = std.fmt.bufPrint(&kb, "{{\"n\":{d}}}", .{i}) catch unreachable;
+        try q.key(k);
+    }
+    try testing.expectError(error.Backpressure, q.key("{\"n\":4097}"));
+
+    gate.release.set(testing.io);
+    try q.flush(10_000);
+
+    try testing.expectEqual(@as(usize, 4097), gate.seen.items.len);
+    for (gate.seen.items, 0..) |v, i| try testing.expectEqual(@as(u32, @intCast(i)), v);
 }

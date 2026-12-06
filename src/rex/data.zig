@@ -33,7 +33,7 @@ pub const End = enum {
     /// The server could not serve it (REJECT, 1008, 1011, or a protocol error).
     failed,
     /// The stream may be fine but the mirror following it is not (a bad snapshot, or out of memory):
-    /// it stopped applying bytes. Reported by `mirror.Mirror`, never by `Data`. Start a new stream.
+    /// it stopped applying bytes. Reported by `mirror.Mirror`, never by `TerminalStream`. Start a new stream.
     mirror_failed,
 };
 
@@ -45,7 +45,7 @@ pub const Sink = struct {
     welcome: ?*const fn (ctx: *anyopaque, nonce: u64) void = null,
 };
 
-pub const Data = struct {
+pub const TerminalStream = struct {
     gpa: Allocator,
     io: Io,
     socket_path: []const u8,
@@ -94,12 +94,12 @@ pub const Data = struct {
     };
 
     /// Open with a ticket from `data.connect` and complete the handshake.
-    pub fn open(gpa: Allocator, io: Io, socket_path: []const u8, ticket: [16]u8, sink: Sink) !*Data {
+    pub fn open(gpa: Allocator, io: Io, socket_path: []const u8, ticket: [16]u8, sink: Sink) !*TerminalStream {
         return openWith(gpa, io, socket_path, ticket, sink, .{});
     }
 
-    pub fn openWith(gpa: Allocator, io: Io, socket_path: []const u8, ticket: [16]u8, sink: Sink, opts: Options) !*Data {
-        const d = try gpa.create(Data);
+    pub fn openWith(gpa: Allocator, io: Io, socket_path: []const u8, ticket: [16]u8, sink: Sink, opts: Options) !*TerminalStream {
+        const d = try gpa.create(TerminalStream);
         errdefer gpa.destroy(d);
         const path = try gpa.dupe(u8, socket_path);
         errdefer gpa.free(path);
@@ -127,7 +127,7 @@ pub const Data = struct {
 
     /// Get a ticket over `control` and open the stream of `block_id`. The control connection
     /// must be attached to the session.
-    pub fn openTerminal(gpa: Allocator, io: Io, control: *Control, session_id: []const u8, block_id: []const u8, sink: Sink) !*Data {
+    pub fn openTerminal(gpa: Allocator, io: Io, control: *Control, session_id: []const u8, block_id: []const u8, sink: Sink) !*TerminalStream {
         const sid = try std.json.Stringify.valueAlloc(gpa, session_id, .{});
         defer gpa.free(sid);
         const bid = try std.json.Stringify.valueAlloc(gpa, block_id, .{});
@@ -150,7 +150,7 @@ pub const Data = struct {
     /// How long `close` waits for its close frame to be written before it cuts the socket.
     pub const close_write_ms: u32 = 1000;
 
-    pub fn close(d: *Data) void {
+    pub fn close(d: *TerminalStream) void {
         d.closing.store(true, .release);
         d.conn_mu.lockUncancelable(d.io);
         if (d.conn) |c| {
@@ -178,7 +178,7 @@ pub const Data = struct {
 
     /// Open a socket and run the handshake `first` (HELLO or RESUME); sets `conn`, `token`,
     /// `nonce` and `resume_window_ms` from the WELCOME.
-    fn handshake(d: *Data, first: []const u8) !void {
+    fn handshake(d: *TerminalStream, first: []const u8) !void {
         const io = d.io;
         const stream = try ws.connect(d.gpa, io, d.socket_path, d.connector);
         // While the handshake runs, `close` can shut the socket. On failure it is unpublished
@@ -219,14 +219,14 @@ pub const Data = struct {
         d.conn_up_ms = Io.Clock.awake.now(d.io).toMilliseconds();
     }
 
-    fn setConnecting(d: *Data, stream: ?ws.Stream) error{Canceled}!void {
+    fn setConnecting(d: *TerminalStream, stream: ?ws.Stream) error{Canceled}!void {
         d.conn_mu.lockUncancelable(d.io);
         defer d.conn_mu.unlock(d.io);
         if (stream != null and d.closing.load(.acquire)) return error.Canceled;
         d.connecting = stream;
     }
 
-    fn readerMain(d: *Data) void {
+    fn readerMain(d: *TerminalStream) void {
         while (true) {
             const why = d.serve();
             if (d.closing.load(.acquire)) return;
@@ -247,7 +247,7 @@ pub const Data = struct {
     const Served = union(enum) { reconnect, done: End };
 
     /// Read until the connection ends, handing bytes to the sink.
-    fn serve(d: *Data) Served {
+    fn serve(d: *TerminalStream) Served {
         const c = d.conn.?;
         // One buffer for this connection: the sink copies what it keeps before the next read.
         var buf: ws.Conn.ReadBuffer = .{};
@@ -295,7 +295,7 @@ pub const Data = struct {
     /// window counts from the first resume of the streak (see `streak_received`), so a server that
     /// takes every resume and drops it again at once without sending a byte cannot keep the
     /// stream resuming forever; and resumes that bring nothing back off as failed tries do.
-    fn tryResume(d: *Data) bool {
+    fn tryResume(d: *TerminalStream) bool {
         d.conn_mu.lockUncancelable(d.io);
         const old = d.conn;
         d.conn = null;
@@ -331,7 +331,7 @@ pub const Data = struct {
 // ---- tests ----
 
 const testing = std.testing;
-const fake = @import("fake.zig");
+const fake = @import("rex_fake");
 
 /// Test sink: collects bytes and the end reason.
 const Capture = struct {
@@ -433,7 +433,7 @@ test "data: opens a terminal stream and counts bytes" {
     defer s.deinit();
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
     try s.f.feed(s.block_id, "hello");
@@ -448,7 +448,7 @@ test "data: resumes after a drop with no gap and no duplicate" {
     defer s.deinit();
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
     try s.f.feed(s.block_id, "one ");
@@ -477,7 +477,7 @@ test "data: block closed (4000), reconnect required (1013) and provider canceled
         defer s.deinit();
         var cap: Capture = .{ .gpa = a, .io = testing.io };
         defer cap.deinit();
-        const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+        const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
         defer d.close();
         try cap.waitFor("\"type\":\"resize\"");
         s.f.endStreams(s.block_id, cs.code, cs.reason);
@@ -497,9 +497,9 @@ test "data: a used ticket is rejected" {
     var r = try s.ctl.call("data.connect", body);
     defer r.deinit();
     const ticket = try decodeTicket((try r.ok()).object.get("ticket").?.string);
-    const d = try Data.open(a, testing.io, s.f.path, ticket, cap.sink());
+    const d = try TerminalStream.open(a, testing.io, s.f.path, ticket, cap.sink());
     d.close();
-    try testing.expectError(error.Rejected, Data.open(a, testing.io, s.f.path, ticket, cap.sink()));
+    try testing.expectError(error.Rejected, TerminalStream.open(a, testing.io, s.f.path, ticket, cap.sink()));
 }
 
 test "data: after a server restart the stream needs restarting, and a new one works" {
@@ -508,7 +508,7 @@ test "data: after a server restart the stream needs restarting, and a new one wo
     defer s.deinit();
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
     try s.f.restart();
@@ -533,7 +533,7 @@ test "data: after a server restart the stream needs restarting, and a new one wo
     at.deinit();
     var cap2: Capture = .{ .gpa = a, .io = testing.io };
     defer cap2.deinit();
-    const d2 = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap2.sink());
+    const d2 = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap2.sink());
     defer d2.close();
     try cap2.waitFor("\"type\":\"resize\"");
 }
@@ -567,7 +567,7 @@ test "live: stream a throwaway terminal on a real Rex (needs REX_SOCKET)" {
 
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, ctl, sid, bid, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, ctl, sid, bid, cap.sink());
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
 
@@ -592,7 +592,7 @@ test "data: a data.connect payload that is not an object is an error, not a cras
     defer cap.deinit();
     for ([_][]const u8{ "[1,2]", "\"ticket\"", "7", "null" }) |raw| {
         s.f.data_connect_payload = raw;
-        try testing.expectError(error.BadHandshake, Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink()));
+        try testing.expectError(error.BadHandshake, TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink()));
     }
 }
 
@@ -604,7 +604,7 @@ test "data: the handshake has a deadline" {
     defer cap.deinit();
     const t0 = Io.Clock.awake.now(testing.io).toMilliseconds();
     const ticket: [16]u8 = @splat(1);
-    try testing.expect(std.meta.isError(Data.openWith(a, testing.io, silent.path, ticket, cap.sink(), .{ .handshake_timeout_ms = 200 })));
+    try testing.expect(std.meta.isError(TerminalStream.openWith(a, testing.io, silent.path, ticket, cap.sink(), .{ .handshake_timeout_ms = 200 })));
     try testing.expect(Io.Clock.awake.now(testing.io).toMilliseconds() - t0 < 5000);
 }
 
@@ -628,7 +628,7 @@ test "data: close shuts a resume still in its handshake, and that is not an end"
         var r = try ctl.call("data.connect", body);
         defer r.deinit();
         const ticket = try decodeTicket((try r.ok()).object.get("ticket").?.string);
-        break :blk try Data.openWith(a, testing.io, path, ticket, cap.sink(), .{ .handshake_timeout_ms = 60_000 });
+        break :blk try TerminalStream.openWith(a, testing.io, path, ticket, cap.sink(), .{ .handshake_timeout_ms = 60_000 });
     };
     try cap.waitFor("\"type\":\"resize\"");
     // The server goes away without a close frame, and something that never answers takes its
@@ -656,7 +656,7 @@ test "data: a protocol or size error from the server ends the stream instead of 
         defer s.deinit();
         var cap: Capture = .{ .gpa = a, .io = testing.io };
         defer cap.deinit();
-        const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+        const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
         defer d.close();
         try cap.waitFor("\"type\":\"resize\"");
         // Every connection has the stream's limit once its handshake is done.
@@ -674,7 +674,7 @@ test "data: a server that takes every resume and drops it again runs out of the 
     s.f.resume_window_ms = 400;
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
     {
@@ -698,7 +698,7 @@ test "data: an idle stream dropped twice, further apart than the resume window, 
     s.f.resume_window_ms = 400;
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
     defer d.close();
     try cap.waitFor("\"type\":\"resize\"");
     try testing.expectEqual(@as(u32, 400), d.resume_window_ms);
@@ -723,7 +723,7 @@ test "data: close sends a 1000 close frame that reaches the server" {
     defer s.deinit();
     var cap: Capture = .{ .gpa = a, .io = testing.io };
     defer cap.deinit();
-    const d = try Data.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
+    const d = try TerminalStream.openTerminal(a, testing.io, s.ctl, s.session_id, s.block_id, cap.sink());
     try cap.waitFor("\"type\":\"resize\"");
     d.close();
     var codes: [8]u16 = undefined;

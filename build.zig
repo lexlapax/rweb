@@ -25,7 +25,7 @@ fn commitFile(b: *std.Build, given: ?[]const u8) std.Build.LazyPath {
 /// tests and every release target use it.
 const Modules = struct { rex: *std.Build.Module, bridge: *std.Build.Module };
 
-fn bridgeModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, opts: *std.Build.Step.Options, commit: std.Build.LazyPath, asset_gen: std.Build.LazyPath, strip: ?bool) Modules {
+fn bridgeModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, opts: *std.Build.Step.Options, commit: std.Build.LazyPath, asset_gen: std.Build.LazyPath, strip: ?bool, with_fake: bool) Modules {
     const ghostty = b.dependency("ghostty", .{ .target = target, .optimize = optimize });
     const rex = b.createModule(.{ .root_source_file = b.path("src/rex/root.zig"), .target = target, .optimize = optimize });
     rex.addImport("ghostty-vt", ghostty.module("ghostty-vt"));
@@ -37,6 +37,13 @@ fn bridgeModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.
     m.addOptions("build_options", opts);
     m.addAnonymousImport("git_commit", .{ .root_source_file = commit });
     m.addAnonymousImport("asset_gen", .{ .root_source_file = asset_gen });
+    if (with_fake) {
+        const rex_fake = b.createModule(.{ .root_source_file = b.path("src/rex_fake.zig"), .target = target, .optimize = optimize });
+        rex_fake.addImport("rex", rex);
+        rex_fake.addImport("ghostty-vt", ghostty.module("ghostty-vt"));
+        rex.addImport("rex_fake", rex_fake);
+        m.addImport("rex_fake", rex_fake);
+    }
     return .{ .rex = rex, .bridge = m };
 }
 
@@ -129,10 +136,11 @@ pub fn build(b: *std.Build) void {
     const commit = commitFile(b, b.option([]const u8, "commit", "Commit this build is from (default: git rev-parse HEAD at build time)"));
 
     const asset_gen = assetGen(b);
-    const host = bridgeModules(b, target, optimize, opts, commit, asset_gen, null);
-    // The Rex library, for a package that depends on this one.
+    const host = bridgeModules(b, target, optimize, opts, commit, asset_gen, null, false);
+    const test_mods = bridgeModules(b, target, optimize, opts, commit, asset_gen, null, true);
+    // The Rex library, for a package that depends on this one (without the test double).
     b.modules.put(b.graph.arena, "rex", host.rex) catch @panic("OOM");
-    const tests = b.addTest(.{ .root_module = host.rex, .filters = filters });
+    const tests = b.addTest(.{ .root_module = test_mods.rex, .filters = filters });
     const run_tests = b.addRunArtifact(tests);
     run_tests.has_side_effects = true; // live tests read REX_SOCKET, which the cache cannot see
     b.step("rex-test", "Run Rex client library tests").dependOn(&run_tests.step);
@@ -151,7 +159,8 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
         .link_libc = true,
     });
-    smoke.addImport("rex", host.rex);
+    smoke.addImport("rex", test_mods.rex);
+    smoke.addImport("rex_fake", test_mods.rex.import_table.get("rex_fake").?);
     smoke.addOptions("build_options", opts);
     smoke.addAnonymousImport("asset_gen", .{ .root_source_file = asset_gen });
     const smoke_exe = b.addExecutable(.{ .name = "rweb-windows-smoke", .root_module = smoke });
@@ -175,13 +184,13 @@ pub fn build(b: *std.Build) void {
     pack.has_side_effects = true;
     for (dist_targets) |t| {
         const resolved = b.resolveTargetQuery(t.query);
-        const d = bridgeExe(b, bridgeModules(b, resolved, .safe, opts, commit, asset_gen, true).bridge);
+        const d = bridgeExe(b, bridgeModules(b, resolved, .safe, opts, commit, asset_gen, true, false).bridge);
         const inst = b.addInstallArtifact(d, .{ .dest_dir = .{ .override = .{ .custom = b.fmt("dist/stage/{s}", .{t.name}) } } });
         pack.step.dependOn(&inst.step);
     }
     b.step("dist", "Release archives for macOS ARM64, Linux x86-64 and Windows x86-64 in zig-out/dist").dependOn(&pack.step);
 
-    const bridge_tests = b.addTest(.{ .root_module = host.bridge, .filters = filters });
+    const bridge_tests = b.addTest(.{ .root_module = test_mods.bridge, .filters = filters });
     const run_bridge_tests = b.addRunArtifact(bridge_tests);
     run_bridge_tests.has_side_effects = true;
     const install_bridge_tests = b.addInstallArtifact(bridge_tests, .{ .dest_sub_path = "rweb-bridge-test.exe" });

@@ -169,7 +169,7 @@ pub const Mirror = struct {
         m.gpa.destroy(m);
     }
 
-    /// Adapter for `data.Data`. The mirror must outlive the stream.
+    /// Adapter for `data.TerminalStream`. The mirror must outlive the stream.
     pub fn sink(m: *Mirror) data.Sink {
         return .{ .ctx = m, .bytes = sinkBytes, .ended = sinkEnded, .welcome = sinkWelcome };
     }
@@ -675,7 +675,7 @@ const Budget = struct {
 // ---- tests ----
 
 const testing = std.testing;
-const fake = @import("fake.zig");
+const fake = @import("rex_fake");
 const Control = @import("control.zig").Control;
 
 fn makeStream(gpa: Allocator, nonce: u64, cols: u16, rows: u16, program_output: []const u8) ![]u8 {
@@ -1105,7 +1105,7 @@ test "mirror: follows a stream from the fake server through Control and Data" {
 
     const m = try Mirror.initPending(a, testing.io);
     defer m.deinit();
-    const d = try data.Data.openTerminal(a, testing.io, ctl, made.session_id, made.block_id, m.sink());
+    const d = try data.TerminalStream.openTerminal(a, testing.io, ctl, made.session_id, made.block_id, m.sink());
     defer d.close();
     try f.feed(made.block_id, "after connect\r\n");
 
@@ -1167,7 +1167,7 @@ test "live: the mirror agrees with Rex's own capture of a throwaway terminal (ne
 
     const m = try Mirror.initPending(a, testing.io);
     defer m.deinit();
-    const d = try data.Data.openTerminal(a, testing.io, ctl, sid, bid, m.sink());
+    const d = try data.TerminalStream.openTerminal(a, testing.io, ctl, sid, bid, m.sink());
     defer d.close();
 
     const cmd = if (comptime @import("builtin").os.tag == .windows)
@@ -1235,7 +1235,7 @@ test "live: recovery across a real Rex server restart (needs REX_SOCKET, REX_RES
 
     const m1 = try Mirror.initPending(a, testing.io);
     defer m1.deinit();
-    const d1 = try data.Data.openTerminal(a, testing.io, ctl, sid, bid, m1.sink());
+    const d1 = try data.TerminalStream.openTerminal(a, testing.io, ctl, sid, bid, m1.sink());
     defer d1.close();
     const q = try @import("input.zig").Input.open(a, testing.io, @import("input.zig").Sender.forControl(ctl), sid, bid);
     defer q.close();
@@ -1296,7 +1296,7 @@ test "live: recovery across a real Rex server restart (needs REX_SOCKET, REX_RES
     try api.attach(sid);
     const m2 = try Mirror.initPending(a, testing.io);
     defer m2.deinit();
-    const d2 = try data.Data.openTerminal(a, testing.io, ctl, sid, bid, m2.sink());
+    const d2 = try data.TerminalStream.openTerminal(a, testing.io, ctl, sid, bid, m2.sink());
     defer d2.close();
     tries = 0;
     while (m2.getStatus() != .live and tries < 600) : (tries += 1) try testing.io.sleep(.fromMilliseconds(10), .awake);

@@ -714,7 +714,7 @@ pub const Control = struct {
 // ---- tests ----
 
 const testing = std.testing;
-const fake = @import("fake.zig");
+const fake = @import("rex_fake");
 
 test "control: connects, negotiates and calls" {
     const f = try fake.Fake.start(testing.allocator, testing.io);

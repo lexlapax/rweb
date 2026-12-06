@@ -30,7 +30,7 @@ pub fn main(init: std.process.Init) !void {
     defer std.crypto.secureZero(u8, &token);
 
     const gpa = init.gpa;
-    const fake = try rex.fake.Fake.startLoopback(gpa, io);
+    const fake = try @import("rex_fake").Fake.startLoopback(gpa, io);
     defer fake.deinit();
     const session = try fake.createSession("rweb-test-windows-smoke");
     try fake.feed(session.block_id, "\x1b[32mNative rweb smoke test\x1b[0m \xe2\x80\x94 synthetic Rex\r\nType here to see your input echoed.\r\n> ");

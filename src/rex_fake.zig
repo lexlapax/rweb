@@ -9,7 +9,7 @@ const builtin = @import("builtin");
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
 const ghostty_vt = @import("ghostty-vt");
-const ws = @import("ws.zig");
+const ws = @import("rex").ws;
 
 const log = std.log.scoped(.fake_rex);
 

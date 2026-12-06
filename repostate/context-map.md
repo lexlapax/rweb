@@ -48,8 +48,7 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
 file transfer edge cases (part A), the Zig audit's leftovers (B), pane features (C). Work happens in the
-worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: Part A (A1–A6: random
-upload name fallback, transfer duration cap scaled to size, per-read idle progress via `peekGreedy(1)`,
-uploads stay in flight across WebSocket close and save unpasted on viewer disconnect, Windows part-file
-delete-pending/link re-check + doc fix, retry pre-body status 0/429 refusals). Not pushed. **Next:** Part B
-(B5, B6, B2, B1, B3, B4).
+worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: Part A (A1–A6);
+Part B items B5 (closed `error_tracing`), B6 (updated audit table, `Data` → `TerminalStream`, moved
+`fake.zig` to test-only `src/rex_fake.zig`, split `main`, verified Ghostty log filter live), and B2
+(`Input.queue` switched to `std.Deque`, 4,096-item drain test). Not pushed. **Next:** B1 (parse Rex events once).

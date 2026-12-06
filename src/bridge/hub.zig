@@ -19,7 +19,7 @@ const rex = @import("rex");
 const Control = rex.control.Control;
 const Api = rex.api.Api;
 const Mirror = rex.mirror.Mirror;
-const Data = rex.data.Data;
+const TerminalStream = rex.data.TerminalStream;
 const Input = rex.input.Input;
 const peek = @import("peek.zig");
 const protocol = @import("protocol.zig");
@@ -531,7 +531,7 @@ pub const Terminal = struct {
     /// Guards `mirror` and `data`, which a restart replaces.
     tmu: Io.Mutex = .init,
     mirror: *Mirror,
-    data: *Data,
+    data: *TerminalStream,
     /// Guards `viewers`: who gets live output.
     vmu: Io.Mutex = .init,
     viewers: std.ArrayList(*Viewer) = .empty,
@@ -1519,7 +1519,7 @@ pub const Hub = struct {
         return t;
     }
 
-    const Stream = struct { mirror: *Mirror, data: *Data };
+    const Stream = struct { mirror: *Mirror, data: *TerminalStream };
 
     /// Longest wait for a new stream's snapshot.
     const snapshot_wait_ms = 5000;
@@ -1531,7 +1531,7 @@ pub const Hub = struct {
         if (obs) |o| m.setObserver(o);
         // Opening the stream can fail in some forty ways (the socket, the upgrade, Rex's ticket): to
         // a page they are one, "the terminal's output could not be reached"; the log keeps which.
-        const d = Data.openTerminal(h.gpa, h.io, h.ctl, sid, bid, m.sink()) catch |e| {
+        const d = TerminalStream.openTerminal(h.gpa, h.io, h.ctl, sid, bid, m.sink()) catch |e| {
             if (e == error.OutOfMemory) return error.OutOfMemory;
             log.info("opening {s}'s output stream: {t}", .{ bid, e });
             return error.StreamFailed;
@@ -2395,7 +2395,7 @@ pub const Hub = struct {
 // ---- tests ----
 
 const testing = std.testing;
-const fake = rex.fake;
+const fake = @import("rex_fake");
 
 const Harness = struct {
     f: *fake.Fake,

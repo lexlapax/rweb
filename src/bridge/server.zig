@@ -1729,7 +1729,7 @@ fn openSocketDir(gpa: Allocator, io: Io, socket_path: []const u8, create: bool, 
 // ---- tests ----
 
 const testing = std.testing;
-const fake = rex.fake;
+const fake = @import("rex_fake");
 
 /// A fresh random token for one test bridge: 32 hex characters from `io.random`, never a constant,
 /// so no other local process can guess its way into a test server.

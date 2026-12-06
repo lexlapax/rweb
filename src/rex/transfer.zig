@@ -158,7 +158,7 @@ test "newRef is a lower-case canonical UUID with its prefix" {
 test "the download handshake has a deadline" {
     const a = std.testing.allocator;
     const io = std.testing.io;
-    const silent = try @import("fake.zig").Silent.start(a, io, null);
+    const silent = try @import("rex_fake").Silent.start(a, io, null);
     defer silent.deinit();
     const t0 = Io.Clock.awake.now(io).toMilliseconds();
     const ticket: [16]u8 = @splat(2);
