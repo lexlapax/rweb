@@ -252,6 +252,23 @@ pub fn safeName(out: []u8, name: []const u8) []const u8 {
     return out[0..trimmed.len];
 }
 
+/// How many names an upload tries: the name itself, `name (1)` to `name (99)`, then a few with a
+/// random suffix, so a folder that already holds a hundred files of one name still takes the upload.
+pub const upload_name_attempts: u32 = 100 + 8;
+
+/// The upload's name for `attempt` (0 up to `upload_name_attempts`): `safe` (from `safeName`) itself,
+/// then `stem (n).ext`, then `stem-xxxxxxxx.ext` with `random` as eight hex digits. `out` holds at
+/// least 120 bytes (`safeName` gives at most 101).
+pub fn uploadName(out: []u8, safe: []const u8, attempt: u32, random: [4]u8) error{NoSpaceLeft}![:0]const u8 {
+    std.debug.assert(attempt < upload_name_attempts);
+    const dot = std.mem.lastIndexOfScalar(u8, safe, '.');
+    const stem = if (dot) |d| (if (d == 0) safe else safe[0..d]) else safe;
+    const ext = if (dot) |d| (if (d == 0) "" else safe[d..]) else "";
+    if (attempt == 0) return std.fmt.bufPrintSentinel(out, "{s}", .{safe}, 0);
+    if (attempt < 100) return std.fmt.bufPrintSentinel(out, "{s} ({d}){s}", .{ stem, attempt, ext }, 0);
+    return std.fmt.bufPrintSentinel(out, "{s}-{x:0>8}{s}", .{ stem, std.mem.readInt(u32, &random, .big), ext }, 0);
+}
+
 /// The path wrapped for the host shell: PowerShell single quotes on Windows (`'` doubled),
 /// POSIX single quotes elsewhere (`'` written as `'\''`).
 pub fn shellQuote(gpa: Allocator, s: []const u8) Allocator.Error![]u8 {
@@ -1909,6 +1926,26 @@ test "running transfers are limited" {
     try testing.expect(!r.acquire());
     r.release();
     try testing.expect(r.acquire());
+}
+
+test "uploadName: the name, numbered names, then a random suffix" {
+    var buf: [161]u8 = undefined;
+    const r = [4]u8{ 0x0a, 0xbc, 0x00, 0x7f };
+    try testing.expectEqualStrings("image.jpg", try uploadName(&buf, "image.jpg", 0, r));
+    try testing.expectEqualStrings("image (1).jpg", try uploadName(&buf, "image.jpg", 1, r));
+    try testing.expectEqualStrings("image (99).jpg", try uploadName(&buf, "image.jpg", 99, r));
+    try testing.expectEqualStrings("image-0abc007f.jpg", try uploadName(&buf, "image.jpg", 100, r));
+    try testing.expectEqualStrings("notes-0abc007f", try uploadName(&buf, "notes", upload_name_attempts - 1, r));
+    try testing.expectEqualStrings("bashrc (2)", try uploadName(&buf, "bashrc", 2, r));
+    try testing.expectEqualStrings("archive.tar (3).gz", try uploadName(&buf, "archive.tar.gz", 3, r));
+    // The longest safe name with the longest suffix still fits the server's buffer.
+    var nb: [128]u8 = undefined;
+    var long_in: [304]u8 = undefined;
+    @memset(long_in[0..300], 'a');
+    @memcpy(long_in[300..], ".txt");
+    const long = safeName(&nb, &long_in);
+    const named = try uploadName(&buf, long, 100, r);
+    try testing.expect(std.mem.endsWith(u8, named, "-0abc007f.txt"));
 }
 
 test "safeName keeps names harmless" {

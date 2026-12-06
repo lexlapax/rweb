@@ -1264,22 +1264,19 @@ pub const Server = struct {
         if (!s.hub.mayUpload(entry.viewer_id, entry.session_id, entry.block_id, entry.view_gen)) return refuseXfer(req, .forbidden, "this page can no longer write to that terminal\n");
         // On disk before it is named: after a power cut, a file under its real name has all its bytes.
         syncToDisk(s.io, f) catch return refuseXfer(req, .internal_server_error, "cannot save the file\n");
-        // Its real name: one that is safe, and that replaces nothing ("a.txt", "a (1).txt", ...). A hard
-        // link fails if the name exists, so nothing is ever replaced, even by a racing upload.
+        // Its real name: one that is safe, and that replaces nothing ("a.txt", "a (1).txt", ... then a
+        // random suffix). A hard link fails if the name exists, so nothing is ever replaced, even by a
+        // racing upload.
         var nb: [128]u8 = undefined;
         const safe = xfer.safeName(&nb, entry.name);
         var name_buf: [161]u8 = undefined;
         var final: [:0]const u8 = "";
         var named = false;
         var attempt: u32 = 0;
-        while (attempt < 100) : (attempt += 1) {
-            const dot = std.mem.lastIndexOfScalar(u8, safe, '.');
-            const stem = if (dot) |d| (if (d == 0) safe else safe[0..d]) else safe;
-            const ext = if (dot) |d| (if (d == 0) "" else safe[d..]) else "";
-            final = (if (attempt == 0)
-                std.fmt.bufPrintSentinel(&name_buf, "{s}", .{safe}, 0)
-            else
-                std.fmt.bufPrintSentinel(&name_buf, "{s} ({d}){s}", .{ stem, attempt, ext }, 0)) catch return refuseXfer(req, .internal_server_error, "name\n");
+        while (attempt < xfer.upload_name_attempts) : (attempt += 1) {
+            var random: [4]u8 = .{ 0, 0, 0, 0 };
+            if (attempt >= 100) s.io.randomSecure(&random) catch return refuseXfer(req, .internal_server_error, "name\n");
+            final = xfer.uploadName(&name_buf, safe, attempt, random) catch return refuseXfer(req, .internal_server_error, "name\n");
             if (sys.linkAt(parts.handle, part.name(), dir.handle, final)) |_| {
                 named = true;
                 break;
