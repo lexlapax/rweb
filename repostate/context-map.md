@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-05 (history cleaned of private details; 0.5.0 released and deployed).
+Last updated: 2026-12-06 (0.6.0 planned; history cleaned of private details; 0.5.0 released and deployed).
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -12,6 +12,7 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 | What | Where |
 |---|---|
 | Plan, phases, owner's decisions, open items | [docs/PLAN.md](../docs/PLAN.md) ("Open items") |
+| The 0.6.0 plan | [docs/plan-0.6.0.md](../docs/plan-0.6.0.md) |
 | 0.5.0 split layout and three views: design, steps, results | [docs/split-layout.md](../docs/split-layout.md) |
 | How the bridge is built | [docs/architecture.md](../docs/architecture.md) |
 | Users' install, setup and troubleshooting | [docs/user-guide.md](../docs/user-guide.md) |
@@ -41,5 +42,10 @@ run by `.githooks/pre-commit` and `.githooks/commit-msg`).
 **Waiting on others:** winget: the 0.4.0 package awaits review in `microsoft/winget-pkgs` (#496491);
 0.5.0 follows once it is accepted (`tools/packaging.sh` already makes its manifests).
 
-**Next:** nothing due. Open items and the owner's open choices are in [docs/PLAN.md](../docs/PLAN.md)
-"Open items"; the next release's scope is the owner's to set.
+**Waiting on GitHub support:** ticket #5106249 (opened 2026-12-06) asks GitHub to purge the commits from
+before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still answers while they are served
+(it did on 2026-12-06); the ticket's replies come by email to the owner.
+
+**In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
+file transfer edge cases (part A), the Zig audit's leftovers (B), pane features (C). Work happens in the
+worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). **Next:** step A1.
