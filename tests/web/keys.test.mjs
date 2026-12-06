@@ -1025,3 +1025,43 @@ test('after a split or a border drag, only the panes that moved are sized, at th
   assert.deepEqual(K.paneSizeRequests({}, {panes: [{b: 'A', r: [0, 0, 0.001, 0.001]}]}, {cols: 100, rows: 30}), [{b: 'A', cols: 2, rows: 1}]);
   assert.deepEqual(K.paneSizeRequests({}, {panes: [{b: 'A', r: [0, 0, 1, 1]}]}, {cols: 5000, rows: 5000}), [{b: 'A', cols: 1000, rows: 1000}]);
 });
+
+// ---- 0.6.0 C1: floating layers ----
+test('floating layers keep Rex stacking order, assign distinct z-levels, and separate minimized layers', () => {
+  const w = {
+    id: 'w1',
+    layers: [
+      {i: 1, b: [0.1, 0.1, 0.5, 0.5], m: true},
+      {i: 2, b: [0.2, 0.2, 0.4, 0.4], m: false},
+      {i: 3, b: [0.3, 0.3, 0.4, 0.4], m: false},
+    ],
+    panes: [
+      {b: 'T', r: [0, 0, 1, 1], y: 0, f: false, m: false, t: true, l: 'tiled'},
+      {b: 'F1', r: [0.2, 0.2, 0.4, 0.4], y: 2, f: true, m: false, t: true, l: 'lower'},
+      {b: 'F2', r: [0.3, 0.3, 0.4, 0.4], y: 3, f: true, m: false, t: true, l: 'raised'},
+      {b: 'M1', r: [0.1, 0.1, 0.5, 0.5], y: 1, f: true, m: true, t: true, l: 'min'},
+    ],
+  };
+  const fl = K.floatingLayers(w);
+  assert.equal(fl.visible.length, 2);
+  assert.equal(fl.visible[0].i, 2);
+  assert.equal(fl.visible[1].i, 3);
+  assert.ok(fl.visible[1].z > fl.visible[0].z + 2);
+  assert.deepEqual(fl.visible[0].panes.map(p => p.b), ['F1']);
+  assert.deepEqual(fl.visible[1].panes.map(p => p.b), ['F2']);
+  assert.equal(fl.minimized.length, 1);
+  assert.equal(fl.minimized[0].i, 1);
+  assert.deepEqual(fl.minimized[0].panes.map(p => p.b), ['M1']);
+
+  // A window with one tiled pane and one visible floating pane renders live when legible.
+  const oneAndFloat = {
+    id: 'w2',
+    layers: [{i: 1, b: [0.2, 0.2, 0.5, 0.5], m: false}],
+    panes: [
+      {b: 'T', r: [0, 0, 1, 1], y: 0, f: false, m: false, t: true},
+      {b: 'F', r: [0.2, 0.2, 0.5, 0.5], y: 1, f: true, m: false, t: true},
+    ],
+  };
+  const d = K.splitDecision({w: oneAndFloat, setting: 'auto', view: 'desktop', kindOk: true, W: 1600, H: 1000, sizes: new Map([['T', {cols: 120, rows: 40}]])});
+  assert.equal(d.live, true);
+});

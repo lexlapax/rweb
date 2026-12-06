@@ -29,6 +29,15 @@ pub const max_label_bytes = 256;
 
 pub const Rect = [4]f32;
 
+pub const Layer = struct {
+    layer_id: []const u8,
+    /// Index of the layer in the window (0 is the tiled layer; higher indices are floating, back to front).
+    index: u8,
+    bounds: Rect,
+    floating: bool,
+    minimized: bool,
+};
+
 pub const Pane = struct {
     block_id: []const u8,
     rect: Rect,
@@ -62,6 +71,8 @@ pub const Window = struct {
     /// layers back to front, and the panes of minimized layers last.
     panes: []const Pane,
     splits: []const Split,
+    /// All layers in Rex's back-to-front order (index matches `Pane.layer` and `Split.layer`).
+    layers: []const Layer,
 };
 
 pub const SessionView = struct {
@@ -173,13 +184,22 @@ fn window(arena: Allocator, v: Value) Error!Window {
     var shown: std.ArrayList(Pane) = .empty;
     var hidden: std.ArrayList(Pane) = .empty;
     var splits: std.ArrayList(Split) = .empty;
+    const layer_list = try arena.alloc(Layer, layers.len);
     for (layers, 0..) |lv, li| {
         const lo = try obj(lv);
+        const layer_id = (try optId(arena, lo.get("layer_id"))) orelse "";
         const kind = try str(lo.get("kind"), 64);
-        _ = try rect(lo.get("bounds"));
+        const bounds = try rect(lo.get("bounds"));
         // Rex: the first layer is the tiled one; draw a kind it does not know as floating.
         const floating = li != 0 or !std.mem.eql(u8, kind, "tiled");
         const minimized = floating and if (lo.get("state")) |s| (s == .string and std.mem.eql(u8, s.string, "minimized")) else false;
+        layer_list[li] = .{
+            .layer_id = layer_id,
+            .index = @intCast(li),
+            .bounds = bounds,
+            .floating = floating,
+            .minimized = minimized,
+        };
 
         // The layer's blocks, for each pane's kind and label.
         var info: std.StringHashMapUnmanaged(BlockInfo) = .empty;
@@ -209,6 +229,7 @@ fn window(arena: Allocator, v: Value) Error!Window {
         .tiled_zoomed = try optId(arena, o.get("tiled_zoomed_block_id")),
         .panes = shown.items,
         .splits = splits.items,
+        .layers = layer_list,
     };
 }
 
@@ -334,6 +355,17 @@ test "view: panes in Rex's layout order, with rects, splits, kinds and focus" {
     try testing.expect(w3.panes[1].floating and !w3.panes[1].minimized);
     try testing.expectEqualStrings("block:M", w3.panes[2].block_id);
     try testing.expect(w3.panes[2].floating and w3.panes[2].minimized);
+    try testing.expectEqual(@as(u8, 1), w3.panes[2].layer);
+    try testing.expectEqual(@as(u8, 2), w3.panes[1].layer);
+    try testing.expectEqual(@as(usize, 4), w3.layers.len);
+    try testing.expectEqualStrings("layer:3", w3.layers[0].layer_id);
+    try testing.expect(!w3.layers[0].floating);
+    try testing.expectEqualStrings("layer:4", w3.layers[1].layer_id);
+    try testing.expect(w3.layers[1].floating and w3.layers[1].minimized);
+    try testing.expectEqual(Rect{ 0.1, 0.1, 0.5, 0.5 }, w3.layers[1].bounds);
+    try testing.expectEqualStrings("layer:5", w3.layers[2].layer_id);
+    try testing.expect(w3.layers[2].floating and !w3.layers[2].minimized);
+    try testing.expectEqual(Rect{ 0.2, 0.2, 0.3, 0.3 }, w3.layers[2].bounds);
 }
 
 test "view: a session with no windows" {

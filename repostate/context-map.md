@@ -49,8 +49,7 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
 file transfer edge cases (part A), the Zig audit's leftovers (B), pane features (C). Work happens in the
 worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: Part A (A1–A6);
-all of Part B (B1–B6: event single-parse via `rex/event.zig` and `alert.fromValue`, `std.Deque` input queue,
-condition-based test synchronization + `Fake.waitUntil`/`holdNext`, `tools/fuzz-long.sh` with 18/18 targets
-passing 10k iters in ReleaseSafe, `error_tracing` closed, audit table/renames/`main` split/live Ghostty log
-filter check). Not pushed. **Next:** Part C (C1–C4: floating pane drawing, pane/tab moves, floating ops,
-opt-in focus following) and security review of the new browser messages.
+all of Part B (B1–B6); Part C1 (floating layer ids/bounds/minimized in `rex/view.zig` and tree frame,
+back-to-front floating frames and z-stacking, minimized layer chips). Not pushed. **Next:** Part C2–C4
+(pane/tab moves, floating ops, opt-in focus following), live Rex tests, and security review of the new
+browser messages.

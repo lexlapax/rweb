@@ -868,6 +868,36 @@
     const panes = (w && Array.isArray(w.panes)) ? w.panes : [];
     return {tiled: panes.filter(p => !p.f && !p.m), floating: panes.filter(p => p.f && !p.m), minimized: panes.filter(p => p.m)};
   }
+  // Floating layers of window `w` in Rex's back-to-front stacking order (0.6.0 C1).
+  // Each visible layer gets `z = 10 + rank * 4` (frame at z, pane bodies at z+1, headers at z+2, handles at z+3).
+  function floatingLayers(w) {
+    const panes = (w && Array.isArray(w.panes)) ? w.panes : [];
+    const fl = panes.filter(p => p.f);
+    if (!fl.length) return {visible: [], minimized: []};
+    const visible = [], minimized = [];
+    if (Array.isArray(w.layers) && w.layers.length) {
+      let rank = 0;
+      for (const l of w.layers) {
+        const lp = fl.filter(p => p.y === l.i);
+        if (!lp.length) continue;
+        if (l.m) minimized.push({i: l.i, b: l.b, m: true, panes: lp});
+        else { visible.push({i: l.i, b: l.b, m: false, panes: lp, z: 10 + rank * 4}); rank++; }
+      }
+      return {visible, minimized};
+    }
+    let rank = 0;
+    const groups = new Map();
+    for (const p of fl) {
+      const key = typeof p.y === 'number' ? p.y : p.b;
+      if (!groups.has(key)) groups.set(key, {i: typeof p.y === 'number' ? p.y : rank + 1, b: p.r, m: !!p.m, panes: []});
+      groups.get(key).panes.push(p);
+    }
+    for (const g of groups.values()) {
+      if (g.m) minimized.push(g);
+      else { visible.push({...g, z: 10 + rank * 4}); rank++; }
+    }
+    return {visible, minimized};
+  }
   // The font size a grid of cols x rows gets in a box of w x h pixels.
   function fontFor(cols, rows, w, h) {
     if (!(cols > 0 && rows > 0 && w > 0 && h > 0)) return 0;
@@ -887,12 +917,14 @@
     if (view === 'phone') return {live: false, why: 'phone'};
     if (normalizeLayoutSetting(setting) === 'one') return {live: false, why: 'setting'};
     if (!kindOk) return {live: false, why: 'terminal'};
-    const {tiled} = splitPanes(w);
-    const terms = tiled.filter(p => p.t !== false);
-    if (tiled.length < 2 || terms.length < 1) return {live: false, why: 'single'};
+    const {tiled, floating} = splitPanes(w);
+    const visible = [...tiled, ...floating];
+    const terms = visible.filter(p => p.t !== false);
+    if (visible.length < 2 || terms.length < 1) return {live: false, why: 'single'};
     if (terms.length > MAX_LIVE_PANES) return {live: false, why: 'many'};
     const get = b => (sizes && (sizes.get ? sizes.get(b) : sizes[b])) || null;
-    const known = terms.find(p => get(p.b) && p.r[2] > 0 && p.r[3] > 0);
+    const known = tiled.find(p => p.t !== false && get(p.b) && p.r[2] > 0 && p.r[3] > 0)
+      || terms.find(p => get(p.b) && p.r[2] > 0 && p.r[3] > 0);
     if (!known) return {live: false, why: 'unknown'};
     const k = get(known.b), gridCols = k.cols / known.r[2], gridRows = k.rows / known.r[3];
     let min = Infinity;
@@ -997,7 +1029,7 @@
   }
   function rexZoom(w) { return (w && (w.zoomed || w.tiled_zoomed)) || null; }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, uploadOnSocketClose, uploadPutOutcome, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests};
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, uploadOnSocketClose, uploadPutOutcome, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, floatingLayers, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

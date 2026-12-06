@@ -1425,13 +1425,15 @@ function renderSplit() {
   document.documentElement.toggleAttribute('data-split', live);
   // Why a split window is shown one pane at a time (keys.js `splitDecision`), for tests and diagnostics.
   if (w && !live) document.documentElement.dataset.splitWhy = split.enlarged ? 'enlarged' : split.why; else delete document.documentElement.dataset.splitWhy;
-  $('tab-split').hidden = !(w && split.enlarged && K.splitPanes(w).tiled.length > 1 && !isPhone());
+  const sp = w ? K.splitPanes(w) : null;
+  const fl = w ? K.floatingLayers(w) : {visible: [], minimized: []};
+  $('tab-split').hidden = !(w && split.enlarged && (sp.tiled.length + sp.floating.length) > 1 && !isPhone());
   const keep = new Set();
   if (live) {
     const W = stage.clientWidth, H = stage.clientHeight, sid = sw.info.s.id, cur = sw.info.b.id;
-    const {tiled, floating} = K.splitPanes(w);
-    for (const p of [...tiled, ...floating]) {
-      const box = K.paneBox(p.r, W, H), z = p.f ? 3 : 1;
+    const {tiled} = sp;
+    const drawPane = (p, z) => {
+      const box = K.paneBox(p.r, W, H);
       keep.add(p.b);
       const hdr = splitPart(stage, 'phdr', p.b, () => {
         const h = el('div', 'phdr'); h.append(el('span', 'plabel'), el('button', 'pbig', '⤢'));
@@ -1443,6 +1445,7 @@ function renderSplit() {
       hdr.onclick = () => { if (p.t !== false) pickPane(sid, p.b); };
       hdr.ondblclick = () => { if (p.t !== false) splitEnlarge(p.b); };
       hdr.classList.toggle('focused', p.b === cur);
+      hdr.classList.toggle('floating', !!p.f);
       place(hdr, {x: box.x, y: box.y, w: box.w, h: K.SPLIT_HEADER_PX}, z + 1);
       if (p.b === cur) { split.body = box.body; place($('term'), box.body, z); $('term').classList.add('in-split'); }
       else if (p.t === false) {
@@ -1453,24 +1456,51 @@ function renderSplit() {
         const v = ensurePaneView(sid, p.b);
         v.body = box.body; place(v.host, box.body, z); fitPaneView(v);
       }
+    };
+    for (const p of tiled) drawPane(p, 1);
+    for (const layer of fl.visible) {
+      const lx = Math.round(layer.b[0] * W), ly = Math.round(layer.b[1] * H);
+      const lw = Math.round((layer.b[0] + layer.b[2]) * W) - lx, lh = Math.round((layer.b[1] + layer.b[3]) * H) - ly;
+      const fkey = 'flayer:' + layer.i;
+      keep.add(fkey);
+      const frame = splitPart(stage, 'flayer', fkey, () => el('div', 'flayer'));
+      frame.classList.toggle('focused', layer.panes.some(p => p.b === cur));
+      place(frame, {x: lx, y: ly, w: Math.max(0, lw), h: Math.max(0, lh)}, layer.z);
+      for (const p of layer.panes) drawPane(p, layer.z + 1);
     }
     // The tiled layer's borders, to drag (S6). Not in observe mode.
-    if (!state.observe) for (const sp of w.splits || []) {
-      const sides = K.splitSides(sp, tiled); if (!sides) continue;
-      const key = 'border:' + sp.id;
+    if (!state.observe) for (const spItem of w.splits || []) {
+      if (spItem.layer) continue;
+      const sides = K.splitSides(spItem, tiled); if (!sides) continue;
+      const key = 'border:' + spItem.id;
       keep.add(key);
       const bd = splitPart(stage, 'pborder', key, () => el('div', 'pborder'));
-      bd.classList.toggle('v', !!sp.v);
-      bd.setAttribute('role', 'separator'); bd.setAttribute('aria-orientation', sp.v ? 'horizontal' : 'vertical');
+      bd.classList.toggle('v', !!spItem.v);
+      bd.setAttribute('role', 'separator'); bd.setAttribute('aria-orientation', spItem.v ? 'horizontal' : 'vertical');
       bd.title = 'Drag to move the border';
-      bd._sp = sp; bd._sides = sides; bd._sid = sid;
-      if (!bd.dataset.dragging) place(bd, K.borderBox(sp, W, H), 5);
+      bd._sp = spItem; bd._sides = sides; bd._sid = sid;
+      if (!bd.dataset.dragging) place(bd, K.borderBox(spItem, W, H), 5);
     }
   } else {
     split.body = null;
     $('term').classList.remove('in-split'); for (const k of ['left', 'top', 'width', 'height', 'z-index']) $('term').style.removeProperty(k);
   }
-  for (const n of [...stage.querySelectorAll('.phdr, .pholder, .pborder')]) if (!keep.has(n.dataset.b)) n.remove();
+  // Minimized floating layers: shown as chips at the bottom-left of the stage on desktop/tablet.
+  if (w && !isPhone() && fl.minimized.length) {
+    keep.add('fchips');
+    const bar = splitPart(stage, 'fchips', 'fchips', () => el('div', 'fchips'));
+    bar.replaceChildren();
+    for (const layer of fl.minimized) {
+      const first = layer.panes.find(p => p.t !== false) || layer.panes[0];
+      const names = layer.panes.map(p => p.l || blockLabel(sw.info.s, p.b) || 'pane').join(' · ');
+      const chip = el('button', 'fchip', names);
+      chip.type = 'button';
+      chip.title = `Minimized floating pane: ${names}`;
+      chip.onclick = () => { if (first && first.t !== false) pickPane(sw.info.s.id, first.b); };
+      bar.append(chip);
+    }
+  }
+  for (const n of [...stage.querySelectorAll('.phdr, .pholder, .pborder, .flayer, .fchips')]) if (!keep.has(n.dataset.b)) n.remove();
   for (const [bid, v] of split.views) if (!keep.has(bid) || bid === (sw && sw.info.b.id) || (sw && v.sid !== sw.info.s.id)) closePaneView(v);
 }
 function splitPart(stage, cls, bid, make) {

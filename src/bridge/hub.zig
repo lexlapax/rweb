@@ -1781,10 +1781,13 @@ pub const Hub = struct {
         tiled_zoomed: ?[]const u8,
         panes: []const TreePane,
         splits: []const TreeSplit,
+        layers: []const TreeLayer = &.{},
     };
     pub const TreePane = struct {
         b: []const u8,
         r: [4]f64,
+        /// Layer index in the window (0 is tiled; matches `TreeLayer.i`).
+        y: u8 = 0,
         /// Floating, minimized, a terminal.
         f: bool,
         m: bool,
@@ -1792,6 +1795,8 @@ pub const Hub = struct {
         l: []const u8,
     };
     pub const TreeSplit = struct { id: []const u8, v: bool, ratio: f64, r: [4]f64, layer: u8 };
+    /// A floating layer in Rex's back-to-front stacking order (empty layers are omitted).
+    pub const TreeLayer = struct { i: u8, b: [4]f64, m: bool };
 
     /// Rounded in f64, so the frame says 0.1 and not the f32 nearest it.
     fn round4(r: [4]f32) [4]f64 {
@@ -1812,6 +1817,7 @@ pub const Hub = struct {
             for (w.panes, panes) |p, *q| q.* = .{
                 .b = try arena.dupe(u8, p.block_id),
                 .r = round4(p.rect),
+                .y = p.layer,
                 .f = p.floating,
                 .m = p.minimized,
                 .t = p.terminal,
@@ -1825,6 +1831,17 @@ pub const Hub = struct {
                 .r = round4(sp.rect),
                 .layer = sp.layer,
             };
+            var layers: std.ArrayList(TreeLayer) = .empty;
+            for (w.layers) |l| {
+                if (!l.floating) continue;
+                var has_pane = false;
+                for (w.panes) |p| if (p.layer == l.index) {
+                    has_pane = true;
+                    break;
+                };
+                if (!has_pane) continue;
+                try layers.append(arena, .{ .i = l.index, .b = round4(l.bounds), .m = l.minimized });
+            }
             const dupeOpt = struct {
                 fn f(a: Allocator, x: ?[]const u8) Allocator.Error!?[]const u8 {
                     return if (x) |y| try a.dupe(u8, y) else null;
@@ -1839,6 +1856,7 @@ pub const Hub = struct {
                 .tiled_zoomed = try dupeOpt(arena, w.tiled_zoomed),
                 .panes = panes,
                 .splits = splits,
+                .layers = layers.items,
             };
         }
         return out;
@@ -3871,7 +3889,8 @@ test "hub: the tree carries each window's panes in Rex's order, and leaves the w
         try testing.expect(a < c and c < b);
         try testing.expect(std.mem.indexOf(u8, tree, "\"r\":[0,0.5,0.5,0.5]") != null);
         try testing.expect(std.mem.indexOf(u8, tree, "\"focused\":\"block:C\"") != null);
-        try testing.expect(std.mem.indexOf(u8, tree, "\"b\":\"block:M\",\"r\":[0.1,0.1,0.5,0.5],\"f\":true,\"m\":true") != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"b\":\"block:M\",\"r\":[0.1,0.1,0.5,0.5],\"y\":1,\"f\":true,\"m\":true") != null);
+        try testing.expect(std.mem.indexOf(u8, tree, "\"layers\":[{\"i\":1,\"b\":[0.1,0.1,0.5,0.5],\"m\":true},{\"i\":2,\"b\":[0.2,0.2,0.3,0.3],\"m\":false}]") != null);
     }
     // A view Rex sends in a shape rweb does not accept: the session is still listed, without windows.
     {
