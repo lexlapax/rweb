@@ -724,9 +724,9 @@ test "live: every typed call on a throwaway session, and what ownership does (ne
     var saw_owner_event = false;
     while (try ctl.nextEvent(300)) |e| {
         defer e.deinit(a);
-        if (e == .server and std.mem.indexOf(u8, e.server.json, "block_owner_changed") != null) {
+        if (e == .server and std.mem.eql(u8, e.server.name, "block_owner_changed")) {
             saw_owner_event = true;
-            std.debug.print("ownership: event {s}\n", .{e.server.json});
+            std.debug.print("ownership: event {s} seq={d}\n", .{ e.server.name, e.server.seq });
         }
     }
     try testing.expect(saw_owner_event);

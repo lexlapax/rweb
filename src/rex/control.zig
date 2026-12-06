@@ -13,6 +13,7 @@ const Allocator = std.mem.Allocator;
 const ws = @import("ws.zig");
 const sync = @import("sync.zig");
 const wire = @import("wire.zig");
+const event = @import("event.zig");
 
 const log = std.log.scoped(.rex_control);
 
@@ -65,15 +66,21 @@ pub const Error = error{
 /// Most bytes a hello may take. The reconnect token in it is at most `wire.max_reconnect_token`.
 pub const max_hello = 1024;
 
-/// Most events held for `nextEvent`, and most bytes of server event JSON among them. Past either,
-/// the queued server events are replaced by one `dropped` (see `Control.pushLocked`).
+/// Most events held for `nextEvent`, and most bytes of parsed server event arena capacity among
+/// them. Past either, the queued server events are replaced by one `dropped` (see `Control.pushLocked`).
 pub const max_queued_events = 1024;
 pub const max_queued_event_bytes = 4 * 1024 * 1024;
 
 /// What `nextEvent` returns. Owned by the caller; free with `deinit`.
 pub const Event = union(enum) {
-    /// A server event: `seq` and the raw JSON of the whole `event` message.
-    server: struct { seq: u64, json: []u8 },
+    /// A server event parsed once by the reader: `seq`, its event name (borrowing from `parsed`),
+    /// the parsed JSON tree, and `cost` (the arena capacity charged against the queue budget).
+    server: struct {
+        seq: u64,
+        name: []const u8,
+        parsed: std.json.Parsed(std.json.Value),
+        cost: usize,
+    },
     /// Events were lost: Rex dropped one that was too large for the connection (revision 19 and
     /// up; at 18 it would have closed the connection), or the consumer fell so far behind that
     /// this queue dropped some. State may have changed without a notice: re-read it.
@@ -84,9 +91,12 @@ pub const Event = union(enum) {
     /// The connection dropped; a reconnect follows unless it was turned off.
     disconnected,
 
-    pub fn deinit(e: Event, gpa: Allocator) void {
+    pub fn deinit(e: Event, _: Allocator) void {
         switch (e) {
-            .server => |s| gpa.free(s.json),
+            .server => |s| {
+                var p = s.parsed;
+                p.deinit();
+            },
             else => {},
         }
     }
@@ -151,7 +161,7 @@ pub const Control = struct {
     events: [max_queued_events]Event = undefined,
     ev_head: usize = 0,
     ev_len: usize = 0,
-    /// Bytes of server event JSON in `events`.
+    /// Bytes of server event arena capacity in `events`.
     ev_bytes: usize = 0,
     signal: Io.Event = .unset,
     /// `wakeEvents` was called since `nextEvent` last returned for it.
@@ -289,8 +299,9 @@ pub const Control = struct {
         const full = c.ev_len == max_queued_events;
         switch (e) {
             .server => |s| {
-                if (full or c.ev_bytes + s.json.len > max_queued_event_bytes) {
-                    c.gpa.free(s.json);
+                if (full or c.ev_bytes + s.cost > max_queued_event_bytes) {
+                    var p = s.parsed;
+                    p.deinit();
                     c.collapseLocked(s.seq);
                     return;
                 }
@@ -311,7 +322,7 @@ pub const Control = struct {
             // Keep the newest rather than fail.
             c.popLocked().?.deinit(c.gpa);
         }
-        if (e == .server) c.ev_bytes += e.server.json.len;
+        if (e == .server) c.ev_bytes += e.server.cost;
         c.slot(c.ev_len).* = e;
         c.ev_len += 1;
         // Within the ring, and within the byte budget `pushLocked` checks.
@@ -324,7 +335,7 @@ pub const Control = struct {
         const e = c.events[c.ev_head];
         c.ev_head = (c.ev_head + 1) % max_queued_events;
         c.ev_len -= 1;
-        if (e == .server) c.ev_bytes -= e.server.json.len;
+        if (e == .server) c.ev_bytes -= e.server.cost;
         return e;
     }
 
@@ -339,7 +350,8 @@ pub const Control = struct {
             switch (e) {
                 .server => |s| {
                     lost = @max(lost orelse 0, s.seq);
-                    c.gpa.free(s.json);
+                    var p = s.parsed;
+                    p.deinit();
                 },
                 .dropped => |d| lost = @max(lost orelse 0, d.seq),
                 .connected, .disconnected => {
@@ -690,22 +702,20 @@ pub const Control = struct {
             handed = true;
             p.done.set(c.io);
         } else if (std.mem.eql(u8, ty.string, "event")) {
-            const seq: u64 = if (o.get("seq")) |s| (if (s == .integer and s.integer >= 0) @intCast(s.integer) else 0) else 0;
-            const is_dropped = blk: {
-                const pl = o.get("payload") orelse break :blk false;
-                if (pl != .object) break :blk false;
-                const t = pl.object.get("type") orelse break :blk false;
-                break :blk t == .string and std.mem.eql(u8, t.string, "event_dropped");
-            };
-            if (is_dropped) {
-                c.mu.lockUncancelable(c.io);
-                defer c.mu.unlock(c.io);
-                return c.pushLocked(.{ .dropped = .{ .seq = seq } });
+            switch (event.classify(parsed.value)) {
+                .dropped => |seq| {
+                    c.mu.lockUncancelable(c.io);
+                    defer c.mu.unlock(c.io);
+                    return c.pushLocked(.{ .dropped = .{ .seq = seq } });
+                },
+                .server => |info| {
+                    const cost = parsed.arena.queryCapacity();
+                    c.mu.lockUncancelable(c.io);
+                    defer c.mu.unlock(c.io);
+                    handed = true;
+                    c.pushLocked(.{ .server = .{ .seq = info.seq, .name = info.name, .parsed = parsed, .cost = cost } });
+                },
             }
-            const copy = try gpa.dupe(u8, text);
-            c.mu.lockUncancelable(c.io);
-            defer c.mu.unlock(c.io);
-            c.pushLocked(.{ .server = .{ .seq = seq, .json = copy } });
         }
         // Skip a type we do not know: newer servers add them.
     }
@@ -950,10 +960,9 @@ fn freeBare(c: *Control) void {
     testing.allocator.destroy(c);
 }
 
-fn pushServer(c: *Control, seq: u64, len: usize) !void {
-    const json = try testing.allocator.alloc(u8, len);
-    @memset(json, 'x');
-    testPush(c, .{ .server = .{ .seq = seq, .json = json } });
+fn pushServer(c: *Control, seq: u64, cost: usize) !void {
+    const parsed = try std.json.parseFromSlice(std.json.Value, testing.allocator, "{}", .{});
+    testPush(c, .{ .server = .{ .seq = seq, .name = "hosts_changed", .parsed = parsed, .cost = cost } });
 }
 
 test "control: the event queue is a bounded ring; overflow becomes one dropped, notices stay" {
@@ -1238,4 +1247,39 @@ test "control: a connection's limit is set from its first read" {
     c.mu.lockUncancelable(testing.io);
     defer c.mu.unlock(testing.io);
     try testing.expectEqual(@as(u64, 1 << 20), c.conn.?.max_message); // the fake's WELCOME limit
+}
+
+test "control: dispatch charges arena capacity and fails cleanly at every allocation" {
+    const sample_ev = "{\"type\":\"event\",\"seq\":4,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_closed\",\"payload\":{\"block_id\":\"b1\"}}}}}";
+    const sample_resp = "{\"type\":\"response\",\"id\":\"9\",\"payload\":{\"ok\":true}}";
+    {
+        const c = try bareControl();
+        defer freeBare(c);
+        try c.dispatch(sample_ev);
+        const e = testPop(c).?;
+        defer e.deinit(testing.allocator);
+        try testing.expect(e == .server);
+        try testing.expectEqual(@as(u64, 4), e.server.seq);
+        try testing.expectEqualStrings("block_closed", e.server.name);
+        try testing.expect(e.server.cost > 0);
+        try testing.expectEqual(@as(usize, 0), c.ev_bytes);
+    }
+    try testing.checkAllAllocationFailures(testing.allocator, struct {
+        fn run(al: Allocator, ev_json: []const u8, resp_json: []const u8) !void {
+            const c = try al.create(Control);
+            c.* = .{ .gpa = al, .io = testing.io, .opts = .{ .socket_path = "" } };
+            defer {
+                c.freeState();
+                al.destroy(c);
+            }
+            var pend: Pending = .{};
+            try c.pending.put(al, "9", &pend);
+            defer {
+                _ = c.pending.remove("9");
+                if (pend.parsed) |*p| p.deinit();
+            }
+            try c.dispatch(ev_json);
+            try c.dispatch(resp_json);
+        }
+    }.run, .{ sample_ev, sample_resp });
 }

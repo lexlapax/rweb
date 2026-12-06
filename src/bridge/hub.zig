@@ -629,38 +629,6 @@ const SharedText = struct {
 /// Server events that change the tree.
 const tree_events = [_][]const u8{ "session_created", "session_destroyed", "session_label_changed", "session_view_changed", "block_created", "block_closed", "block_owner_changed", "window_created", "window_closed" };
 
-/// Copy a server event's name into `buf` without heap-allocating the result string.
-fn eventTypeBuf(gpa: Allocator, json: []const u8, buf: []u8) ?[]const u8 {
-    var parsed = std.json.parseFromSlice(std.json.Value, gpa, json, .{}) catch return null;
-    defer parsed.deinit();
-    const pl = field(parsed.value, "payload") orelse return null;
-    const ty = field(pl, "type") orelse return null;
-    if (ty != .string) return null;
-    const name = if (!std.mem.eql(u8, ty.string, "session_event"))
-        ty.string
-    else blk: {
-        const inner = field(field(field(pl, "payload") orelse return null, "event") orelse return null, "type") orelse return null;
-        if (inner != .string) return null;
-        break :blk inner.string;
-    };
-    if (name.len > buf.len) return null;
-    @memcpy(buf[0..name.len], name);
-    return buf[0..name.len];
-}
-
-/// A server event's name: the payload's `type`, or for an event inside a session, the `type` of the
-/// `session_event`'s inner event (see Rex's llms.txt, "Events").
-fn eventType(gpa: Allocator, json: []const u8) ?[]u8 {
-    var buf: [64]u8 = undefined;
-    const name = eventTypeBuf(gpa, json, &buf) orelse return null;
-    return gpa.dupe(u8, name) catch null;
-}
-
-fn field(v: std.json.Value, name: []const u8) ?std.json.Value {
-    if (v != .object) return null;
-    return v.object.get(name);
-}
-
 pub const Hub = struct {
     gpa: Allocator,
     io: Io,
@@ -2084,10 +2052,10 @@ pub const Hub = struct {
                 h.markTreeDirty();
             },
             .server => |s| {
-                var ty_buf: [64]u8 = undefined;
-                const ty = eventTypeBuf(h.gpa, s.json, &ty_buf) orelse return;
+                const ty = s.name;
+                if (ty.len == 0) return;
                 if (std.mem.eql(u8, ty, "block_event")) {
-                    h.handleAlert(s.json);
+                    h.handleAlert(s.parsed.value);
                     return;
                 }
                 for (tree_events) |name| if (std.mem.eql(u8, ty, name)) {
@@ -2126,8 +2094,8 @@ pub const Hub = struct {
         return if (v == 0) 1 else v;
     }
 
-    fn handleAlert(h: *Hub, json: []const u8) void {
-        var parsed = (alert.parse(h.gpa, json) catch return) orelse return;
+    fn handleAlert(h: *Hub, root: std.json.Value) void {
+        var parsed = (alert.fromValue(h.gpa, root) catch return) orelse return;
         defer parsed.deinit();
         const now = std.Io.Clock.awake.now(h.io).toMilliseconds();
         h.mu.lockUncancelable(h.io);
@@ -2899,21 +2867,6 @@ fn terminalCount(hs: Harness) u32 {
     hs.hub.mu.lockUncancelable(testing.io);
     defer hs.hub.mu.unlock(testing.io);
     return hs.hub.terminals.count();
-}
-
-test "hub: event names are read from the payload, and from inside a session event" {
-    const a = testing.allocator;
-    const top = eventType(a, "{\"type\":\"event\",\"seq\":1,\"payload\":{\"type\":\"session_created\",\"payload\":{}}}").?;
-    defer a.free(top);
-    try testing.expectEqualStrings("session_created", top);
-    const inner = eventType(a, "{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s\",\"event\":{\"type\":\"block_closed\",\"payload\":{}}}}}").?;
-    defer a.free(inner);
-    try testing.expectEqualStrings("block_closed", inner);
-    // A name that only appears inside some text is not an event of that name.
-    const other = eventType(a, "{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"session_label_changed\",\"payload\":{\"label\":\"block_closed\"}}}").?;
-    defer a.free(other);
-    try testing.expectEqualStrings("session_label_changed", other);
-    try testing.expect(eventType(a, "{\"type\":\"event\",\"payload\":[]}") == null);
 }
 
 test "hub: state frames replace their queued copy; closed gets through a full reply queue" {
@@ -4023,4 +3976,76 @@ test "hub: viewer alert queue coalesces per terminal, bounds separately from rep
     try testing.expectEqual(@as(usize, max_alert_frames), af);
     try testing.expectEqual(@as(usize, 1), tf);
     try testing.expect(has_clear);
+}
+
+test "measure: event dispatch allocations before vs after B1 (only with RWEB_MEASURE)" {
+    if (!(try testing.environ.containsUnempty(testing.allocator, "RWEB_MEASURE"))) return error.SkipZigTest;
+    var counting: rex.counting.Counting = .{ .child = std.heap.smp_allocator };
+    const gpa = counting.allocator();
+    const tree_ev = "{\"type\":\"event\",\"seq\":1,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"session_view_changed\",\"payload\":{\"revision\":5}}}}}";
+    const alert_ev = "{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"program_status_changed\",\"payload\":{\"id\":\"\",\"reason\":\"report\",\"record\":{\"state\":\"blocked\",\"kind\":\"permission\",\"effective_app\":\"claude\",\"title\":\"Run\",\"msg\":\"Allow?\"}}}}}}}";
+    const n: u64 = 500;
+
+    // After B1: parse once, classify in place, and (for alerts) read fromValue directly.
+    const b_tree_after = counting.snap();
+    for (0..n) |_| {
+        var p = try std.json.parseFromSlice(std.json.Value, gpa, tree_ev, .{});
+        defer p.deinit();
+        const c = rex.event.classify(p.value);
+        std.mem.doNotOptimizeAway(c);
+    }
+    const a_tree_after = counting.snap();
+
+    const b_alert_after = counting.snap();
+    for (0..n) |_| {
+        var p = try std.json.parseFromSlice(std.json.Value, gpa, alert_ev, .{});
+        defer p.deinit();
+        const c = rex.event.classify(p.value);
+        if (c == .server and std.mem.eql(u8, c.server.name, "block_event")) {
+            var al = (try alert.fromValue(gpa, p.value)).?;
+            al.deinit();
+        }
+    }
+    const a_alert_after = counting.snap();
+
+    // Old path simulation: parse + dupe + parse name + alert.parse.
+    const b_tree_before = counting.snap();
+    for (0..n) |_| {
+        var p1 = try std.json.parseFromSlice(std.json.Value, gpa, tree_ev, .{});
+        p1.deinit();
+        const dup = try gpa.dupe(u8, tree_ev);
+        defer gpa.free(dup);
+        var p2 = try std.json.parseFromSlice(std.json.Value, gpa, dup, .{});
+        defer p2.deinit();
+        std.mem.doNotOptimizeAway(rex.event.nameOf(p2.value));
+    }
+    const a_tree_before = counting.snap();
+
+    const b_alert_before = counting.snap();
+    for (0..n) |_| {
+        var p1 = try std.json.parseFromSlice(std.json.Value, gpa, alert_ev, .{});
+        p1.deinit();
+        const dup = try gpa.dupe(u8, alert_ev);
+        defer gpa.free(dup);
+        var p2 = try std.json.parseFromSlice(std.json.Value, gpa, dup, .{});
+        p2.deinit();
+        var al = (try alert.parse(gpa, dup)).?;
+        al.deinit();
+    }
+    const a_alert_before = counting.snap();
+
+    std.debug.print(
+        "\nmeasure B1 tree event:  before {d} allocs / {d} B -> after {d} allocs / {d} B\n" ++
+            "measure B1 alert event: before {d} allocs / {d} B -> after {d} allocs / {d} B\n",
+        .{
+            (a_tree_before[0] - b_tree_before[0]) / n,
+            (a_tree_before[1] - b_tree_before[1]) / n,
+            (a_tree_after[0] - b_tree_after[0]) / n,
+            (a_tree_after[1] - b_tree_after[1]) / n,
+            (a_alert_before[0] - b_alert_before[0]) / n,
+            (a_alert_before[1] - b_alert_before[1]) / n,
+            (a_alert_after[0] - b_alert_after[0]) / n,
+            (a_alert_after[1] - b_alert_after[1]) / n,
+        },
+    );
 }

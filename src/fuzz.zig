@@ -14,6 +14,7 @@ const access = @import("bridge/access.zig");
 const fsparse = @import("bridge/fsparse.zig");
 const escape = @import("rex/escape.zig");
 const view = @import("rex/view.zig");
+const event = @import("rex/event.zig");
 const peek = @import("bridge/peek.zig");
 
 /// A corpus entry for a target that reads its input with `smith.slice`: the length first.
@@ -484,6 +485,33 @@ test "fuzz alert.parse: untrusted Rex event JSON produces only bounded, valid UT
         seed("{\"type\":\"event\",\"seq\":1,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"bell\",\"payload\":{}}}}}}"),
         seed("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"creator_name\":\"com.superlogical.terminal\",\"name\":\"program_status_changed\",\"payload\":{\"id\":\"\",\"reason\":\"report\",\"record\":{\"state\":\"blocked\",\"kind\":\"permission\",\"msg\":\"ok?\"}}}}}}}"),
         seed("{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s1\",\"event\":{\"type\":\"block_event\",\"payload\":{\"block_id\":\"b1\",\"name\":\"desktop_notification\",\"payload\":{\"title\":\"t\",\"body\":\"b\"}}}}}}"),
+    } });
+}
+
+test "fuzz event.classify: untrusted JSON never crashes and slices borrow from parsed tree" {
+    try testing.fuzz({}, struct {
+        fn run(_: void, smith: *std.testing.Smith) anyerror!void {
+            var buf: [1024]u8 = undefined;
+            const raw = buf[0..smith.slice(&buf)];
+            var parsed = std.json.parseFromSlice(std.json.Value, testing.allocator, raw, .{}) catch return;
+            defer parsed.deinit();
+            const got = event.classify(parsed.value);
+            switch (got) {
+                .dropped => {},
+                .server => |s| {
+                    if (event.nameOf(parsed.value)) |n| {
+                        try testing.expectEqualStrings(n, s.name);
+                    } else {
+                        try testing.expectEqual(@as(usize, 0), s.name.len);
+                    }
+                },
+            }
+        }
+    }.run, .{ .corpus = &.{
+        seed("{\"type\":\"event\",\"seq\":1,\"payload\":{\"type\":\"session_created\",\"payload\":{}}}"),
+        seed("{\"type\":\"event\",\"seq\":2,\"payload\":{\"type\":\"session_event\",\"payload\":{\"session_id\":\"s\",\"event\":{\"type\":\"block_closed\",\"payload\":{}}}}}"),
+        seed("{\"type\":\"event\",\"seq\":3,\"payload\":{\"type\":\"event_dropped\"}}"),
+        seed("{\"type\":\"event\",\"payload\":[]}"),
     } });
 }
 

@@ -53,7 +53,12 @@ pub fn parse(gpa: Allocator, json: []const u8) Allocator.Error!?OwnedParsed {
         error.OutOfMemory => return error.OutOfMemory,
         else => return null,
     };
+    return fromValue(gpa, root);
+}
 
+/// Read an alert from an already-parsed Rex `event` JSON tree (no second JSON parse). Copies only
+/// the bounded validated fields into the returned arena.
+pub fn fromValue(gpa: Allocator, root: std.json.Value) Allocator.Error!?OwnedParsed {
     var out_arena = std.heap.ArenaAllocator.init(gpa);
     errdefer out_arena.deinit();
     const out_al = out_arena.allocator();
