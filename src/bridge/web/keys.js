@@ -356,6 +356,35 @@
     for (const u of queue || []) (u && sameTerm(u.term, current) ? keep : drop).push(u);
     return {keep, drop};
   }
+  // When the WebSocket closes during uploads (0.6.0 A4): an upload whose HTTP PUT is already in
+  // flight stays running so the bridge can finish saving it; anything still waiting on the socket
+  // (a token request or queued files) is dropped with an honest message.
+  function uploadOnSocketClose({hasXhr, hasCurrent, queueLen}) {
+    const q = Math.max(0, Number(queueLen) || 0);
+    if (hasXhr) {
+      return {
+        keepInFlight: true,
+        dropCurrent: false,
+        dropQueue: q > 0,
+        notice: q > 0 ? (q === 1 ? 'Queued upload stopped: connection dropped' : 'Queued uploads stopped: connection dropped') : null,
+      };
+    }
+    const dropCurrent = !!hasCurrent;
+    const dropQueue = q > 0;
+    return {
+      keepInFlight: false,
+      dropCurrent,
+      dropQueue,
+      notice: (dropCurrent || dropQueue) ? 'Upload stopped: connection dropped' : null,
+    };
+  }
+  // Outcome of an upload PUT request (0.6.0 A6): status 200 succeeded; status 0 (browser network
+  // error after a pre-body refusal) or 429 (too many transfers) retries through the token path.
+  function uploadPutOutcome(status) {
+    if (status === 200) return 'ok';
+    if (status === 0 || status === 429) return 'retry';
+    return 'fail';
+  }
 
   // ---- the connection (E4, M2) ----
   // In token mode (the bridge's `mode` message says `auth: "token"`: an SSH tunnel to a loopback
@@ -968,7 +997,7 @@
   }
   function rexZoom(w) { return (w && (w.zoomed || w.tiled_zoomed)) || null; }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests};
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, uploadOnSocketClose, uploadPutOutcome, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

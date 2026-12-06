@@ -1308,7 +1308,16 @@ pub fn createUploadPart(io: Io, parts: Io.Dir) error{CreateFailed}!UploadPart {
             error.PathAlreadyExists, error.WouldBlock => continue,
             else => return error.CreateFailed,
         };
-        if (comptime builtin.os.tag != .windows) {
+        if (comptime builtin.os.tag == .windows) {
+            const linked = sys.win.fileIsLinked(part.file.handle) catch {
+                part.remove(io, parts);
+                return error.CreateFailed;
+            };
+            if (!linked) { // a sweep marked or removed it before the lock was ours
+                part.file.close(io);
+                continue;
+            }
+        } else {
             const st = part.file.stat(io) catch {
                 part.remove(io, parts);
                 return error.CreateFailed;
@@ -3028,7 +3037,9 @@ test "createUploadPart: a private, locked file under a part name; remove takes i
     var a = try createUploadPart(testing.io, tmp.dir);
     var b = try createUploadPart(testing.io, tmp.dir);
     try testing.expect(!std.mem.eql(u8, a.name(), b.name()));
-    if (comptime builtin.os.tag != .windows) {
+    if (comptime builtin.os.tag == .windows) {
+        try testing.expect(try sys.win.fileIsLinked(a.file.handle));
+    } else {
         const st = try tmp.dir.statFile(testing.io, a.name(), .{});
         try testing.expectEqual(@as(u32, 0o600), @as(u32, @intCast(@backingInt(st.permissions))) & 0o777);
     }

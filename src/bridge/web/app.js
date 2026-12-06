@@ -716,9 +716,10 @@ function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws${location.search}`);
   state.ws = ws; ws.binaryType = 'arraybuffer';
   // A new connection invalidates anything that was waiting on the previous one (paste, dialogs,
-  // copy/clip replies, pending terminal creation, alerts, downloads and uploads).
+  // copy/clip replies, pending terminal creation, alerts, downloads and unstarted uploads).
+  // An upload PUT already in flight (`xf.xhr`) stays running so the bridge can finish saving it.
   state.opened = false; state.openedFromAlert = false; state.viewGen++; state.pendingNew = null;
-  forgetPaste(); copyPendingView = null; clearActiveUpload(); xf.dlPending = 0; clearAllAlerts();
+  forgetPaste(); copyPendingView = null; if (!xf.xhr) xf.current = null; xf.dlPending = 0; clearAllAlerts();
   const mine = () => state.ws === ws;          // a socket we abandoned must not act
   // Token mode: nothing is sent (see `send`) and nothing received is used until the first message
   // passed keys.js `looksLikeRweb`.
@@ -734,7 +735,7 @@ function connect() {
   };
   ws.onclose = () => {
     if (!mine()) return;
-    link.healthy = false; clearActiveUpload(); renderStatus();
+    link.healthy = false; handleUploadSocketClose(); renderStatus();
     dropped(state.retry);
   };
   ws.onmessage = ev => {
@@ -2214,9 +2215,11 @@ function setDebug(on) {
 
 // ---- file transfer state (declared before connect() runs) ----
 const xf = {dir: '', home: '', entries: [], hidden: LS.get('showHidden', false), queue: [], current: null, xhr: null, pick: null, view: null, dlPending: 0};
-function clearActiveUpload() {
-  if (xf.xhr) { const x = xf.xhr; xf.xhr = null; try { x.abort(); } catch {} }
-  xf.current = null;
+function handleUploadSocketClose() {
+  const act = K.uploadOnSocketClose({hasXhr: !!xf.xhr, hasCurrent: !!xf.current, queueLen: xf.queue.length});
+  if (act.dropCurrent) xf.current = null;
+  if (act.dropQueue) xf.queue = [];
+  if (act.notice) notice(act.notice);
 }
 function dropForeignUploads() {
   if (!xf.queue.length) return false;
@@ -2371,11 +2374,19 @@ function putFile(file, token) {
   req.upload.onprogress = ev => { if (ev.lengthComputable) notice(`Uploading ${file.name} ${Math.round(100 * ev.loaded / ev.total)}%`); };
   const done = msg => { if (xf.xhr === req) xf.xhr = null; notice(msg); xf.current = null; pumpUploads(); };
   req.onload = () => {
-    if (req.status !== 200) return done(`Upload of ${file.name} failed (${req.status})`);
+    const out = K.uploadPutOutcome(req.status);
+    if (out === 'retry') {
+      if (xf.xhr === req) xf.xhr = null;
+      return ulRefused(req.status === 429 ? 'too many transfers' : 'upload failed', true);
+    }
+    if (out !== 'ok') return done(`Upload of ${file.name} failed (${req.status})`);
     let name = file.name, pasted = true; try { const r = JSON.parse(req.responseText); name = r.name || name; pasted = r.pasted !== false; } catch {}
     done(pasted ? `Uploaded ${name}: its path is at the prompt` : `Uploaded ${name} to the upload folder; its path was not typed (this page no longer writes to that terminal)`);
   };
-  req.onerror = () => done(`Upload of ${file.name} failed`);
+  req.onerror = () => {
+    if (xf.xhr === req) xf.xhr = null;
+    ulRefused('upload failed', true);
+  };
   req.onabort = () => { if (xf.xhr === req) xf.xhr = null; };
   req.send(file);
 }

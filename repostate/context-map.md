@@ -48,6 +48,8 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
 file transfer edge cases (part A), the Zig audit's leftovers (B), pane features (C). Work happens in the
-worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: A1 (an upload whose
-numbered names are all taken gets a random suffix; `xfer.uploadName`, tested; `zig build test` passed).
-Not pushed. **Next:** A2 (the transfer cap scaled to the size).
+worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: Part A (A1–A6: random
+upload name fallback, transfer duration cap scaled to size, per-read idle progress via `peekGreedy(1)`,
+uploads stay in flight across WebSocket close and save unpasted on viewer disconnect, Windows part-file
+delete-pending/link re-check + doc fix, retry pre-body status 0/429 refusals). Not pushed. **Next:** Part B
+(B5, B6, B2, B1, B3, B4).

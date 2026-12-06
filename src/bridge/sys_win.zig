@@ -95,6 +95,22 @@ pub fn flushToDisk(handle: HANDLE) error{FlushFailed}!void {
     if (FlushFileBuffers(handle) == .FALSE) return error.FlushFailed;
 }
 
+/// Whether an open Windows file handle is still linked into its directory and not marked for
+/// deletion (`NumberOfLinks > 0` and `DeletePending == FALSE`).
+pub fn fileIsLinked(handle: HANDLE) error{StatFailed}!bool {
+    var iosb: windows.IO_STATUS_BLOCK = undefined;
+    var info: windows.FILE.STANDARD_INFORMATION = undefined;
+    const status = windows.ntdll.NtQueryInformationFile(
+        handle,
+        &iosb,
+        &info,
+        @sizeOf(windows.FILE.STANDARD_INFORMATION),
+        .Standard,
+    );
+    if (status != .SUCCESS) return error.StatFailed;
+    return info.NumberOfLinks > 0 and info.DeletePending == .FALSE;
+}
+
 /// Strip the extended-length `\\?\` prefix that `GetFinalPathNameByHandleW` returns when the path
 /// is a normal drive path (`\\?\C:\...` -> `C:\...`).
 pub fn stripExtendedPrefix(path: []const u8) []const u8 {

@@ -209,9 +209,21 @@ pub const Options = struct {
     write_deadline_ms: u32 = 30_000,
     /// A transfer that moves no bytes for this long is cut (and a partial upload removed).
     transfer_idle_ms: u32 = 30_000,
-    /// Hard wall-clock cap on a single transfer (even when trickling bytes slowly).
+    /// Minimum wall-clock cap on a single transfer; larger transfers scale by `transfer_min_bytes_per_sec`.
     max_transfer_duration_ms: u32 = 30 * 60 * 1000,
+    /// Lowest sustained rate a large transfer is allowed before the duration cap cuts it (32 KiB/s).
+    transfer_min_bytes_per_sec: u32 = 32 * 1024,
 };
+
+/// Wall-clock duration cap for a transfer of `size` bytes: `max(min_duration_ms, size / min_bytes_per_sec)`.
+pub fn transferDurationCapMs(min_duration_ms: u32, min_bytes_per_sec: u32, size: u64) i64 {
+    const floor: i64 = min_duration_ms;
+    if (min_bytes_per_sec == 0) return floor;
+    const rate: u128 = min_bytes_per_sec;
+    const scaled_u128 = (@as(u128, size) * 1000 + rate - 1) / rate;
+    const scaled: i64 = @intCast(@min(scaled_u128, std.math.maxInt(i64)));
+    return @max(floor, scaled);
+}
 
 const security_headers = [_]std.http.Header{
     .{ .name = "content-security-policy", .value = "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:; font-src 'self'; manifest-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" },
@@ -1132,13 +1144,11 @@ pub const Server = struct {
         try req.respond(text, .{ .status = status, .keep_alive = false, .extra_headers = &(security_headers ++ no_store) });
     }
 
-    /// Cuts a transfer that has moved no bytes for `transfer_idle_ms` or exceeded
-    /// `max_transfer_duration_ms` total: shuts the browser's connection and, for a download, Rex's
-    /// stream, so whichever side is blocked returns.
-    fn progressWatchdog(s: *Server, p: *Progress, browser_conn: Io.net.Stream, rex_stream: ?rex.ws.Stream) void {
+    /// Cuts a transfer that has moved no bytes for `transfer_idle_ms` or exceeded `max_dur` total:
+    /// shuts the browser's connection and, for a download, Rex's stream, so whichever side is blocked returns.
+    fn progressWatchdog(s: *Server, p: *Progress, max_dur: i64, browser_conn: Io.net.Stream, rex_stream: ?rex.ws.Stream) void {
         const start_ms = nowMs(s.io);
         const limit: i64 = s.opts.transfer_idle_ms;
-        const max_dur: i64 = s.opts.max_transfer_duration_ms;
         const step: i64 = @max(10, @min(1000, s.opts.transfer_idle_ms / 4));
         while (true) {
             s.io.sleep(.fromMilliseconds(step), .awake) catch return;
@@ -1167,7 +1177,8 @@ pub const Server = struct {
         };
         defer st.deinit();
         var progress: Progress = .{ .last_ms = .init(nowMs(s.io)) };
-        var dog = s.io.concurrent(progressWatchdog, .{ s, &progress, conn, st.conn.stream }) catch return refuseXfer(req, .service_unavailable, "busy\n");
+        const max_dur = transferDurationCapMs(s.opts.max_transfer_duration_ms, s.opts.transfer_min_bytes_per_sec, entry.size);
+        var dog = s.io.concurrent(progressWatchdog, .{ s, &progress, max_dur, conn, st.conn.stream }) catch return refuseXfer(req, .service_unavailable, "busy\n");
         defer dog.cancel(s.io);
 
         var nb: [128]u8 = undefined;
@@ -1245,23 +1256,27 @@ pub const Server = struct {
         // is not taken for one.
         {
             var progress: Progress = .{ .last_ms = .init(nowMs(s.io)) };
-            var dog = s.io.concurrent(progressWatchdog, .{ s, &progress, conn, null }) catch return refuseXfer(req, .service_unavailable, "busy\n");
+            const max_dur = transferDurationCapMs(s.opts.max_transfer_duration_ms, s.opts.transfer_min_bytes_per_sec, len);
+            var dog = s.io.concurrent(progressWatchdog, .{ s, &progress, max_dur, conn, null }) catch return refuseXfer(req, .service_unavailable, "busy\n");
             defer dog.cancel(s.io);
             req.head.expect = saved_expect;
-            var body_buf: [16 * 1024]u8 = undefined;
+            var body_buf: [64 * 1024]u8 = undefined;
             const reader = try req.readerExpectContinue(&body_buf);
-            var chunk: [64 * 1024]u8 = undefined;
             var left: u64 = len;
             while (left > 0) {
-                const want: usize = @intCast(@min(left, chunk.len));
-                const n = reader.readSliceShort(chunk[0..want]) catch return error.UploadFailed;
-                if (n == 0) return error.UploadFailed; // the browser stopped early
-                f.writeStreamingAll(s.io, chunk[0..n]) catch return error.UploadFailed;
+                const avail = reader.peekGreedy(1) catch |e| switch (e) {
+                    error.EndOfStream, error.ReadFailed => return error.UploadFailed,
+                };
+                const n: usize = @intCast(@min(left, avail.len));
+                f.writeStreamingAll(s.io, avail[0..n]) catch return error.UploadFailed;
+                reader.toss(n);
                 left -= n;
                 progress.touch(s.io);
             }
         }
-        if (!s.hub.mayUpload(entry.viewer_id, entry.session_id, entry.block_id, entry.view_gen)) return refuseXfer(req, .forbidden, "this page can no longer write to that terminal\n");
+        // Once an authorised upload has finished streaming, save it even if the viewer's WebSocket
+        // dropped or reconnected meanwhile; `pasteUpload` below still refuses to type the path unless
+        // the exact view that asked is still connected and writable.
         // On disk before it is named: after a power cut, a file under its real name has all its bytes.
         syncToDisk(s.io, f) catch return refuseXfer(req, .internal_server_error, "cannot save the file\n");
         // Its real name: one that is safe, and that replaces nothing ("a.txt", "a (1).txt", ... then a
@@ -1744,6 +1759,8 @@ const Rig = struct {
         silent_limit_ms: u32 = 20_000,
         write_deadline_ms: u32 = 30_000,
         transfer_idle_ms: u32 = 30_000,
+        max_transfer_duration_ms: u32 = 30 * 60 * 1000,
+        transfer_min_bytes_per_sec: u32 = 32 * 1024,
         /// The Rex client's call timeout.
         call_timeout_ms: u32 = 30_000,
         fake_loopback: bool = false,
@@ -1783,6 +1800,8 @@ const Rig = struct {
             .silent_limit_ms = extra.silent_limit_ms,
             .write_deadline_ms = extra.write_deadline_ms,
             .transfer_idle_ms = extra.transfer_idle_ms,
+            .max_transfer_duration_ms = extra.max_transfer_duration_ms,
+            .transfer_min_bytes_per_sec = extra.transfer_min_bytes_per_sec,
         };
         const srv = if (extra.fake_loopback) blk: {
             var bound = try bindIpv4Loopback(testing.io, 0);
@@ -3904,4 +3923,196 @@ test "server: round 8 HTTP and WebSocket hardening" {
     defer freeHttp(spoof);
     try testing.expectEqual(@as(u16, 303), spoof.status);
     try testing.expect(std.mem.indexOf(u8, spoof.head, "; Secure") == null);
+}
+
+test "server: transferDurationCapMs scales with size above the floor" {
+    const floor: u32 = 30 * 60 * 1000;
+    const rate: u32 = 32 * 1024;
+    try testing.expectEqual(@as(i64, floor), transferDurationCapMs(floor, rate, 0));
+    try testing.expectEqual(@as(i64, floor), transferDurationCapMs(floor, rate, 10 * 1024 * 1024));
+    // 256 MiB at 32 KiB/s = 8192 s = 8,192,000 ms (> 30 min).
+    try testing.expectEqual(@as(i64, 8_192_000), transferDurationCapMs(floor, rate, 256 * 1024 * 1024));
+    try testing.expectEqual(@as(i64, 500), transferDurationCapMs(500, 0, 1_000_000));
+}
+
+test "server: transfer duration cap scales with size; steady slow body finishes when size allows and is cut when not" {
+    var db: [256]u8 = undefined;
+    const up = try uploadDir(&db);
+    defer Io.Dir.cwd().deleteTree(testing.io, up.path) catch {};
+    defer up.dir.close(testing.io);
+    defer up.parts.close(testing.io);
+    const a = testing.allocator;
+    // Floor 180 ms, min rate 2000 B/s: a 1000 B upload gets 500 ms (enough for 5 chunks x 55 ms),
+    // while a 200 B upload gets only the 180 ms floor (cut before 5 chunks x 70 ms finish).
+    const o = try openRigExtra(
+        .{ .transfer = .{ .enabled = true, .upload_dir = up.path, .upload_dir_handle = up.dir, .upload_parts_handle = up.parts, .max_bytes = 1 << 20 } },
+        .{ .transfer_idle_ms = 250, .max_transfer_duration_ms = 180, .transfer_min_bytes_per_sec = 2000 },
+    );
+    defer o.rig.deinit();
+    defer o.c.deinit(a);
+
+    // 1. Steady slow body whose size grants enough time completes.
+    {
+        try sendJson(o.c, "{{\"t\":\"ul\",\"name\":\"slow-ok.bin\",\"size\":1000,\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ o.rig.session_id, o.rig.block_id });
+        const msg = try textWith(o.c, "\"kind\":\"upload\"");
+        defer a.free(msg);
+        const head = try a.print("PUT /xfer/{s}?token={s} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 1000\r\nConnection: close\r\n\r\n", .{ try tokenIn(msg), o.rig.token() });
+        defer a.free(head);
+        const stream = try o.rig.tcp();
+        defer stream.close(testing.io);
+        var wb: [512]u8 = undefined;
+        var w = stream.writer(testing.io, &wb);
+        try w.interface.writeAll(head);
+        try w.interface.flush();
+        const piece: [200]u8 = @splat('a');
+        for (0..5) |i| {
+            if (i > 0) try testing.io.sleep(.fromMilliseconds(55), .awake);
+            try w.interface.writeAll(&piece);
+            try w.interface.flush();
+        }
+        var rb: [512]u8 = undefined;
+        var r = stream.reader(testing.io, &rb);
+        const resp = try r.interface.allocRemaining(a, .limited(4096));
+        defer a.free(resp);
+        try testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 "));
+    }
+
+    // 2. Same steady pace on a small body whose cap is below the total duration is cut.
+    {
+        try sendJson(o.c, "{{\"t\":\"ul\",\"name\":\"slow-cut.bin\",\"size\":200,\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ o.rig.session_id, o.rig.block_id });
+        const msg = try textWith(o.c, "\"kind\":\"upload\"");
+        defer a.free(msg);
+        const head = try a.print("PUT /xfer/{s}?token={s} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 200\r\nConnection: close\r\n\r\n", .{ try tokenIn(msg), o.rig.token() });
+        defer a.free(head);
+        const stream = try o.rig.tcp();
+        defer stream.close(testing.io);
+        var wb: [512]u8 = undefined;
+        var w = stream.writer(testing.io, &wb);
+        try w.interface.writeAll(head);
+        try w.interface.flush();
+        const piece: [40]u8 = @splat('b');
+        var write_failed = false;
+        for (0..5) |i| {
+            if (i > 0) try testing.io.sleep(.fromMilliseconds(70), .awake);
+            w.interface.writeAll(&piece) catch {
+                write_failed = true;
+                break;
+            };
+            w.interface.flush() catch {
+                write_failed = true;
+                break;
+            };
+        }
+        var rb: [512]u8 = undefined;
+        var r = stream.reader(testing.io, &rb);
+        const resp = r.interface.allocRemaining(a, .limited(4096)) catch &.{};
+        defer if (resp.len > 0) a.free(resp);
+        try testing.expect(write_failed or !std.mem.startsWith(u8, resp, "HTTP/1.1 200 "));
+    }
+}
+
+test "server: slow steady chunks smaller than 64 KiB refresh idle progress and complete" {
+    var db: [256]u8 = undefined;
+    const up = try uploadDir(&db);
+    defer Io.Dir.cwd().deleteTree(testing.io, up.path) catch {};
+    defer up.dir.close(testing.io);
+    defer up.parts.close(testing.io);
+    const a = testing.allocator;
+    // Idle limit 250 ms; send 5 x 1 KiB chunks spaced 100 ms apart (total ~400 ms > idle_ms,
+    // total size 5 KiB < 64 KiB). Before A3, readSliceShort blocked for the whole chunk and timed out.
+    const o = try openRigExtra(
+        .{ .transfer = .{ .enabled = true, .upload_dir = up.path, .upload_dir_handle = up.dir, .upload_parts_handle = up.parts, .max_bytes = 1 << 20 } },
+        .{ .transfer_idle_ms = 250, .max_transfer_duration_ms = 5_000 },
+    );
+    defer o.rig.deinit();
+    defer o.c.deinit(a);
+    try sendJson(o.c, "{{\"t\":\"ul\",\"name\":\"trickle-ok.bin\",\"size\":5120,\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ o.rig.session_id, o.rig.block_id });
+    const msg = try textWith(o.c, "\"kind\":\"upload\"");
+    defer a.free(msg);
+    const head = try a.print("PUT /xfer/{s}?token={s} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 5120\r\nConnection: close\r\n\r\n", .{ try tokenIn(msg), o.rig.token() });
+    defer a.free(head);
+    const stream = try o.rig.tcp();
+    defer stream.close(testing.io);
+    var wb: [2048]u8 = undefined;
+    var w = stream.writer(testing.io, &wb);
+    try w.interface.writeAll(head);
+    try w.interface.flush();
+    const kib: [1024]u8 = @splat('x');
+    for (0..5) |i| {
+        if (i > 0) try testing.io.sleep(.fromMilliseconds(100), .awake);
+        try w.interface.writeAll(&kib);
+        try w.interface.flush();
+    }
+    var rb: [512]u8 = undefined;
+    var r = stream.reader(testing.io, &rb);
+    const resp = try r.interface.allocRemaining(a, .limited(4096));
+    defer a.free(resp);
+    try testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 "));
+    const saved_path = try a.print("{s}/trickle-ok.bin", .{up.path});
+    defer a.free(saved_path);
+    const saved = try Io.Dir.cwd().readFileAlloc(testing.io, saved_path, a, .limited(8192));
+    defer a.free(saved);
+    try testing.expectEqual(@as(usize, 5120), saved.len);
+}
+
+test "server: an upload whose viewer leaves mid-body is saved unpasted" {
+    var db: [256]u8 = undefined;
+    const up = try uploadDir(&db);
+    defer Io.Dir.cwd().deleteTree(testing.io, up.path) catch {};
+    defer up.dir.close(testing.io);
+    defer up.parts.close(testing.io);
+    const a = testing.allocator;
+    const o = try openRig(.{ .transfer = .{ .enabled = true, .upload_dir = up.path, .upload_dir_handle = up.dir, .upload_parts_handle = up.parts, .max_bytes = 1 << 20 } });
+    defer o.rig.deinit();
+    var ws_open = true;
+    defer if (ws_open) o.c.deinit(a);
+
+    try sendJson(o.c, "{{\"t\":\"ul\",\"name\":\"mid-drop.txt\",\"size\":10,\"session\":\"{s}\",\"block\":\"{s}\"}}", .{ o.rig.session_id, o.rig.block_id });
+    const msg = try textWith(o.c, "\"kind\":\"upload\"");
+    defer a.free(msg);
+    const head = try a.print("PUT /xfer/{s}?token={s} HTTP/1.1\r\nHost: localhost\r\nOrigin: http://localhost\r\nContent-Length: 10\r\nConnection: close\r\n\r\nhello", .{ try tokenIn(msg), o.rig.token() });
+    defer a.free(head);
+    const stream = try o.rig.tcp();
+    defer stream.close(testing.io);
+    var wb: [512]u8 = undefined;
+    var w = stream.writer(testing.io, &wb);
+    try w.interface.writeAll(head);
+    try w.interface.flush();
+    // Wait until the bridge has started reading the body (part file exists).
+    var started = false;
+    for (0..100) |_| {
+        if (countParts(up.parts) == 1) {
+            started = true;
+            break;
+        }
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expect(started);
+    // Drop the viewer WebSocket mid-body, then finish sending the rest of the body.
+    o.c.deinit(a);
+    ws_open = false;
+    for (0..100) |_| {
+        if (o.rig.srv.viewers.load(.acquire) == 0) break;
+        try testing.io.sleep(.fromMilliseconds(5), .awake);
+    }
+    try testing.expectEqual(@as(u32, 0), o.rig.srv.viewers.load(.acquire));
+    try w.interface.writeAll("world");
+    try w.interface.flush();
+    var rb: [512]u8 = undefined;
+    var r = stream.reader(testing.io, &rb);
+    const resp = try r.interface.allocRemaining(a, .limited(4096));
+    defer a.free(resp);
+    try testing.expect(std.mem.startsWith(u8, resp, "HTTP/1.1 200 "));
+    try testing.expect(std.mem.indexOf(u8, resp, "\"pasted\":false") != null);
+    const saved_path = try a.print("{s}/mid-drop.txt", .{up.path});
+    defer a.free(saved_path);
+    const saved = try Io.Dir.cwd().readFileAlloc(testing.io, saved_path, a, .limited(64));
+    defer a.free(saved);
+    try testing.expectEqualStrings("helloworld", saved);
+    // Nothing was pasted into the terminal.
+    o.rig.f.mu.lockUncancelable(testing.io);
+    const screen = try o.rig.f.sessions.items[0].block.term.plainString(a);
+    o.rig.f.mu.unlock(testing.io);
+    defer a.free(screen);
+    try testing.expect(std.mem.indexOf(u8, screen, "mid-drop.txt") == null);
 }

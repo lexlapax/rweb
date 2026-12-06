@@ -348,6 +348,37 @@ test('queued uploads for a terminal the page has left are dropped, not sent to t
   assert.deepEqual(K.partitionUploads([], a), {keep: [], drop: []});
 });
 
+test('onclose keeps an upload in flight and drops only queued uploads with an honest notice (A4)', () => {
+  // Active XHR with nothing queued: stays in flight silently.
+  assert.deepEqual(K.uploadOnSocketClose({hasXhr: true, hasCurrent: true, queueLen: 0}), {
+    keepInFlight: true, dropCurrent: false, dropQueue: false, notice: null,
+  });
+  // Active XHR with queued files: keeps XHR, drops queue with connection-dropped notice.
+  assert.deepEqual(K.uploadOnSocketClose({hasXhr: true, hasCurrent: true, queueLen: 1}), {
+    keepInFlight: true, dropCurrent: false, dropQueue: true, notice: 'Queued upload stopped: connection dropped',
+  });
+  assert.deepEqual(K.uploadOnSocketClose({hasXhr: true, hasCurrent: true, queueLen: 3}), {
+    keepInFlight: true, dropCurrent: false, dropQueue: true, notice: 'Queued uploads stopped: connection dropped',
+  });
+  // Waiting on a token (no XHR yet): dropped with connection-dropped notice.
+  assert.deepEqual(K.uploadOnSocketClose({hasXhr: false, hasCurrent: true, queueLen: 0}), {
+    keepInFlight: false, dropCurrent: true, dropQueue: false, notice: 'Upload stopped: connection dropped',
+  });
+  // Nothing active or queued: no notice.
+  assert.deepEqual(K.uploadOnSocketClose({hasXhr: false, hasCurrent: false, queueLen: 0}), {
+    keepInFlight: false, dropCurrent: false, dropQueue: false, notice: null,
+  });
+});
+
+test('upload PUT status 0 or 429 retries through the refused-retry path (A6)', () => {
+  assert.equal(K.uploadPutOutcome(200), 'ok');
+  assert.equal(K.uploadPutOutcome(0), 'retry');
+  assert.equal(K.uploadPutOutcome(429), 'retry');
+  assert.equal(K.uploadPutOutcome(403), 'fail');
+  assert.equal(K.uploadPutOutcome(413), 'fail');
+  assert.equal(K.uploadPutOutcome(500), 'fail');
+});
+
 // ---- E4, M2: in token mode, one connection attempt per request ----
 // Runs events through linkStep from the page's start, as app.js does, and returns each step's result.
 function run(tokenMode, events) {
