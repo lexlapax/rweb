@@ -52,6 +52,7 @@ pub const Silent = struct {
     path: []u8,
     server: if (builtin.os.tag == .windows) ws.pipe_win.PipeServer else Io.net.Server,
     mu: Io.Mutex = .init,
+    cond: Io.Condition = .init,
     accepted: std.ArrayList(ws.Stream) = .empty,
     task: ?Io.Future(void) = null,
     stopping: bool = false,
@@ -96,6 +97,7 @@ pub const Silent = struct {
                 return;
             }
             s.accepted.append(s.gpa, st) catch st.close(s.io);
+            s.cond.broadcast(s.io);
         }
     }
 
@@ -103,6 +105,20 @@ pub const Silent = struct {
         s.mu.lockUncancelable(s.io);
         defer s.mu.unlock(s.io);
         return s.accepted.items.len;
+    }
+
+    pub fn waitAccepted(s: *Silent, timeout_ms: u32) error{Timeout}!void {
+        const deadline = Io.Clock.awake.now(s.io).toMilliseconds() + @as(i64, timeout_ms);
+        s.mu.lockUncancelable(s.io);
+        defer s.mu.unlock(s.io);
+        while (s.accepted.items.len == 0) {
+            const left = deadline - Io.Clock.awake.now(s.io).toMilliseconds();
+            if (left <= 0) return error.Timeout;
+            s.cond.waitTimeout(s.io, &s.mu, .{ .duration = .{ .raw = .fromMilliseconds(left), .clock = .awake } }) catch |e| switch (e) {
+                error.Timeout => return error.Timeout,
+                error.Canceled => return error.Timeout,
+            };
+        }
     }
 
     pub fn deinit(s: *Silent) void {
@@ -157,6 +173,7 @@ pub const Fake = struct {
     format_text: []const u8 = "fake-block\n$ ",
 
     mu: Io.Mutex = .init,
+    cond: Io.Condition = .init,
     server: ?Io.net.Server = null,
     pipe_server: if (builtin.os.tag == .windows) ?ws.pipe_win.PipeServer else void = if (builtin.os.tag == .windows) null else {},
     group: Io.Group = .init,
@@ -199,6 +216,62 @@ pub const Fake = struct {
     data_resumes: u32 = 0,
     /// Close statuses data clients sent, newest last, for tests (at most 64 kept).
     data_close_codes: std.ArrayList(u16) = .empty,
+    /// Optional gate set by `holdNext`: the next call to `hold_method` sets `hold_entered`,
+    /// broadcasts `cond`, and waits until `releaseHeld` (or `stopping`).
+    hold_method: ?[]const u8 = null,
+    hold_entered: bool = false,
+    hold_released: bool = false,
+    /// Name of the most recently received control method (stored in fixed buffer) and total call count.
+    last_method_buf: [96]u8 = undefined,
+    last_method_len: usize = 0,
+    method_calls: u32 = 0,
+
+    /// Wait until `pred(f, ctx)` becomes true (called under `f.mu`), or `error.Timeout`.
+    pub fn waitUntil(f: *Fake, ctx: anytype, comptime pred: fn (*const Fake, @TypeOf(ctx)) bool, timeout_ms: u32) error{Timeout}!void {
+        const deadline = Io.Clock.awake.now(f.io).toMilliseconds() + @as(i64, timeout_ms);
+        f.mu.lockUncancelable(f.io);
+        defer f.mu.unlock(f.io);
+        while (!pred(f, ctx)) {
+            const left = deadline - Io.Clock.awake.now(f.io).toMilliseconds();
+            if (left <= 0) return error.Timeout;
+            f.cond.waitTimeout(f.io, &f.mu, .{ .duration = .{ .raw = .fromMilliseconds(left), .clock = .awake } }) catch |e| switch (e) {
+                error.Timeout, error.Canceled => return error.Timeout,
+            };
+        }
+    }
+
+    /// Hold the next control call to `method` before it replies, until `releaseHeld` is called.
+    pub fn holdNext(f: *Fake, method: []const u8) void {
+        f.mu.lockUncancelable(f.io);
+        defer f.mu.unlock(f.io);
+        f.hold_method = method;
+        f.hold_entered = false;
+        f.hold_released = false;
+        f.cond.broadcast(f.io);
+    }
+
+    /// Wait until the held method set by `holdNext` has arrived at the fake.
+    pub fn waitHeld(f: *Fake, timeout_ms: u32) error{Timeout}!void {
+        return f.waitUntil({}, struct {
+            fn ok(self: *const Fake, _: void) bool {
+                return self.hold_entered;
+            }
+        }.ok, timeout_ms);
+    }
+
+    /// Release any call blocked by `holdNext`.
+    pub fn releaseHeld(f: *Fake) void {
+        f.mu.lockUncancelable(f.io);
+        defer f.mu.unlock(f.io);
+        f.hold_method = null;
+        f.hold_released = true;
+        f.cond.broadcast(f.io);
+    }
+
+    /// Return the last control method name seen under `f.mu`.
+    pub fn lastMethodLocked(f: *const Fake) []const u8 {
+        return f.last_method_buf[0..f.last_method_len];
+    }
 
     /// Listen on a fresh local endpoint (`/tmp/...sock` on POSIX, `\\.\pipe\...` on Windows) and
     /// start serving.
@@ -363,6 +436,8 @@ pub const Fake = struct {
     fn stopListening(f: *Fake) void {
         f.mu.lockUncancelable(f.io);
         f.stopping = true;
+        f.hold_released = true;
+        f.cond.broadcast(f.io);
         for (f.live_streams.items) |st| st.shutdown(f.io, .both) catch {};
         f.mu.unlock(f.io);
         if (comptime builtin.os.tag == .windows) {
@@ -822,6 +897,19 @@ pub const Fake = struct {
         f.mu.lockUncancelable(f.io);
         defer f.mu.unlock(f.io);
 
+        const mn = @min(method.len, f.last_method_buf.len);
+        @memcpy(f.last_method_buf[0..mn], method[0..mn]);
+        f.last_method_len = mn;
+        f.method_calls += 1;
+        f.cond.broadcast(f.io);
+
+        if (f.hold_method) |hm| if (std.mem.eql(u8, method, hm)) {
+            f.hold_method = null;
+            f.hold_entered = true;
+            f.cond.broadcast(f.io);
+            while (!f.hold_released and !f.stopping) f.cond.waitUncancelable(f.io, &f.mu);
+        };
+
         // Never answered: for tests of a call still waiting when the client closes.
         if (std.mem.eql(u8, method, "rweb.test.no_answer")) return;
         if (f.silent_method) |sm| if (std.mem.eql(u8, method, sm)) return;
@@ -1164,6 +1252,7 @@ pub const Fake = struct {
             std.mem.writeInt(u64, welcome[24..32], stream.nonce, .little);
             try c.writeFrame(.binary, &welcome);
             if (resumed) f.data_resumes += 1;
+            f.cond.broadcast(f.io);
             if (resumed and f.drop_resumes) return; // dropped without a close frame
         }
 
@@ -1234,6 +1323,7 @@ pub const Fake = struct {
             const code: u16 = if (m.data.len >= 2) std.mem.readInt(u16, m.data[0..2], .big) else 1005;
             f.mu.lockUncancelable(f.io);
             if (f.data_close_codes.items.len < 64) f.data_close_codes.append(f.gpa, code) catch {};
+            f.cond.broadcast(f.io);
             f.mu.unlock(f.io);
             closed.store(true, .release);
             return;

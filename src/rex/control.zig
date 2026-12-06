@@ -1146,8 +1146,7 @@ test "control: close shuts a reconnect still in its handshake" {
     f.deinit();
     const s = try fake.Silent.start(a, testing.io, path);
     defer s.deinit();
-    var tries: u32 = 0;
-    while (s.acceptedCount() == 0 and tries < 1000) : (tries += 1) try testing.io.sleep(.fromMilliseconds(5), .awake);
+    try s.waitAccepted(5000);
     try testing.expect(s.acceptedCount() > 0);
     try testing.io.sleep(.fromMilliseconds(50), .awake); // into the upgrade's read
     const t0 = Io.Clock.awake.now(testing.io).toMilliseconds();
@@ -1159,6 +1158,9 @@ test "control: a write that fails part-way drops the connection, and it reconnec
     const a = testing.allocator;
     const f = try fake.Fake.start(a, testing.io);
     defer f.deinit();
+    // Keep the fake from reading EOF after shutdown(.send) so the client's reader truly stays
+    // idle until the failed write tears the connection down.
+    f.stall_control_reads = true;
     const c = try Control.open(a, testing.io, .{ .socket_path = f.path });
     defer c.close();
     var first = (try c.nextEvent(1000)).?;
@@ -1171,6 +1173,11 @@ test "control: a write that fails part-way drops the connection, and it reconnec
         try c.conn.?.stream.shutdown(testing.io, .send);
     }
     try testing.expectError(error.ConnectionLost, c.call("session.list", null));
+    {
+        f.mu.lockUncancelable(testing.io);
+        defer f.mu.unlock(testing.io);
+        f.stall_control_reads = false;
+    }
     var reconnected = false;
     var tries: u32 = 0;
     while (!reconnected and tries < 50) : (tries += 1) {

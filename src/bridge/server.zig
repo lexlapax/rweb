@@ -2759,10 +2759,17 @@ test "server: a browser whose handler waits on Rex is not dropped as silent" {
     // Rex does not answer the call this message needs: it waits far past the silence limit, until
     // the call's own timeout.
     o.rig.f.mu.lockUncancelable(testing.io);
+    const before_calls = o.rig.f.method_calls;
     o.rig.f.silent_method = "com.superlogical.terminal.clipboard_read";
     o.rig.f.mu.unlock(testing.io);
     try sendJson(o.c, "{{\"t\":\"clip\"}}", .{});
-    try testing.io.sleep(.fromMilliseconds(1_500), .awake);
+    try o.rig.f.waitUntil(before_calls, struct {
+        fn ok(f: *const fake.Fake, prev: u32) bool {
+            return f.method_calls > prev and std.mem.eql(u8, f.lastMethodLocked(), "com.superlogical.terminal.clipboard_read");
+        }
+    }.ok, 3000);
+    // Wait past silent_limit_ms (600 ms) while the handler is blocked on Rex.
+    try testing.io.sleep(.fromMilliseconds(900), .awake);
     try testing.expectEqual(@as(u32, 1), o.rig.srv.active.load(.acquire));
     // The answer (nothing copied, as a call that timed out reads) arrives, and the connection goes on.
     try waitText(o.c, "\"t\":\"clip\"");

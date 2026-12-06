@@ -691,10 +691,9 @@ test "live: every typed call on a throwaway session, and what ownership does (ne
     const mirror = @import("mirror.zig");
     const m = try mirror.Mirror.initPending(a, testing.io);
     defer m.deinit();
-    const d = try @import("data.zig").Data.openTerminal(a, testing.io, ctl, sid, made.value.block_id, m.sink());
+    const d = try @import("data.zig").TerminalStream.openTerminal(a, testing.io, ctl, sid, made.value.block_id, m.sink());
     defer d.close();
-    var tries: u32 = 0;
-    while (m.getStatus() != .live and tries < 400) : (tries += 1) try testing.io.sleep(.fromMilliseconds(5), .awake);
+    _ = try m.waitSettled(2000);
     try testing.expectEqual(mirror.Status.live, m.getStatus());
     {
         m.mu.lockUncancelable(testing.io);
@@ -709,7 +708,7 @@ test "live: every typed call on a throwaway session, and what ownership does (ne
     try testing.expect(owned.value.owner != null);
 
     try api.resize(sid, made.value.block_id, 100, 30);
-    tries = 0;
+    var tries: u32 = 0;
     while (tries < 400) : (tries += 1) {
         try testing.io.sleep(.fromMilliseconds(10), .awake);
         if (m.size()) |sz| if (sz.cols == 100 and sz.rows == 30) break;

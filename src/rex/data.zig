@@ -338,6 +338,7 @@ const Capture = struct {
     gpa: Allocator,
     io: Io,
     mu: Io.Mutex = .init,
+    cond: Io.Condition = .init,
     bytes: std.ArrayList(u8) = .empty,
     end: ?End = null,
 
@@ -349,12 +350,14 @@ const Capture = struct {
         c.mu.lockUncancelable(c.io);
         defer c.mu.unlock(c.io);
         c.bytes.appendSlice(c.gpa, b) catch {};
+        c.cond.broadcast(c.io);
     }
     fn onEnded(ctx: *anyopaque, why: End) void {
         const c: *Capture = @ptrCast(@alignCast(ctx));
         c.mu.lockUncancelable(c.io);
         defer c.mu.unlock(c.io);
         c.end = why;
+        c.cond.broadcast(c.io);
     }
     fn sink(c: *Capture) Sink {
         return .{ .ctx = c, .bytes = onBytes, .ended = onEnded };
@@ -376,20 +379,29 @@ const Capture = struct {
     }
     /// Wait up to ~3 s for `needle`.
     fn waitFor(c: *Capture, needle: []const u8) !void {
-        var i: u32 = 0;
-        while (i < 600) : (i += 1) {
-            if (c.has(needle)) return;
-            try c.io.sleep(.fromMilliseconds(5), .awake);
+        const deadline = Io.Clock.awake.now(c.io).toMilliseconds() + 3000;
+        c.mu.lockUncancelable(c.io);
+        defer c.mu.unlock(c.io);
+        while (std.mem.indexOf(u8, c.bytes.items, needle) == null) {
+            const left = deadline - Io.Clock.awake.now(c.io).toMilliseconds();
+            if (left <= 0) return error.TimedOut;
+            c.cond.waitTimeout(c.io, &c.mu, .{ .duration = .{ .raw = .fromMilliseconds(left), .clock = .awake } }) catch |e| switch (e) {
+                error.Timeout, error.Canceled => return error.TimedOut,
+            };
         }
-        return error.TimedOut;
     }
     fn waitEnd(c: *Capture) !End {
-        var i: u32 = 0;
-        while (i < 600) : (i += 1) {
-            if (c.ended()) |e| return e;
-            try c.io.sleep(.fromMilliseconds(5), .awake);
+        const deadline = Io.Clock.awake.now(c.io).toMilliseconds() + 3000;
+        c.mu.lockUncancelable(c.io);
+        defer c.mu.unlock(c.io);
+        while (c.end == null) {
+            const left = deadline - Io.Clock.awake.now(c.io).toMilliseconds();
+            if (left <= 0) return error.TimedOut;
+            c.cond.waitTimeout(c.io, &c.mu, .{ .duration = .{ .raw = .fromMilliseconds(left), .clock = .awake } }) catch |e| switch (e) {
+                error.Timeout, error.Canceled => return error.TimedOut,
+            };
         }
-        return error.TimedOut;
+        return c.end.?;
     }
 };
 
@@ -636,8 +648,7 @@ test "data: close shuts a resume still in its handshake, and that is not an end"
     f.deinit();
     const silent = try fake.Silent.start(a, testing.io, path);
     defer silent.deinit();
-    var tries: u32 = 0;
-    while (silent.acceptedCount() == 0 and tries < 1000) : (tries += 1) try testing.io.sleep(.fromMilliseconds(5), .awake);
+    try silent.waitAccepted(5000);
     try testing.expect(silent.acceptedCount() > 0);
     try testing.io.sleep(.fromMilliseconds(50), .awake);
     const t0 = Io.Clock.awake.now(testing.io).toMilliseconds();
@@ -705,8 +716,11 @@ test "data: an idle stream dropped twice, further apart than the resume window, 
     d.resume_stable_ms = 100; // instead of 5 s, so the test is short; read only when a connection drops
     for (1..3) |n| {
         s.f.dropDataConnections();
-        var tries: u32 = 0;
-        while (s.f.dataResumes() < n and tries < 400) : (tries += 1) try testing.io.sleep(.fromMilliseconds(5), .awake);
+        try s.f.waitUntil(n, struct {
+            fn ok(f: *const fake.Fake, want: usize) bool {
+                return f.data_resumes >= want;
+            }
+        }.ok, 2000);
         try testing.expectEqual(@as(u32, @intCast(n)), s.f.dataResumes());
         // No output meanwhile: only the time the resumed connection stayed up ends the streak.
         try testing.io.sleep(.fromMilliseconds(600), .awake);
@@ -727,8 +741,11 @@ test "data: close sends a 1000 close frame that reaches the server" {
     try cap.waitFor("\"type\":\"resize\"");
     d.close();
     var codes: [8]u16 = undefined;
-    var tries: u32 = 0;
-    while (s.f.dataCloseCodes(&codes).len == 0 and tries < 400) : (tries += 1) try testing.io.sleep(.fromMilliseconds(5), .awake);
+    try s.f.waitUntil({}, struct {
+        fn ok(f: *const fake.Fake, _: void) bool {
+            return f.data_close_codes.items.len > 0;
+        }
+    }.ok, 2000);
     try testing.expectEqualSlices(u16, &.{1000}, s.f.dataCloseCodes(&codes));
     try testing.expectEqual(@as(?End, null), cap.ended()); // closing it ourselves is not an end
 }

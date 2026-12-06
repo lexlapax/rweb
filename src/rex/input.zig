@@ -393,6 +393,7 @@ const Recorder = struct {
     log: std.ArrayList(u8) = .empty,
     delay_ms: i64 = 15,
     fail_next: bool = false,
+    entered: Io.Event = .unset,
 
     fn deinit(r: *Recorder) void {
         r.log.deinit(r.gpa);
@@ -406,6 +407,7 @@ const Recorder = struct {
         const fail = r.fail_next;
         r.fail_next = false;
         r.mu.unlock(r.io);
+        r.entered.set(r.io);
         try r.io.sleep(.fromMilliseconds(r.delay_ms), .awake);
         r.mu.lockUncancelable(r.io);
         defer r.mu.unlock(r.io);
@@ -486,7 +488,7 @@ test "input: invalid UTF-8 and oversize backlogs are refused" {
     defer q.close();
     try testing.expectError(error.InvalidUtf8, q.writeText(&.{ 0xff, 0xfe }));
     try q.writeText("go"); // goes in flight and sits for 200 ms
-    try testing.io.sleep(.fromMilliseconds(30), .awake);
+    try rec.entered.waitTimeout(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } });
     const big = try a.alloc(u8, Input.max_queued_bytes);
     defer a.free(big);
     @memset(big, 'x');
@@ -599,7 +601,7 @@ test "input: keys and events count against the byte cap too" {
     const q = try Input.open(a, testing.io, rec.sender(), "s", "b");
     defer q.close();
     try q.writeText("go"); // in flight for a while
-    try testing.io.sleep(.fromMilliseconds(30), .awake);
+    try rec.entered.waitTimeout(testing.io, .{ .duration = .{ .raw = .fromMilliseconds(2000), .clock = .awake } });
     const key = try a.alloc(u8, 64 * 1024);
     defer a.free(key);
     @memset(key, 'k');

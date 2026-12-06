@@ -2946,16 +2946,16 @@ test "hub: a slow stream restart does not hold up other viewers" {
     const v = try hs.openViewer();
     defer hs.hub.removeViewer(v);
     (try waitFrame(v, isRedraw)).?.deinit(testing.allocator);
-    hs.f.mu.lockUncancelable(testing.io);
-    hs.f.hold_data_ms = 1500;
-    hs.f.mu.unlock(testing.io);
+    hs.f.holdNext("data.connect");
+    defer hs.f.releaseHeld();
     hs.f.endStreams(hs.block_id, 1013, "data reconnect required");
-    try testing.io.sleep(.fromMilliseconds(300), .awake); // the supervisor is now opening the new stream
+    try hs.f.waitHeld(3000); // the supervisor is now opening the new stream
     const t0 = std.Io.Clock.awake.now(testing.io).toMilliseconds();
     const other = try hs.hub.addViewer();
     hs.hub.handle(other, .{ .tree = {} });
     hs.hub.removeViewer(other);
     try testing.expect(std.Io.Clock.awake.now(testing.io).toMilliseconds() - t0 < 500);
+    hs.f.releaseHeld();
     (try waitFrame(v, isNotice)).?.deinit(testing.allocator);
 }
 
@@ -3730,6 +3730,7 @@ fn usSince(t0: i96) i64 {
 /// A listing Rex never answers, on viewer `a`; then how long viewer `b`'s fit takes meanwhile (µs).
 fn fitBehindSlowListing(hs: Harness, a: *Viewer, b: *Viewer) !i64 {
     hs.f.mu.lockUncancelable(testing.io);
+    const before_calls = hs.f.method_calls;
     hs.f.silent_method = "com.superlogical.terminal.list_dir";
     hs.f.mu.unlock(testing.io);
     defer {
@@ -3744,7 +3745,11 @@ fn fitBehindSlowListing(hs: Harness, a: *Viewer, b: *Viewer) !i64 {
     };
     var listing = try testing.io.concurrent(Lister.run, .{ hs.hub, a, hs.at() });
     defer listing.await(testing.io);
-    try testing.io.sleep(.fromMilliseconds(100), .awake); // the listing is waiting on Rex
+    try hs.f.waitUntil(before_calls, struct {
+        fn ok(f: *const fake.Fake, prev: u32) bool {
+            return f.method_calls > prev and std.mem.eql(u8, f.lastMethodLocked(), "com.superlogical.terminal.list_dir");
+        }
+    }.ok, 3000); // the listing is waiting on Rex
     const t0 = std.Io.Clock.awake.now(testing.io).nanoseconds;
     hs.hub.handle(b, .{ .fit = .{ .cols = 90, .rows = 30, .at = hs.at() } });
     return usSince(t0);

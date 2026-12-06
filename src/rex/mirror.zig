@@ -1298,8 +1298,7 @@ test "live: recovery across a real Rex server restart (needs REX_SOCKET, REX_RES
     defer m2.deinit();
     const d2 = try data.TerminalStream.openTerminal(a, testing.io, ctl, sid, bid, m2.sink());
     defer d2.close();
-    tries = 0;
-    while (m2.getStatus() != .live and tries < 600) : (tries += 1) try testing.io.sleep(.fromMilliseconds(10), .awake);
+    _ = try m2.waitSettled(6000);
     try testing.expectEqual(Status.live, m2.getStatus());
     {
         const text = try m2.plainText(a);

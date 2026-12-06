@@ -49,6 +49,8 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
 file transfer edge cases (part A), the Zig audit's leftovers (B), pane features (C). Work happens in the
 worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: Part A (A1–A6);
-Part B items B5, B6, B2, and B1 (Rex events parsed once via std-only `src/rex/event.zig` and
-`alert.fromValue`; arena capacity charged to event queue; tree event 11→5 allocs, alert 18→7 allocs in
-ReleaseSafe). Not pushed. **Next:** B3 (replace polling/racy test sleeps) and B4 (`tools/fuzz-long.sh`).
+all of Part B (B1–B6: event single-parse via `rex/event.zig` and `alert.fromValue`, `std.Deque` input queue,
+condition-based test synchronization + `Fake.waitUntil`/`holdNext`, `tools/fuzz-long.sh` with 18/18 targets
+passing 10k iters in ReleaseSafe, `error_tracing` closed, audit table/renames/`main` split/live Ghostty log
+filter check). Not pushed. **Next:** Part C (C1–C4: floating pane drawing, pane/tab moves, floating ops,
+opt-in focus following) and security review of the new browser messages.
