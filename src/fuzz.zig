@@ -261,7 +261,15 @@ test "fuzz browser protocol" {
             defer arena.deinit();
             _ = protocol.parse(arena.allocator(), buf[0..n]) catch {};
         }
-    }.run, .{});
+    }.run, .{ .corpus = &.{
+        seed("{\"t\":\"move_pane\",\"session\":\"s\",\"block\":\"b1\",\"anchor\":\"b2\",\"side\":\"right\"}"),
+        seed("{\"t\":\"swap_panes\",\"session\":\"s\",\"block\":\"b1\",\"other\":\"b2\"}"),
+        seed("{\"t\":\"move_tab\",\"session\":\"s\",\"window\":\"w1\",\"before\":\"w2\"}"),
+        seed("{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0.15,0.1,0.7,0.75]}"),
+        seed("{\"t\":\"layer\",\"session\":\"s\",\"block\":\"b1\",\"action\":\"raise\"}"),
+        seed("{\"t\":\"place_layer\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0.2,0.2,0.5,0.5]}"),
+        seed("{\"t\":\"float_new\",\"session\":\"s\",\"window\":\"w1\",\"bounds\":[0.1,0.1,0.6,0.6]}"),
+    } });
 }
 
 test "fuzz session view: any bytes are a view within the bounds, or BadShape" {

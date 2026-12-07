@@ -39,6 +39,21 @@
 //!                                 ask Rex for a pane's new size after a split or a border moved from the
 //!                                 page; without taking the block, so it applies only when no other
 //!                                 client owns it (`com.superlogical.terminal.resize`)
+//!   move_pane {session, block, anchor, side}
+//!                                 move `block` next to `anchor` (`left`|`right`|`top`|`bottom`),
+//!                                 same session only (`session.move_block`; also used to dock a floating pane)
+//!   swap_panes {session, block, other}
+//!                                 swap two panes within one session (`session.swap_blocks`)
+//!   move_tab {session, window, before?}
+//!                                 reorder a window before `before` (or to the end when omitted; `session.move_window`)
+//!   float {session, block, bounds?}
+//!                                 float a tiled pane into a new floating layer (`session.float_block`)
+//!   layer {session, block, action}
+//!                                 `raise`, `minimize` or `restore` the floating layer holding `block`
+//!   place_layer {session, block, bounds}
+//!                                 move or resize the floating layer holding `block` (`session.resize_layer`)
+//!   float_new {session, window?, bounds?}
+//!                                 start a new floating terminal layer (`session.new_layer`)
 //!   pane                          make this connection a pane socket, for good: it shows one terminal of
 //!                                 a split and takes only `open`, `close_view`, `redraw` and `ping`; no
 //!                                 tree or alerts are sent to it
@@ -104,6 +119,13 @@ pub const Msg = union(enum) {
     split: struct { session: []const u8, block: []const u8, below: bool = false },
     resize_split: struct { session: []const u8, before: []const u8, after: []const u8, vertical: bool, ratio: f64 },
     size_pane: struct { session: []const u8, block: []const u8, cols: u16, rows: u16 },
+    move_pane: struct { session: []const u8, block: []const u8, anchor: []const u8, side: MoveSide },
+    swap_panes: struct { session: []const u8, block: []const u8, other: []const u8 },
+    move_tab: struct { session: []const u8, window: []const u8, before: ?[]const u8 = null },
+    float: struct { session: []const u8, block: []const u8, bounds: ?Bounds = null },
+    layer: struct { session: []const u8, block: []const u8, action: LayerAction },
+    place_layer: struct { session: []const u8, block: []const u8, bounds: Bounds },
+    float_new: struct { session: []const u8, window: ?[]const u8 = null, bounds: ?Bounds = null },
     /// Make this connection a pane socket (see the list above).
     pane,
     ping,
@@ -113,6 +135,11 @@ pub const Msg = union(enum) {
 };
 
 pub const TermAction = enum { clear, reset };
+pub const MoveSide = enum { left, right, top, bottom };
+pub const LayerAction = enum { raise, minimize, restore };
+/// Fractional window bounds `[x, y, w, h]` within `[0, 1]`, at least `min_layer_span` per side.
+pub const Bounds = [4]f64;
+pub const min_layer_span: f64 = 0.05;
 
 pub const ParseError = error{ Malformed, TooLarge, UnknownType, BadField } || Allocator.Error;
 
@@ -192,6 +219,51 @@ pub fn parse(arena: Allocator, text: []const u8) ParseError!Msg {
             break :blk .{ .resize_split = .{ .session = try str(o, "session", max_id_bytes), .before = before, .after = after, .vertical = try optBool(o, "v"), .ratio = ratio } };
         },
         .size_pane => .{ .size_pane = .{ .session = try str(o, "session", max_id_bytes), .block = try str(o, "block", max_id_bytes), .cols = try dim(o, "cols"), .rows = try dim(o, "rows") } },
+        .move_pane => blk: {
+            const session = try nonEmptyStr(o, "session", max_id_bytes);
+            const block = try nonEmptyStr(o, "block", max_id_bytes);
+            const anchor = try nonEmptyStr(o, "anchor", max_id_bytes);
+            if (std.mem.eql(u8, block, anchor)) return error.BadField;
+            const side_s = try str(o, "side", 16);
+            const side = std.meta.stringToEnum(MoveSide, side_s) orelse return error.BadField;
+            break :blk .{ .move_pane = .{ .session = session, .block = block, .anchor = anchor, .side = side } };
+        },
+        .swap_panes => blk: {
+            const session = try nonEmptyStr(o, "session", max_id_bytes);
+            const block = try nonEmptyStr(o, "block", max_id_bytes);
+            const other = try nonEmptyStr(o, "other", max_id_bytes);
+            if (std.mem.eql(u8, block, other)) return error.BadField;
+            break :blk .{ .swap_panes = .{ .session = session, .block = block, .other = other } };
+        },
+        .move_tab => blk: {
+            const session = try nonEmptyStr(o, "session", max_id_bytes);
+            const window = try nonEmptyStr(o, "window", max_id_bytes);
+            const before = try optNonEmptyStr(o, "before", max_id_bytes);
+            if (before) |b| if (std.mem.eql(u8, window, b)) return error.BadField;
+            break :blk .{ .move_tab = .{ .session = session, .window = window, .before = before } };
+        },
+        .float => .{ .float = .{
+            .session = try nonEmptyStr(o, "session", max_id_bytes),
+            .block = try nonEmptyStr(o, "block", max_id_bytes),
+            .bounds = try optBounds(o, "bounds"),
+        } },
+        .layer => blk: {
+            const session = try nonEmptyStr(o, "session", max_id_bytes);
+            const block = try nonEmptyStr(o, "block", max_id_bytes);
+            const act_s = try str(o, "action", 16);
+            const action = std.meta.stringToEnum(LayerAction, act_s) orelse return error.BadField;
+            break :blk .{ .layer = .{ .session = session, .block = block, .action = action } };
+        },
+        .place_layer => .{ .place_layer = .{
+            .session = try nonEmptyStr(o, "session", max_id_bytes),
+            .block = try nonEmptyStr(o, "block", max_id_bytes),
+            .bounds = (try optBounds(o, "bounds")) orelse return error.BadField,
+        } },
+        .float_new => .{ .float_new = .{
+            .session = try nonEmptyStr(o, "session", max_id_bytes),
+            .window = try optNonEmptyStr(o, "window", max_id_bytes),
+            .bounds = try optBounds(o, "bounds"),
+        } },
     };
 }
 
@@ -217,6 +289,41 @@ fn str(o: std.json.ObjectMap, name: []const u8, max: usize) ParseError![]const u
     if (v != .string) return error.BadField;
     if (v.string.len > max) return error.TooLarge;
     return v.string;
+}
+
+fn nonEmptyStr(o: std.json.ObjectMap, name: []const u8, max: usize) ParseError![]const u8 {
+    const s = try str(o, name, max);
+    if (s.len == 0) return error.BadField;
+    return s;
+}
+
+fn optNonEmptyStr(o: std.json.ObjectMap, name: []const u8, max: usize) ParseError!?[]const u8 {
+    const v = o.get(name) orelse return null;
+    if (v == .null) return null;
+    if (v != .string) return error.BadField;
+    if (v.string.len == 0) return error.BadField;
+    if (v.string.len > max) return error.TooLarge;
+    return v.string;
+}
+
+fn optBounds(o: std.json.ObjectMap, name: []const u8) ParseError!?Bounds {
+    const v = o.get(name) orelse return null;
+    if (v == .null) return null;
+    if (v != .array or v.array.items.len != 4) return error.BadField;
+    var b: Bounds = undefined;
+    for (v.array.items, &b) |item, *out| {
+        out.* = switch (item) {
+            .float => |f| f,
+            .integer => |i| @floatFromInt(i),
+            else => return error.BadField,
+        };
+        if (!std.math.isFinite(out.*)) return error.BadField;
+    }
+    if (b[0] < 0 or b[1] < 0 or b[2] < min_layer_span or b[3] < min_layer_span) return error.BadField;
+    if (b[0] + b[2] > 1.0 + 1e-9 or b[1] + b[3] > 1.0 + 1e-9) return error.BadField;
+    b[2] = @min(b[2], 1.0 - b[0]);
+    b[3] = @min(b[3], 1.0 - b[1]);
+    return b;
 }
 
 /// A label: no control characters, at most 128 bytes (Rex's own rule).
@@ -339,7 +446,7 @@ fn parseT(text: []const u8) ParseError!Msg {
     const m = try parse(arena.allocator(), text);
     // Copy out nothing: only check tags and simple values in the tests below.
     return switch (m) {
-        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane => .tree, // marker: parsed
+        .in, .paste, .key, .ls, .dl, .ul, .open, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane, .move_pane, .swap_panes, .move_tab, .float, .layer, .place_layer, .float_new => .tree, // marker: parsed
         else => m,
     };
 }
@@ -540,6 +647,13 @@ const one_of_each = [_][]const u8{
     "{\"t\":\"split\",\"session\":\"s\",\"block\":\"b\",\"below\":true}",
     "{\"t\":\"resize_split\",\"session\":\"s\",\"before\":\"a\",\"after\":\"b\",\"v\":false,\"ratio\":0.6}",
     "{\"t\":\"size_pane\",\"session\":\"s\",\"block\":\"b\",\"cols\":80,\"rows\":24}",
+    "{\"t\":\"move_pane\",\"session\":\"s\",\"block\":\"b1\",\"anchor\":\"b2\",\"side\":\"right\"}",
+    "{\"t\":\"swap_panes\",\"session\":\"s\",\"block\":\"b1\",\"other\":\"b2\"}",
+    "{\"t\":\"move_tab\",\"session\":\"s\",\"window\":\"w1\",\"before\":\"w2\"}",
+    "{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0.1,0.1,0.5,0.5]}",
+    "{\"t\":\"layer\",\"session\":\"s\",\"block\":\"b1\",\"action\":\"raise\"}",
+    "{\"t\":\"place_layer\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0.2,0.2,0.5,0.5]}",
+    "{\"t\":\"float_new\",\"session\":\"s\",\"window\":\"w1\",\"bounds\":[0.15,0.1,0.7,0.75]}",
     "{\"t\":\"pane\"}",
     "{\"t\":\"ping\"}",
     "{\"t\":\"dbg\",\"what\":\"anything\"}",
@@ -611,4 +725,44 @@ fn cleanAndFree(a: Allocator, text: []const u8) !void {
 
 test "cleanPaste fails cleanly at every allocation" {
     try testing.checkAllAllocationFailures(testing.allocator, cleanAndFree, .{"a\x1bb\xc2\x9bc it\u{2019}s \u{1f600}\n"});
+}
+
+test "pane move and floating layer messages validate fields and bounds" {
+    var arena = std.heap.ArenaAllocator.init(testing.allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+
+    const mp = try parse(a, "{\"t\":\"move_pane\",\"session\":\"s\",\"block\":\"b1\",\"anchor\":\"b2\",\"side\":\"top\"}");
+    try testing.expectEqual(MoveSide.top, mp.move_pane.side);
+    const mt = try parse(a, "{\"t\":\"move_tab\",\"session\":\"s\",\"window\":\"w1\"}");
+    try testing.expect(mt.move_tab.before == null);
+    const fl = try parse(a, "{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\"}");
+    try testing.expect(fl.float.bounds == null);
+    const la = try parse(a, "{\"t\":\"layer\",\"session\":\"s\",\"block\":\"b1\",\"action\":\"minimize\"}");
+    try testing.expectEqual(LayerAction.minimize, la.layer.action);
+    const pl = try parse(a, "{\"t\":\"place_layer\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0.1,0.2,0.5,0.6]}");
+    try testing.expectEqual(Bounds{ 0.1, 0.2, 0.5, 0.6 }, pl.place_layer.bounds);
+    const fnw = try parse(a, "{\"t\":\"float_new\",\"session\":\"s\"}");
+    try testing.expect(fnw.float_new.window == null and fnw.float_new.bounds == null);
+
+    // No close_layer message exists.
+    try testing.expectError(error.UnknownType, parse(a, "{\"t\":\"close_layer\",\"session\":\"s\",\"block\":\"b1\"}"));
+
+    const bad = [_][]const u8{
+        "{\"t\":\"move_pane\",\"session\":\"s\",\"block\":\"b1\",\"anchor\":\"b1\",\"side\":\"left\"}", // same block
+        "{\"t\":\"move_pane\",\"session\":\"s\",\"block\":\"b1\",\"anchor\":\"b2\",\"side\":\"center\"}", // bad side
+        "{\"t\":\"move_pane\",\"session\":\"\",\"block\":\"b1\",\"anchor\":\"b2\",\"side\":\"left\"}", // empty id
+        "{\"t\":\"swap_panes\",\"session\":\"s\",\"block\":\"b1\",\"other\":\"b1\"}", // same block
+        "{\"t\":\"move_tab\",\"session\":\"s\",\"window\":\"w1\",\"before\":\"w1\"}", // same window
+        "{\"t\":\"move_tab\",\"session\":\"s\",\"window\":\"w1\",\"before\":\"\"}", // empty before
+        "{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0,0,0.01,0.5]}", // too narrow
+        "{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[-0.1,0,0.5,0.5]}", // negative x
+        "{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0.6,0,0.5,0.5]}", // x + w > 1
+        "{\"t\":\"float\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0,0,0.5]}", // short array
+        "{\"t\":\"layer\",\"session\":\"s\",\"block\":\"b1\",\"action\":\"close\"}", // bad action
+        "{\"t\":\"place_layer\",\"session\":\"s\",\"block\":\"b1\"}", // missing bounds
+        "{\"t\":\"place_layer\",\"session\":\"s\",\"block\":\"b1\",\"bounds\":[0,0.7,0.5,0.5]}", // y + h > 1
+        "{\"t\":\"float_new\",\"session\":\"s\",\"window\":\"\"}", // empty window
+    };
+    for (bad) |b| try testing.expectError(error.BadField, parse(a, b));
 }

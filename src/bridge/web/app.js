@@ -37,6 +37,9 @@ const state = {
   alertLastFire: new Map(),               // alertKey(session, block) -> {kind, at} for client cooldown
   alertSound: LS.get('alertSound', true) !== false,
   alertNotify: LS.get('alertNotify', false) === true,
+  followFocus: LS.get('followFocus', false) === true,
+  lastKeyAt: 0,                           // C4: timestamp of last outgoing key/text/paste
+  ownFocus: null,                         // C4: {session, block, at} of our own focus_block/focus_window
   themeMode: K.normalizeThemeMode(LS.get('themeMode', 'rex')),
   rexTheme: null,                         // latest live `theme` frame from Rex
 };
@@ -205,7 +208,7 @@ term.onData(d => {
   if (d === '\r') softReset();                       // a new line starts: forget what was typed
   const r = K.applyLatched(activeMods(), d);
   if (r.used) { markHeldChordsUsed(); clearLatched(); }
-  if (!PASSIVE_INPUT_RE.test(r.text)) clearAlert(state.current.session, state.current.block);
+  if (!PASSIVE_INPUT_RE.test(r.text)) { state.lastKeyAt = Date.now(); clearAlert(state.current.session, state.current.block); }
   send({t: 'in', d: r.text});
 });
 term.onBinary(d => { d = K.stripReplies(d); if (d && canType()) send({t: 'in', d}); });
@@ -243,6 +246,7 @@ function sendPaste(text, held) {
     multi.pending = {d, view};
     multi.timer = setTimeout(forgetPaste, 15000);
   }
+  state.lastKeyAt = Date.now();
   clearAlert(view.session, view.block);
   send({t: 'paste', d, session: view.session, block: view.block});
 }
@@ -305,6 +309,7 @@ function softSync(pasted) {
   // A soft keyboard cannot type ESC or C1 controls; any in the box came from somewhere else.
   let ins = K.cleanPaste(e.inserts);
   if (!e.deletes) { const r = K.applyLatched(activeMods(), ins); if (r.used) { markHeldChordsUsed(); clearLatched(); } ins = r.text; }
+  state.lastKeyAt = Date.now();
   send({t: 'in', d: '\x7f'.repeat(e.deletes) + ins});
   if (!soft.composing && Array.from(now).length > 100) softReset();   // keep the text box short
 }
@@ -337,15 +342,18 @@ term.attachCustomKeyEventHandler(e => {
   if (state.soft && (e.key === 'Enter' || e.key === 'Backspace')) return true;
   if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'v') return true;      // paste
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && term.hasSelection()) return true; // copy
-  // Ctrl+Alt+arrow moves the focus to the pane that way in a live split (keys.js `paneToward`).
-  if (split.live && e.ctrlKey && e.altKey && !e.shiftKey && !e.metaKey && /^Arrow/.test(e.key)) {
-    if (e.type === 'keydown') splitMove(e.key.slice(5).toLowerCase());
+  // Ctrl+Alt+arrow moves focus; Ctrl+Alt+Shift+arrow swaps with the pane that way (0.6.0 C2).
+  if (split.live && e.ctrlKey && e.altKey && !e.metaKey && /^Arrow/.test(e.key)) {
+    if (e.type === 'keydown') {
+      const dir = e.key.slice(5).toLowerCase();
+      if (e.shiftKey) splitSwap(dir); else splitMove(dir);
+    }
     e.preventDefault(); return false;
   }
   if (!canType()) { if (e.type === 'keydown' && state.current && !link.healthy) notice(whyNot()); return false; }
   const mods = {shift: e.shiftKey, ctrl: e.ctrlKey, alt: e.altKey, super: e.metaKey};
   const text = (e.key.length === 1 && !e.ctrlKey && !e.metaKey) ? e.key : '';
-  if (e.type === 'keydown') clearAlert(state.current.session, state.current.block);
+  if (e.type === 'keydown') { state.lastKeyAt = Date.now(); clearAlert(state.current.session, state.current.block); }
   send({t: 'key', key: K.keyObject(K.snake(e.code), mods, e.type === 'keyup' ? 'release' : (e.repeat ? 'repeat' : 'press'), text)});
   e.preventDefault();
   return false;
@@ -769,6 +777,7 @@ function handleMessage(m) {
     case 'mode': state.tokenMode = K.tokenModeFrom(state.tokenMode, m); setDebug(K.debugOn(dbgAsked, m)); state.canDownload = !!m.download; state.canUpload = !!m.upload; state.observe = m.observe; state.locked = m.locked; state.rexUp = m.rex_up; state.update = K.updateVersion(m); state.version = K.pageVersion(m); renderUpdate(); updateControls(); renderStatus(); renderSplit(); break;
     case 'rex': state.rexUp = m.up; if (!m.up) clearAllAlerts(); renderStatus(); if (m.up) retryOpenNow(); break;
     case 'tree': {
+      const prevTree = state.tree;
       state.tree = m.sessions; pruneAlerts(); renderAll(); maybeRestore();
       // Thumbnails and pane sizes of terminals that are gone are dropped, so neither grows without bound.
       for (const k of [...peeks.keys()]) { let sb = null; try { sb = JSON.parse(k); } catch {} if (!Array.isArray(sb) || !knownInTree(sb[0], sb[1])) peeks.delete(k); }
@@ -788,6 +797,8 @@ function handleMessage(m) {
             openBlock(s.id, fresh);
           }
         }
+      } else {
+        followRexFocus(prevTree);
       }
       break;
     }
@@ -991,10 +1002,12 @@ function renderCrumb() {
         t.title = a.body;
       }
       t.append(document.createTextNode(b.label));
+      t.dataset.win = b.window || '';
+      t.dataset.block = b.id;
       if (prevWin !== null && b.window !== prevWin) t.classList.add('newwin');   // a different Rex window starts here
       prevWin = b.window;
       if (b.id === state.current.block) t.setAttribute('aria-current', 'true');
-      t.onclick = () => openBlock(info.s.id, b.id);
+      t.onclick = () => { if (suppressTabClick) return; openBlock(info.s.id, b.id); };
       tabs.append(t);
     });
     $('tab-add').disabled = state.observe;
@@ -1134,14 +1147,54 @@ function currentTab() {
   const tabs = K.phoneTabs(info.s);
   return {info, tabs, tab: K.tabOf(tabs, info.b.id)};
 }
+function currentPaneInWindow(s, bid) {
+  const w = K.windowOf(s, bid);
+  if (!w) return {w: null, p: null};
+  return {w, p: (w.panes || []).find(x => x.b === bid) || null};
+}
+function raiseIfFloating(sid, bid) {
+  if (state.observe) return;
+  const s = state.tree.find(x => x.id === sid);
+  const {w, p} = s ? currentPaneInWindow(s, bid) : {w: null, p: null};
+  if (!w || !p || !p.f || p.m) return;
+  const vis = K.floatingLayers(w).visible;
+  const top = vis.length ? vis[vis.length - 1] : null;
+  if (!top || top.i !== p.y) send({t: 'layer', session: sid, block: bid, action: 'raise'});
+}
 function pickPane(sid, bid) {
+  raiseIfFloating(sid, bid);
   if (state.current && state.current.session === sid && state.current.block === bid) return;
   openBlock(sid, bid);
-  if (!state.observe) send({t: 'focus_block', session: sid, block: bid});
+  if (!state.observe) {
+    state.ownFocus = {session: sid, block: bid, at: Date.now()};
+    send({t: 'focus_block', session: sid, block: bid});
+  }
 }
 function pickTab(sid, tab) {
   openBlock(sid, tab.open);
-  if (!state.observe && String(tab.id).startsWith('window:')) send({t: 'focus_window', session: sid, window: tab.id});
+  if (!state.observe && String(tab.id).startsWith('window:')) {
+    state.ownFocus = {session: sid, block: tab.open, at: Date.now()};
+    send({t: 'focus_window', session: sid, window: tab.id});
+  }
+}
+function followRexFocus(prevTree) {
+  const d = K.followFocusDecision({
+    enabled: state.followFocus,
+    prevTree,
+    nextTree: state.tree,
+    current: state.current,
+    ownFocus: state.ownFocus,
+    lastKeyMs: state.lastKeyAt,
+    nowMs: Date.now(),
+  });
+  if (d.clearOwn) state.ownFocus = null;
+  if (d.act === 'switch') {
+    openBlock(d.session, d.block);
+  } else if (d.act === 'notice') {
+    const s = state.tree.find(x => x.id === d.session);
+    const name = s ? (blockLabel(s, d.block) || 'another pane') : 'another pane';
+    notice(`Rex focused "${name}" (staying here while you type)`);
+  }
 }
 function blockLabel(s, id) { const b = s.blocks.find(x => x.id === id); return b ? b.label : ''; }
 function renderPhoneChrome() {
@@ -1283,16 +1336,67 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('switch
 
 // The phone's ⋯ menu, grouped as Rex for iOS groups it: the pane, the tab, the terminal's text and
 // files, settings, the session.
+function dockPane(s, w, bid) {
+  if (!s || !w || state.observe) return;
+  const anchor = K.splitPanes(w).tiled[0];
+  if (!anchor || anchor.b === bid) return;
+  notePaneChange(s, w);
+  send({t: 'move_pane', session: s.id, block: bid, anchor: anchor.b, side: 'right'});
+}
+function newFloatingPane(s, w) {
+  if (!s || state.observe) return;
+  state.pendingNew = {session: s.id, count: s.blocks.length, viewGen: state.viewGen, at: Date.now()};
+  send({t: 'float_new', session: s.id, ...(w ? {window: w.id} : {})});
+}
+function buildMovePaneMenu(pop, s, b) {
+  const w = K.windowOf(s, b.id);
+  const others = s.blocks.filter(x => x.id !== b.id);
+  if (!others.length) { pop.append(el('div', 'dim', 'No other panes in this session.')); return; }
+  for (const o of others) {
+    item(pop, `Swap with ${o.label}`, () => {
+      closePop(); notePaneChange(s, w);
+      send({t: 'swap_panes', session: s.id, block: b.id, other: o.id});
+    }).disabled = state.observe;
+    item(pop, `Move right of ${o.label}`, () => {
+      closePop(); notePaneChange(s, w);
+      send({t: 'move_pane', session: s.id, block: b.id, anchor: o.id, side: 'right'});
+    }).disabled = state.observe;
+    item(pop, `Move below ${o.label}`, () => {
+      closePop(); notePaneChange(s, w);
+      send({t: 'move_pane', session: s.id, block: b.id, anchor: o.id, side: 'bottom'});
+    }).disabled = state.observe;
+  }
+}
 function phoneMore(pop) {
   const ct = currentTab(), info = ct && ct.info;
   const rule = () => pop.append(el('div', 'pop-rule'));
   if (info) {
     const {s, b} = info;
+    const {w, p} = currentPaneInWindow(s, b.id);
+    const fl = w ? K.floatingLayers(w) : {visible: [], minimized: []};
     item(pop, 'Close pane…', async () => { closePop(); if (await confirmAction({title: 'Close this pane?', message: `The program running in "${b.label}" will end.`, ok: 'Close pane'})) send({t: 'close_block', session: s.id, block: b.id}); }).disabled = state.observe;
     item(pop, 'Rename pane…', async () => { closePop(); const l = await ask({title: 'Rename pane', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;
+    if (s.blocks.length > 1) item(pop, 'Move pane…', () => { closePop(); openPop($('more'), p2 => buildMovePaneMenu(p2, s, b), 'Move pane'); }).disabled = state.observe;
+    if (p && p.f) {
+      if (w && K.splitPanes(w).tiled.length > 0) item(pop, 'Dock pane', () => { closePop(); dockPane(s, w, b.id); }).disabled = state.observe;
+      item(pop, p.m ? 'Restore floating pane' : 'Minimize floating pane', () => {
+        closePop(); send({t: 'layer', session: s.id, block: b.id, action: p.m ? 'restore' : 'minimize'});
+      }).disabled = state.observe;
+    } else if (p) {
+      item(pop, 'Float pane', () => { closePop(); send({t: 'float', session: s.id, block: b.id}); }).disabled = state.observe;
+    }
+    for (const ml of fl.minimized) {
+      const first = ml.panes.find(x => x.t !== false) || ml.panes[0];
+      if (!first || first.b === b.id) continue;
+      const name = first.l || blockLabel(s, first.b) || 'floating pane';
+      item(pop, `Restore ${name}`, () => {
+        closePop(); send({t: 'layer', session: s.id, block: first.b, action: 'restore'}); openBlock(s.id, first.b);
+      }).disabled = state.observe;
+    }
     rule();
     item(pop, 'Split right', () => { closePop(); splitPane(false); }).disabled = state.observe;
     item(pop, 'Split below', () => { closePop(); splitPane(true); }).disabled = state.observe;
+    item(pop, 'New floating pane', () => { closePop(); newFloatingPane(s, w); }).disabled = state.observe;
     item(pop, 'New tab', () => { closePop(); newTab(); }).disabled = state.observe;
     rule();
   }
@@ -1402,6 +1506,16 @@ function splitMove(dir) {
   const to = K.paneToward(tiled.filter(p => p.t !== false), state.current.block, dir);
   if (to) pickPane(sw.info.s.id, to);
 }
+function splitSwap(dir) {
+  if (state.observe) return;
+  const sw = splitWindow(); if (!sw || !sw.w) return;
+  const {tiled} = K.splitPanes(sw.w);
+  const to = K.paneToward(tiled.filter(p => p.t !== false), state.current.block, dir);
+  if (!to) return;
+  notePaneChange(sw.info.s, sw.w);
+  send({t: 'swap_panes', session: sw.info.s.id, block: state.current.block, other: to});
+}
+let suppressHdrClick = false, suppressTabClick = false;
 function renderSplit() {
   const stage = $('stage');
   const sw = (views.now && !isPhone()) ? splitWindow() : null;
@@ -1432,17 +1546,29 @@ function renderSplit() {
   if (live) {
     const W = stage.clientWidth, H = stage.clientHeight, sid = sw.info.s.id, cur = sw.info.b.id;
     const {tiled} = sp;
-    const drawPane = (p, z) => {
+    const drawPane = (p, z, layer) => {
       const box = K.paneBox(p.r, W, H);
       keep.add(p.b);
       const hdr = splitPart(stage, 'phdr', p.b, () => {
-        const h = el('div', 'phdr'); h.append(el('span', 'plabel'), el('button', 'pbig', '⤢'));
-        h.lastChild.setAttribute('aria-label', 'Enlarge this pane'); h.lastChild.title = 'Enlarge (double-click a header)';
+        const h = el('div', 'phdr');
+        const minb = el('button', 'pbtn pmin', '—');
+        minb.type = 'button'; minb.setAttribute('aria-label', 'Minimize floating pane'); minb.title = 'Minimize';
+        const dockb = el('button', 'pbtn pdock', '⬓');
+        dockb.type = 'button'; dockb.setAttribute('aria-label', 'Dock pane into tiled layout'); dockb.title = 'Dock';
+        const big = el('button', 'pbig', '⤢');
+        big.type = 'button'; big.setAttribute('aria-label', 'Enlarge this pane'); big.title = 'Enlarge (double-click a header)';
+        h.append(el('span', 'plabel'), minb, dockb, big);
         return h;
       });
+      hdr._pane = p; hdr._sid = sid; hdr._layer = layer || null; hdr._box = box;
       hdr.querySelector('.plabel').textContent = p.l || blockLabel(sw.info.s, p.b) || 'pane';
+      const minb = hdr.querySelector('.pmin'), dockb = hdr.querySelector('.pdock');
+      minb.hidden = !p.f || state.observe;
+      minb.onclick = e => { e.stopPropagation(); send({t: 'layer', session: sid, block: p.b, action: 'minimize'}); };
+      dockb.hidden = !p.f || state.observe || tiled.length === 0;
+      dockb.onclick = e => { e.stopPropagation(); dockPane(sw.info.s, w, p.b); };
       hdr.querySelector('.pbig').onclick = e => { e.stopPropagation(); splitEnlarge(p.b); };
-      hdr.onclick = () => { if (p.t !== false) pickPane(sid, p.b); };
+      hdr.onclick = () => { if (suppressHdrClick) return; if (p.t !== false) pickPane(sid, p.b); };
       hdr.ondblclick = () => { if (p.t !== false) splitEnlarge(p.b); };
       hdr.classList.toggle('focused', p.b === cur);
       hdr.classList.toggle('floating', !!p.f);
@@ -1457,7 +1583,7 @@ function renderSplit() {
         v.body = box.body; place(v.host, box.body, z); fitPaneView(v);
       }
     };
-    for (const p of tiled) drawPane(p, 1);
+    for (const p of tiled) drawPane(p, 1, null);
     for (const layer of fl.visible) {
       const lx = Math.round(layer.b[0] * W), ly = Math.round(layer.b[1] * H);
       const lw = Math.round((layer.b[0] + layer.b[2]) * W) - lx, lh = Math.round((layer.b[1] + layer.b[3]) * H) - ly;
@@ -1466,7 +1592,15 @@ function renderSplit() {
       const frame = splitPart(stage, 'flayer', fkey, () => el('div', 'flayer'));
       frame.classList.toggle('focused', layer.panes.some(p => p.b === cur));
       place(frame, {x: lx, y: ly, w: Math.max(0, lw), h: Math.max(0, lh)}, layer.z);
-      for (const p of layer.panes) drawPane(p, layer.z + 1);
+      for (const p of layer.panes) drawPane(p, layer.z + 1, layer);
+      if (!state.observe && layer.panes.length) {
+        const rkey = 'fresize:' + layer.i;
+        keep.add(rkey);
+        const rz = splitPart(stage, 'fresize', rkey, () => el('div', 'fresize'));
+        rz.title = 'Drag to resize floating pane';
+        rz._layer = layer; rz._sid = sid; rz._frame = frame;
+        if (!rz.dataset.dragging) place(rz, {x: lx + Math.max(0, lw) - 14, y: ly + Math.max(0, lh) - 14, w: 14, h: 14}, layer.z + 3);
+      }
     }
     // The tiled layer's borders, to drag (S6). Not in observe mode.
     if (!state.observe) for (const spItem of w.splits || []) {
@@ -1495,12 +1629,16 @@ function renderSplit() {
       const names = layer.panes.map(p => p.l || blockLabel(sw.info.s, p.b) || 'pane').join(' · ');
       const chip = el('button', 'fchip', names);
       chip.type = 'button';
-      chip.title = `Minimized floating pane: ${names}`;
-      chip.onclick = () => { if (first && first.t !== false) pickPane(sw.info.s.id, first.b); };
+      chip.title = `Restore floating pane: ${names}`;
+      chip.onclick = () => {
+        if (!first) return;
+        if (!state.observe) send({t: 'layer', session: sw.info.s.id, block: first.b, action: 'restore'});
+        if (first.t !== false) openBlock(sw.info.s.id, first.b);
+      };
       bar.append(chip);
     }
   }
-  for (const n of [...stage.querySelectorAll('.phdr, .pholder, .pborder, .flayer, .fchips')]) if (!keep.has(n.dataset.b)) n.remove();
+  for (const n of [...stage.querySelectorAll('.phdr, .pholder, .pborder, .flayer, .fresize, .fchips, .dropzone')]) if (!keep.has(n.dataset.b)) n.remove();
   for (const [bid, v] of split.views) if (!keep.has(bid) || bid === (sw && sw.info.b.id) || (sw && v.sid !== sw.info.s.id)) closePaneView(v);
 }
 function splitPart(stage, cls, bid, make) {
@@ -1614,6 +1752,156 @@ $('stage').addEventListener('pointerdown', e => {
     } else place(bd, K.borderBox(sp, W, H), 5);
   };
   bd.addEventListener('pointermove', move); bd.addEventListener('pointerup', end); bd.addEventListener('pointercancel', end);
+});
+
+// C3: dragging a floating layer's corner handle resizes the layer (`place_layer`).
+$('stage').addEventListener('pointerdown', e => {
+  const rz = e.target.closest && e.target.closest('.fresize'); if (!rz || state.observe) return;
+  e.preventDefault();
+  const layer = rz._layer, frame = rz._frame, sid = rz._sid;
+  const stage = $('stage'), W = stage.clientWidth, H = stage.clientHeight, id = e.pointerId;
+  if (!(W > 0 && H > 0) || !layer || !layer.panes.length) return;
+  try { rz.setPointerCapture(id); } catch {}
+  rz.dataset.dragging = '1';
+  const x0 = e.clientX, y0 = e.clientY;
+  let bounds = layer.b;
+  const move = ev => {
+    if (ev.pointerId !== id) return;
+    bounds = K.resizeLayerBounds(layer.b, (ev.clientX - x0) / W, (ev.clientY - y0) / H);
+    const lx = Math.round(bounds[0] * W), ly = Math.round(bounds[1] * H);
+    const lw = Math.round(bounds[2] * W), lh = Math.round(bounds[3] * H);
+    place(frame, {x: lx, y: ly, w: lw, h: lh}, layer.z);
+    place(rz, {x: lx + lw - 14, y: ly + lh - 14, w: 14, h: 14}, layer.z + 3);
+  };
+  const end = ev => {
+    if (ev.pointerId !== id) return;
+    rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', end); rz.removeEventListener('pointercancel', end);
+    delete rz.dataset.dragging;
+    if (ev.type === 'pointerup' && bounds.some((v, i) => Math.abs(v - layer.b[i]) >= 0.005)) {
+      send({t: 'place_layer', session: sid, block: layer.panes[0].b, bounds});
+    } else renderSplit();
+  };
+  rz.addEventListener('pointermove', move); rz.addEventListener('pointerup', end); rz.addEventListener('pointercancel', end);
+});
+
+// C2 & C3: dragging a pane header. Floating headers move the floating layer (`place_layer`);
+// tiled headers move or swap panes (`move_pane` / `swap_panes`) when dropped on another pane or tab.
+$('stage').addEventListener('pointerdown', e => {
+  if (e.button && e.button !== 0) return;
+  if (e.target.closest && e.target.closest('.phdr button')) return;
+  const hdr = e.target.closest && e.target.closest('.phdr'); if (!hdr || state.observe || !hdr._pane) return;
+  const p = hdr._pane, sid = hdr._sid, layer = hdr._layer;
+  const stage = $('stage'), rect = stage.getBoundingClientRect();
+  const W = stage.clientWidth, H = stage.clientHeight, id = e.pointerId;
+  if (!(W > 0 && H > 0)) return;
+  const x0 = e.clientX, y0 = e.clientY;
+  let started = false, dropEl = null, hitPane = null, hitTab = null, nextBounds = layer ? layer.b : null;
+  const clearTabMarks = () => { for (const b of $('tabs').querySelectorAll('button.drop-onto')) b.classList.remove('drop-onto'); };
+  const move = ev => {
+    if (ev.pointerId !== id) return;
+    const dx = ev.clientX - x0, dy = ev.clientY - y0;
+    if (!started) {
+      if (Math.hypot(dx, dy) < 8) return;
+      started = true;
+      try { hdr.setPointerCapture(id); } catch {}
+      hdr.classList.add('dragging');
+      if (layer) raiseIfFloating(sid, p.b);
+    }
+    if (layer) {
+      nextBounds = K.moveLayerBounds(layer.b, dx / W, dy / H);
+      const frame = [...stage.getElementsByClassName('flayer')].find(n => n.dataset.b === 'flayer:' + layer.i);
+      if (frame) place(frame, {x: Math.round(nextBounds[0] * W), y: Math.round(nextBounds[1] * H), w: Math.round(nextBounds[2] * W), h: Math.round(nextBounds[3] * H)}, layer.z);
+      return;
+    }
+    clearTabMarks();
+    hitPane = null; hitTab = null;
+    const sw = splitWindow();
+    const px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+    if (sw && sw.w && px >= 0 && px <= W && py >= 0 && py <= H) {
+      for (const cand of K.splitPanes(sw.w).tiled) {
+        if (cand.b === p.b) continue;
+        const box = K.paneBox(cand.r, W, H);
+        const zone = K.dropZone(px, py, box);
+        if (zone) { hitPane = {anchor: cand.b, zone, box}; break; }
+      }
+    }
+    if (hitPane) {
+      if (!dropEl) { dropEl = el('div', 'dropzone'); dropEl.dataset.b = 'dropzone'; stage.append(dropEl); }
+      place(dropEl, K.dropHighlightBox(hitPane.box, hitPane.zone), 95);
+    } else {
+      if (dropEl) { dropEl.remove(); dropEl = null; }
+      const under = document.elementFromPoint(ev.clientX, ev.clientY);
+      const tb = under && under.closest ? under.closest('#tabs button') : null;
+      if (tb && tb.dataset.block && tb.dataset.block !== p.b && (!sw || !sw.w || tb.dataset.win !== sw.w.id)) {
+        tb.classList.add('drop-onto');
+        hitTab = {anchor: tb.dataset.block};
+      }
+    }
+  };
+  const end = ev => {
+    if (ev.pointerId !== id) return;
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    hdr.classList.remove('dragging');
+    if (dropEl) { dropEl.remove(); dropEl = null; }
+    clearTabMarks();
+    if (!started) return;
+    suppressHdrClick = true; setTimeout(() => { suppressHdrClick = false; }, 50);
+    if (ev.type !== 'pointerup') { renderSplit(); return; }
+    if (layer) {
+      if (nextBounds && nextBounds.some((v, i) => Math.abs(v - layer.b[i]) >= 0.005)) {
+        send({t: 'place_layer', session: sid, block: p.b, bounds: nextBounds});
+      } else renderSplit();
+      return;
+    }
+    const ses = state.tree.find(x => x.id === sid);
+    const w = ses && K.windowOf(ses, p.b);
+    if (hitPane) {
+      notePaneChange(ses, w);
+      if (hitPane.zone === 'center') send({t: 'swap_panes', session: sid, block: p.b, other: hitPane.anchor});
+      else send({t: 'move_pane', session: sid, block: p.b, anchor: hitPane.anchor, side: hitPane.zone});
+    } else if (hitTab) {
+      notePaneChange(ses, w);
+      send({t: 'move_pane', session: sid, block: p.b, anchor: hitTab.anchor, side: 'right'});
+    }
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
+});
+
+// C2: dragging tabs in #tabs reorders Rex windows (`move_tab`).
+$('tabs').addEventListener('pointerdown', e => {
+  if (e.button && e.button !== 0) return;
+  const btn = e.target.closest && e.target.closest('button'); if (!btn || state.observe || !btn.dataset.win) return;
+  const info = currentInfo(); if (!info || !Array.isArray(info.s.windows) || info.s.windows.length < 2) return;
+  const winIds = info.s.windows.map(w => w.id), draggedWin = btn.dataset.win, id = e.pointerId;
+  const x0 = e.clientX, y0 = e.clientY;
+  let started = false, target = null;
+  const clearMarks = () => { for (const b of $('tabs').querySelectorAll('button')) b.classList.remove('drop-before', 'drop-after'); };
+  const move = ev => {
+    if (ev.pointerId !== id) return;
+    if (!started) {
+      if (Math.hypot(ev.clientX - x0, ev.clientY - y0) < 8) return;
+      started = true;
+    }
+    clearMarks(); target = null;
+    const under = document.elementFromPoint(ev.clientX, ev.clientY);
+    const over = under && under.closest ? under.closest('#tabs button') : null;
+    if (!over || !over.dataset.win || over.dataset.win === draggedWin) return;
+    const r = over.getBoundingClientRect();
+    const afterHalf = ev.clientX > r.left + r.width / 2;
+    const t = K.tabReorderTarget(winIds, draggedWin, over.dataset.win, afterHalf);
+    if (t) { target = t; over.classList.add(afterHalf ? 'drop-after' : 'drop-before'); }
+  };
+  const end = ev => {
+    if (ev.pointerId !== id) return;
+    window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', end); window.removeEventListener('pointercancel', end);
+    clearMarks();
+    if (!started) return;
+    suppressTabClick = true; setTimeout(() => { suppressTabClick = false; }, 50);
+    if (ev.type === 'pointerup' && target) {
+      send({t: 'move_tab', session: info.s.id, window: target.window, ...(target.before ? {before: target.before} : {})});
+    }
+  };
+  window.addEventListener('pointermove', move); window.addEventListener('pointerup', end); window.addEventListener('pointercancel', end);
 });
 
 // ---- the three views: phone, tablet and desktop (keys.js `viewMode`, docs/split-layout.md) ----
@@ -1830,6 +2118,15 @@ function buildSettings(pop) {
     }, 'pop-layout');
     it.title = 'Draw a split window as Rex does where every pane can be read, or always one pane';
   }
+  {
+    const ff = item(pop, state.followFocus ? 'Follow Rex focus: on' : 'Follow Rex focus: off', () => {
+      state.followFocus = !state.followFocus; LS.set('followFocus', state.followFocus);
+      closePop();
+      notice(state.followFocus ? 'Following Rex focus from other clients' : 'Follow Rex focus off');
+    }, 'pop-follow');
+    ff.setAttribute('role', 'menuitemcheckbox'); ff.setAttribute('aria-pressed', String(state.followFocus));
+    ff.title = 'Open the pane focused in another Rex client unless you are typing';
+  }
   { const dg = LS.get('diag', false); const it = item(pop, dg ? 'Touch diagnostics: on' : 'Touch diagnostics: off', () => { LS.set('diag', !dg); location.reload(); }); it.setAttribute('role', 'menuitemcheckbox'); it.setAttribute('aria-pressed', String(dg)); }
   item(pop, termKind === 'wterm' ? 'Terminal: wterm (switch to the older xterm.js)' : 'Terminal: xterm.js (switch back to wterm)', () => {
     LS.set('term', termKind === 'wterm' ? 'xterm' : 'wterm');
@@ -1848,8 +2145,18 @@ function buildSettings(pop) {
 }
 $('tab-menu').onclick = () => openPop($('tab-menu'), pop => {
   const info = currentInfo(); if (!info) return; const {s, b} = info;
+  const {w, p} = currentPaneInWindow(s, b.id);
   item(pop, 'Split right', () => { closePop(); splitPane(false); }).disabled = state.observe;
   item(pop, 'Split below', () => { closePop(); splitPane(true); }).disabled = state.observe;
+  if (p && p.f) {
+    if (w && K.splitPanes(w).tiled.length > 0) item(pop, 'Dock pane', () => { closePop(); dockPane(s, w, b.id); }).disabled = state.observe;
+    item(pop, p.m ? 'Restore floating pane' : 'Minimize floating pane', () => {
+      closePop(); send({t: 'layer', session: s.id, block: b.id, action: p.m ? 'restore' : 'minimize'});
+    }).disabled = state.observe;
+  } else if (p) {
+    item(pop, 'Float pane', () => { closePop(); send({t: 'float', session: s.id, block: b.id}); }).disabled = state.observe;
+  }
+  item(pop, 'New floating pane', () => { closePop(); newFloatingPane(s, w); }).disabled = state.observe;
   if (split.live) item(pop, 'Enlarge this pane', () => { closePop(); splitEnlarge(b.id); });
   else if (split.enlarged) item(pop, 'Show the split', () => { closePop(); splitEnlarge(null); });
   item(pop, 'Rename terminal…', async () => { closePop(); const l = await ask({title: 'Rename terminal', label: 'Name', value: b.label, ok: 'Rename'}); if (l) send({t: 'rename_block', session: s.id, block: b.id, label: l}); }).disabled = state.observe;
@@ -2139,6 +2446,7 @@ function fireKeyPress(p) {
   p.mods = merged.mods;
   p.text = text;
   p.fired = true;
+  state.lastKeyAt = Date.now();
   send({t: 'key', key: K.keyObject(k.key, merged.mods, 'press', text)});
   if (merged.usedHeld) markHeldChordsUsed();
   if (merged.usedLatched) clearLatched();

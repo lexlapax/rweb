@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-06 (0.6.0 planned; history cleaned of private details; 0.5.0 released and deployed).
+Last updated: 2026-12-06 (0.6.0 implementation complete in worktree `wt/next-060`, ready to test; 0.5.0 released and deployed).
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -16,7 +16,7 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 | 0.5.0 split layout and three views: design, steps, results | [docs/split-layout.md](../docs/split-layout.md) |
 | How the bridge is built | [docs/architecture.md](../docs/architecture.md) |
 | Users' install, setup and troubleshooting | [docs/user-guide.md](../docs/user-guide.md) |
-| Security reviews (latest: the 0.5.0 surface) | `docs/security-review-*.md` |
+| Security reviews (latest: the 0.6.0 surface) | `docs/security-review-*.md` ([2026-12-06-060](../docs/security-review-2026-12-06-060.md)) |
 | Upstream checks after each release | [docs/upstream-check.md](../docs/upstream-check.md), the `upstream-intake` skill |
 | Release and packaging | `tools/release.sh`, `tools/packaging.sh`, [packaging/README.md](../packaging/README.md) |
 | Zig practice | [docs/zig-idiom-audit-2026-11-26.md](../docs/zig-idiom-audit-2026-11-26.md) |
@@ -47,9 +47,9 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 (it did on 2026-12-06); the ticket's replies come by email to the owner.
 
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
-file transfer edge cases (part A), the Zig audit's leftovers (B), pane features (C). Work happens in the
-worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`). Done: Part A (A1–A6);
-all of Part B (B1–B6); Part C1 (floating layer ids/bounds/minimized in `rex/view.zig` and tree frame,
-back-to-front floating frames and z-stacking, minimized layer chips). Not pushed. **Next:** Part C2–C4
-(pane/tab moves, floating ops, opt-in focus following), live Rex tests, and security review of the new
-browser messages.
+all code and security review work is complete in the worktree
+`~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`): Part A (A1–A6), Part B (B1–B6),
+Part C (C1–C4; C5 dropped), and the 0.6.0 security review ([docs/security-review-2026-12-06-060.md](../docs/security-review-2026-12-06-060.md)).
+Not merged to `main` and not pushed. **Next:** owner interactive testing (desktop, phone, Windows A5
+runtime check, and Linux rev 31 live check if desired), then merge `wt/next-060` to `main` and run the
+0.6.0 release workflow.

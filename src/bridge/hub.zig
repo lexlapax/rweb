@@ -884,7 +884,7 @@ pub const Hub = struct {
         return switch (tag) {
             // A peek is two quick Rex reads; the page asks for each card at most every few seconds.
             .info, .clip, .tree, .peek => .read,
-            .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .split, .resize_split, .size_pane => .work,
+            .text, .ls, .dl, .ul, .redraw, .more_history, .open, .fit, .term_action, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .split, .resize_split, .size_pane, .move_pane, .swap_panes, .move_tab, .float, .layer, .place_layer, .float_new => .work,
             // Typing and pastes are bounded by the connection's message rate and the input limits;
             // `observe` only narrows what the viewer may do.
             .close_view, .in, .key, .paste, .observe, .pane, .ping, .dbg => .free,
@@ -896,7 +896,7 @@ pub const Hub = struct {
     fn underMirrorLock(tag: MsgTag) bool {
         return switch (tag) {
             .redraw, .more_history, .text => true,
-            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane, .pane, .ping, .dbg => false,
+            .tree, .open, .close_view, .in, .key, .paste, .fit, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane, .move_pane, .swap_panes, .move_tab, .float, .layer, .place_layer, .float_new, .pane, .ping, .dbg => false,
         };
     }
 
@@ -905,7 +905,7 @@ pub const Hub = struct {
     fn paneAllows(tag: MsgTag) bool {
         return switch (tag) {
             .open, .close_view, .redraw, .pane, .ping => true,
-            .tree, .in, .key, .paste, .fit, .more_history, .text, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane, .dbg => false,
+            .tree, .in, .key, .paste, .fit, .more_history, .text, .info, .ls, .dl, .ul, .clip, .term_action, .observe, .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .peek, .focus_block, .focus_window, .split, .resize_split, .size_pane, .move_pane, .swap_panes, .move_tab, .float, .layer, .place_layer, .float_new, .dbg => false,
         };
     }
 
@@ -1030,7 +1030,7 @@ pub const Hub = struct {
                 h.pushModeLocked(v);
             },
             .in, .key, .paste, .fit => h.input(v, msg),
-            .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .split, .resize_split, .size_pane => h.manage(v, msg),
+            .new_session, .new_terminal, .rename_session, .rename_block, .close_block, .destroy_session, .focus_block, .focus_window, .split, .resize_split, .size_pane, .move_pane, .swap_panes, .move_tab, .float, .layer, .place_layer, .float_new => h.manage(v, msg),
         }
     }
 
@@ -1279,6 +1279,27 @@ pub const Hub = struct {
         }
     }
 
+    const default_float_bounds: protocol.Bounds = .{ 0.15, 0.1, 0.7, 0.75 };
+
+    const BlockInView = struct { pane: rex.view.Pane, layer: rex.view.Layer };
+
+    fn viewBlock(sv: rex.view.SessionView, bid: []const u8) ?BlockInView {
+        for (sv.windows) |w| {
+            for (w.panes) |p| {
+                if (std.mem.eql(u8, p.block_id, bid)) {
+                    if (p.layer < w.layers.len) return .{ .pane = p, .layer = w.layers[p.layer] };
+                    return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    fn viewHasWindow(sv: rex.view.SessionView, wid: []const u8) bool {
+        for (sv.windows) |w| if (std.mem.eql(u8, w.window_id, wid)) return true;
+        return false;
+    }
+
     fn manage(h: *Hub, v: *Viewer, msg: protocol.Msg) void {
         if (h.isObserving(v)) return h.refuse(v, "manage", "read-only");
         const ok = blk: {
@@ -1305,6 +1326,87 @@ pub const Hub = struct {
                 .resize_split => |r| api.resizePane(r.session, r.before, r.after, r.vertical, r.ratio),
                 // Without `own`: Rex applies it only when no client owns the block (or this one does).
                 .size_pane => |r| api.resize(r.session, r.block, r.cols, r.rows),
+                .move_pane => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    if (viewBlock(sv.value, r.block) == null or viewBlock(sv.value, r.anchor) == null) {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    }
+                    const vertical = r.side == .top or r.side == .bottom;
+                    const before = r.side == .left or r.side == .top;
+                    break :r api.moveBlock(r.session, r.block, r.anchor, vertical, before);
+                },
+                .swap_panes => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    if (viewBlock(sv.value, r.block) == null or viewBlock(sv.value, r.other) == null) {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    }
+                    break :r api.swapBlocks(r.session, r.block, r.other);
+                },
+                .move_tab => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    if (!viewHasWindow(sv.value, r.window) or (r.before != null and !viewHasWindow(sv.value, r.before.?))) {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    }
+                    break :r api.moveWindow(r.session, r.window, r.before);
+                },
+                .float => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    const found = viewBlock(sv.value, r.block) orelse {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    };
+                    if (found.layer.floating) {
+                        h.refuse(v, "manage", "pane is already floating");
+                        break :blk false;
+                    }
+                    break :r api.floatBlock(r.session, r.block, r.bounds orelse default_float_bounds);
+                },
+                .layer => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    const found = viewBlock(sv.value, r.block) orelse {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    };
+                    if (!found.layer.floating or found.layer.layer_id.len == 0) {
+                        h.refuse(v, "manage", "pane is not in a floating layer");
+                        break :blk false;
+                    }
+                    break :r switch (r.action) {
+                        .raise => api.raiseLayer(r.session, found.layer.layer_id),
+                        .minimize => api.setLayerState(r.session, found.layer.layer_id, true, false),
+                        .restore => api.setLayerState(r.session, found.layer.layer_id, false, true),
+                    };
+                },
+                .place_layer => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    const found = viewBlock(sv.value, r.block) orelse {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    };
+                    if (!found.layer.floating or found.layer.layer_id.len == 0) {
+                        h.refuse(v, "manage", "pane is not in a floating layer");
+                        break :blk false;
+                    }
+                    break :r api.resizeLayer(r.session, found.layer.layer_id, r.bounds);
+                },
+                .float_new => |r| r: {
+                    var sv = api.view(r.session) catch |e| break :r e;
+                    defer sv.deinit();
+                    if (r.window) |wid| if (!viewHasWindow(sv.value, wid)) {
+                        h.refuse(v, "manage", "not in this session");
+                        break :blk false;
+                    };
+                    break :r api.newLayer(r.session, r.window, r.bounds orelse default_float_bounds, true);
+                },
                 .destroy_session => |sid| r: {
                     // destroy needs an attachment
                     api.attach(sid) catch |e| break :r e;
@@ -3683,6 +3785,13 @@ fn oneOfEach(sid: []const u8, bid: []const u8) [@typeInfo(protocol.Msg).@"union"
         .{ .split = .{ .session = sid, .block = bid } },
         .{ .resize_split = .{ .session = sid, .before = bid, .after = "block:none", .vertical = false, .ratio = 0.6 } },
         .{ .size_pane = .{ .session = sid, .block = bid, .cols = 70, .rows = 20 } },
+        .{ .move_pane = .{ .session = sid, .block = bid, .anchor = "block:none", .side = .right } },
+        .{ .swap_panes = .{ .session = sid, .block = bid, .other = "block:none" } },
+        .{ .move_tab = .{ .session = sid, .window = "window:none", .before = null } },
+        .{ .float = .{ .session = sid, .block = bid, .bounds = null } },
+        .{ .layer = .{ .session = sid, .block = bid, .action = .raise } },
+        .{ .place_layer = .{ .session = sid, .block = bid, .bounds = .{ 0.1, 0.1, 0.5, 0.5 } } },
+        .{ .float_new = .{ .session = sid, .window = null, .bounds = null } },
         .ping,
         .dbg,
         .close_view,
@@ -4072,4 +4181,95 @@ test "measure: event dispatch allocations before vs after B1 (only with RWEB_MEA
             (a_alert_after[1] - b_alert_after[1]) / n,
         },
     );
+}
+
+test "hub: C2/C3 pane and floating layer commands reach Rex, resolve layers, and respect observe, pane socket, and view bounds" {
+    const hs = try Harness.init(.{});
+    defer hs.deinit();
+    hs.f.mu.lockUncancelable(testing.io);
+    hs.f.view_payload = rex.view.sample;
+    hs.f.mu.unlock(testing.io);
+
+    const v = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(v);
+    var buf: [256]u8 = undefined;
+
+    // 1. Valid commands reach Rex with view-resolved layer ids.
+    hs.hub.handle(v, .{ .move_pane = .{ .session = hs.session_id, .block = "block:A", .anchor = "block:C", .side = .bottom } });
+    try testing.expectEqualStrings("move block:A block:C vertical after", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .swap_panes = .{ .session = hs.session_id, .block = "block:A", .other = "block:B" } });
+    try testing.expectEqualStrings("swap block:A block:B", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .move_tab = .{ .session = hs.session_id, .window = "window:2", .before = "window:1" } });
+    try testing.expectEqualStrings("move_window window:2 window:1", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .float = .{ .session = hs.session_id, .block = "block:A", .bounds = null } });
+    try testing.expectEqualStrings("float block:A", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .layer = .{ .session = hs.session_id, .block = "block:P", .action = .raise } });
+    try testing.expectEqualStrings("raise layer:5", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .layer = .{ .session = hs.session_id, .block = "block:P", .action = .minimize } });
+    try testing.expectEqualStrings("state layer:5 minimized", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .layer = .{ .session = hs.session_id, .block = "block:M", .action = .restore } });
+    try testing.expectEqualStrings("state layer:4 normal", hs.f.lastFocus(&buf));
+
+    hs.hub.handle(v, .{ .place_layer = .{ .session = hs.session_id, .block = "block:P", .bounds = .{ 0.1, 0.2, 0.5, 0.5 } } });
+    try testing.expectEqualStrings("place layer:5", hs.f.lastFocus(&buf));
+
+    const v1b = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(v1b);
+    hs.hub.handle(v1b, .{ .float_new = .{ .session = hs.session_id, .window = "window:1", .bounds = null } });
+    try testing.expectEqualStrings("new_layer window:1", hs.f.lastFocus(&buf));
+
+    // 2. View validation refuses cross-session / unknown ids and tiled-vs-floating mismatches.
+    const v2 = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(v2);
+    const bad_msgs = [_]protocol.Msg{
+        .{ .move_pane = .{ .session = hs.session_id, .block = "block:A", .anchor = "block:other-session", .side = .left } },
+        .{ .swap_panes = .{ .session = hs.session_id, .block = "block:missing", .other = "block:A" } },
+        .{ .move_tab = .{ .session = hs.session_id, .window = "window:1", .before = "window:missing" } },
+        .{ .float = .{ .session = hs.session_id, .block = "block:P", .bounds = null } }, // already floating
+        .{ .layer = .{ .session = hs.session_id, .block = "block:A", .action = .raise } }, // tiled, not floating
+        .{ .place_layer = .{ .session = hs.session_id, .block = "block:A", .bounds = .{ 0.1, 0.1, 0.5, 0.5 } } }, // tiled
+        .{ .float_new = .{ .session = hs.session_id, .window = "window:missing", .bounds = null } },
+    };
+    for (bad_msgs) |m| {
+        hs.hub.handle(v2, m);
+        const ef = (try waitFrame(v2, isError)).?;
+        defer ef.deinit(testing.allocator);
+    }
+
+    // 3. Observe mode refuses every one of the 7 commands.
+    const vo = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(vo);
+    hs.hub.handle(vo, .{ .observe = true });
+    const all_valid = [_]protocol.Msg{
+        .{ .move_pane = .{ .session = hs.session_id, .block = "block:A", .anchor = "block:C", .side = .left } },
+        .{ .swap_panes = .{ .session = hs.session_id, .block = "block:A", .other = "block:C" } },
+        .{ .move_tab = .{ .session = hs.session_id, .window = "window:2", .before = "window:1" } },
+        .{ .float = .{ .session = hs.session_id, .block = "block:A", .bounds = null } },
+        .{ .layer = .{ .session = hs.session_id, .block = "block:P", .action = .raise } },
+        .{ .place_layer = .{ .session = hs.session_id, .block = "block:P", .bounds = .{ 0.1, 0.1, 0.5, 0.5 } } },
+        .{ .float_new = .{ .session = hs.session_id, .window = "window:1", .bounds = null } },
+    };
+    for (all_valid) |m| {
+        hs.hub.handle(vo, m);
+        const ef = (try waitFrame(vo, isError)).?;
+        defer ef.deinit(testing.allocator);
+        try testing.expect(std.mem.indexOf(u8, ef.data, "read-only") != null);
+    }
+
+    // 4. Pane sockets refuse every one of the 7 commands.
+    const vp = try hs.hub.addViewer();
+    defer hs.hub.removeViewer(vp);
+    hs.hub.handle(vp, .pane);
+    for (all_valid) |m| {
+        hs.hub.handle(vp, m);
+        const ef = (try waitFrame(vp, isError)).?;
+        defer ef.deinit(testing.allocator);
+        try testing.expect(std.mem.indexOf(u8, ef.data, "pane socket") != null);
+    }
 }

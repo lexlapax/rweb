@@ -1027,9 +1027,94 @@
     if (stateRweb === 'term') return restoring ? 'show' : 'replace-push';
     return 'push';
   }
+  // ---- 0.6.0 C2, C3, C4: moving panes/tabs, floating layer geometry, and following Rex focus ----
+  // Drop zone for dragging a pane header onto another pane's box: edges (outer 25 %) move, centre swaps.
+  function dropZone(x, y, box) {
+    if (!box || !(box.w > 0 && box.h > 0)) return null;
+    const u = (x - box.x) / box.w, v = (y - box.y) / box.h;
+    if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return null;
+    if (u >= 0.25 && u <= 0.75 && v >= 0.25 && v <= 0.75) return 'center';
+    const dLeft = u, dRight = 1 - u, dTop = v, dBottom = 1 - v;
+    const m = Math.min(dLeft, dRight, dTop, dBottom);
+    if (m === dLeft) return 'left';
+    if (m === dRight) return 'right';
+    if (m === dTop) return 'top';
+    return 'bottom';
+  }
+  function dropHighlightBox(box, zone) {
+    if (!box || !zone) return null;
+    if (zone === 'center') return {x: box.x, y: box.y, w: box.w, h: box.h};
+    if (zone === 'left') return {x: box.x, y: box.y, w: Math.round(box.w / 2), h: box.h};
+    if (zone === 'right') return {x: box.x + Math.round(box.w / 2), y: box.y, w: box.w - Math.round(box.w / 2), h: box.h};
+    if (zone === 'top') return {x: box.x, y: box.y, w: box.w, h: Math.round(box.h / 2)};
+    if (zone === 'bottom') return {x: box.x, y: box.y + Math.round(box.h / 2), w: box.w, h: box.h - Math.round(box.h / 2)};
+    return null;
+  }
+  // Target `{window, before}` for dragging `draggedWin` onto `dropWin` (`afterHalf`: drop after `dropWin`),
+  // given the session's unique window ids in order. Null when the move is a no-op.
+  function tabReorderTarget(windowIds, draggedWin, dropWin, afterHalf) {
+    if (!Array.isArray(windowIds) || !draggedWin || !dropWin || draggedWin === dropWin) return null;
+    const from = windowIds.indexOf(draggedWin), to = windowIds.indexOf(dropWin);
+    if (from < 0 || to < 0) return null;
+    const beforeIdx = afterHalf ? to + 1 : to;
+    if (beforeIdx === from || beforeIdx === from + 1) return null;
+    return {window: draggedWin, before: beforeIdx < windowIds.length ? windowIds[beforeIdx] : null};
+  }
+  const LAYER_MIN_SPAN = 0.05;
+  function round3(n) { return Math.round(n * 1000) / 1000; }
+  function clampLayerBounds(b) {
+    const raw = Array.isArray(b) && b.length === 4 ? b.map(Number) : [0.15, 0.1, 0.7, 0.75];
+    let w = Number.isFinite(raw[2]) ? Math.min(1, Math.max(LAYER_MIN_SPAN, raw[2])) : 0.7;
+    let h = Number.isFinite(raw[3]) ? Math.min(1, Math.max(LAYER_MIN_SPAN, raw[3])) : 0.75;
+    w = round3(w); h = round3(h);
+    let x = Number.isFinite(raw[0]) ? Math.min(1 - w, Math.max(0, raw[0])) : 0.15;
+    let y = Number.isFinite(raw[1]) ? Math.min(1 - h, Math.max(0, raw[1])) : 0.1;
+    x = Math.min(round3(1 - w), Math.max(0, round3(x)));
+    y = Math.min(round3(1 - h), Math.max(0, round3(y)));
+    if (x + w > 1) w = round3(Math.max(LAYER_MIN_SPAN, 1 - x));
+    if (y + h > 1) h = round3(Math.max(LAYER_MIN_SPAN, 1 - y));
+    return [x, y, w, h];
+  }
+  function moveLayerBounds(b, dxFrac, dyFrac) {
+    const c = clampLayerBounds(b);
+    return clampLayerBounds([c[0] + (Number(dxFrac) || 0), c[1] + (Number(dyFrac) || 0), c[2], c[3]]);
+  }
+  function resizeLayerBounds(b, dxFrac, dyFrac) {
+    const c = clampLayerBounds(b);
+    const maxW = Math.max(LAYER_MIN_SPAN, round3(1 - c[0]));
+    const maxH = Math.max(LAYER_MIN_SPAN, round3(1 - c[1]));
+    const nw = Math.min(maxW, Math.max(LAYER_MIN_SPAN, c[2] + (Number(dxFrac) || 0)));
+    const nh = Math.min(maxH, Math.max(LAYER_MIN_SPAN, c[3] + (Number(dyFrac) || 0)));
+    return clampLayerBounds([c[0], c[1], nw, nh]);
+  }
+  // C4: opt-in following of focus moved in another Rex client.
+  const FOLLOW_TYPING_GUARD_MS = 1000;
+  function sessionFocusedBlock(ses) {
+    if (!ses || !Array.isArray(ses.windows) || !ses.windows.length) return null;
+    const w = ses.windows.find(x => x.active) || ses.windows[0];
+    if (!w || !w.focused) return null;
+    const blocks = Array.isArray(ses.blocks) ? ses.blocks : [];
+    return blocks.some(b => b.id === w.focused) ? w.focused : null;
+  }
+  function followFocusDecision({enabled, prevTree, nextTree, current, ownFocus, lastKeyMs, nowMs}) {
+    if (!enabled || !current || !Array.isArray(nextTree)) return {act: 'none'};
+    const nextSes = nextTree.find(s => s.id === current.session);
+    if (!nextSes) return {act: 'none'};
+    const prevSes = Array.isArray(prevTree) ? prevTree.find(s => s.id === current.session) : null;
+    const prevTarget = sessionFocusedBlock(prevSes);
+    const nextTarget = sessionFocusedBlock(nextSes);
+    if (!nextTarget || nextTarget === current.block || nextTarget === prevTarget) return {act: 'none'};
+    if (ownFocus && ownFocus.session === current.session && ownFocus.block === nextTarget && (nowMs - ownFocus.at) < 3000) {
+      return {act: 'none', clearOwn: true};
+    }
+    if (Number.isFinite(lastKeyMs) && lastKeyMs > 0 && (nowMs - lastKeyMs) < FOLLOW_TYPING_GUARD_MS) {
+      return {act: 'notice', session: current.session, block: nextTarget};
+    }
+    return {act: 'switch', session: current.session, block: nextTarget};
+  }
   function rexZoom(w) { return (w && (w.zoomed || w.tiled_zoomed)) || null; }
 
-  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, uploadOnSocketClose, uploadPutOutcome, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, floatingLayers, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests};
+  const api = {KEY_TAP_SLOP, isKeyTap, mergeKeyMods, REX_THEMES, THEME_MODES, THEME_LABELS, normalizeThemeMode, nextThemeMode, parseHexRgb, deriveRexChrome, ALERT_COOLDOWN_MS, cleanAlertText, alertKey, detailLabel, alertSummary, alertCooldownOk, pageTitle, shouldFireAlert, isWinPath, isRootPath, joinPath, parentOf, shortDirPath, shortPwd, isJumpPath, linkStep, LINK_START, waitText, looksLikeRweb, tokenModeFrom, tokenModeFromPath, sameTerm, keepTurning, LOGO_IDLE_MS, holdView, stillView, aboutTerm, openRefusal, openRetryDelay, OPEN_RETRY_MAX_MS, partitionUploads, uploadOnSocketClose, uploadPutOutcome, snake, modsString, keyObject, ctrlText, applyLatched, editsBetween, editBytes, lastLines, tapLine, selectedRange, selectedText, ROW_MAIN, ROW_MORE, clampFont, fitScale, stripReplies, dragMode, dragRows, scrollKeys, cleanPaste, isPasteInput, commitIsPaste, COMMIT_TYPE_MAX, utf8Length, pasteRefusal, PASTE_MAX_BYTES, MESSAGE_MAX_BYTES, pastePreview, PREVIEW_MAX_CHARS, cleanClip, copyView, COPY_MAX_LINES, pickTerm, debugOn, updateVersion, pageVersion, releaseUrl, FONT_MIN, FONT_MAX, FONT_DEFAULT, VIEW_SETTINGS, VIEW_LABELS, PHONE_MAX_SHORT, NARROW_MAX, normalizeViewSetting, nextViewSetting, viewMode, viewLayout, listOpenAtStart, phoneTabs, tabOf, tileLetter, matchesFilter, hostLabel, swipeDir, SWIPE_MIN, SWIPE_EDGE, SWIPE_MAX_MS, joyDir, joyInterval, joyCount, JOY_DEAD, JOY_DELAY_MS, JOY_UPDOWN_MS, JOY_LEFTRIGHT_MS, LEGIBLE_PX, MAX_LIVE_PANES, SPLIT_HEADER_PX, LAYOUT_SETTINGS, normalizeLayoutSetting, windowOf, splitPanes, floatingLayers, fontFor, paneBox, splitDecision, paneToward, rexZoom, phoneTermStep, splitSideRects, splitSides, borderBox, dragRatio, windowGrid, paneRects, paneSizeRequests, dropZone, dropHighlightBox, tabReorderTarget, LAYER_MIN_SPAN, clampLayerBounds, moveLayerBounds, resizeLayerBounds, FOLLOW_TYPING_GUARD_MS, sessionFocusedBlock, followFocusDecision};
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.RwebKeys = api;
 })(typeof window !== 'undefined' ? window : globalThis);

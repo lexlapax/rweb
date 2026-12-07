@@ -309,6 +309,82 @@ pub const Api = struct {
         });
     }
 
+    /// Move `bid` next to `anchor` (same session; also docks a floating pane onto a tiled anchor).
+    pub fn moveBlock(a: *Api, sid: []const u8, bid: []const u8, anchor: []const u8, vertical: bool, before: bool) Error!void {
+        return a.callVoid("session.move_block", .{
+            .session_id = sid,
+            .block_id = bid,
+            .anchor_block_id = anchor,
+            .direction = if (vertical) "vertical" else "horizontal",
+            .side = if (before) "before" else "after",
+        });
+    }
+
+    /// Swap two placed blocks within a session.
+    pub fn swapBlocks(a: *Api, sid: []const u8, bid: []const u8, other: []const u8) Error!void {
+        return a.callVoid("session.swap_blocks", .{
+            .session_id = sid,
+            .block_id = bid,
+            .other_block_id = other,
+        });
+    }
+
+    /// Reorder a window within a session: before `before_wid`, or to the end when null.
+    pub fn moveWindow(a: *Api, sid: []const u8, wid: []const u8, before_wid: ?[]const u8) Error!void {
+        return a.callVoid("session.move_window", .{
+            .session_id = sid,
+            .window_id = wid,
+            .before_window_id = before_wid,
+        });
+    }
+
+    /// Float a tiled block into a new floating layer with fractional `bounds`.
+    pub fn floatBlock(a: *Api, sid: []const u8, bid: []const u8, bounds: [4]f64) Error!void {
+        return a.callVoid("session.float_block", .{
+            .session_id = sid,
+            .block_id = bid,
+            .bounds = bounds,
+        });
+    }
+
+    /// Raise a floating layer to the front of its window.
+    pub fn raiseLayer(a: *Api, sid: []const u8, lid: []const u8) Error!void {
+        return a.callVoid("session.raise_layer", .{
+            .session_id = sid,
+            .layer_id = lid,
+        });
+    }
+
+    /// Minimize or restore a floating layer. `focus` is sent only when restoring (`!minimized`).
+    pub fn setLayerState(a: *Api, sid: []const u8, lid: []const u8, minimized: bool, focus: bool) Error!void {
+        return a.callVoid("session.set_layer_state", .{
+            .session_id = sid,
+            .layer_id = lid,
+            .state = if (minimized) "minimized" else "normal",
+            .focus = if (minimized) null else focus,
+        });
+    }
+
+    /// Move or resize a floating layer to fractional `bounds`.
+    pub fn resizeLayer(a: *Api, sid: []const u8, lid: []const u8, bounds: [4]f64) Error!void {
+        return a.callVoid("session.resize_layer", .{
+            .session_id = sid,
+            .layer_id = lid,
+            .bounds = bounds,
+        });
+    }
+
+    /// Start a new floating terminal layer in `wid` (or the session's active window when null).
+    pub fn newLayer(a: *Api, sid: []const u8, wid: ?[]const u8, bounds: [4]f64, focus: bool) Error!void {
+        return a.callVoid("session.new_layer", .{
+            .session_id = sid,
+            .window_id = wid,
+            .bounds = bounds,
+            .layout = .{ .block = .{ .flavor = shell_flavor } },
+            .focus = focus,
+        });
+    }
+
     // ---- terminal ----
 
     /// Ask for a size. It applies at once if the caller owns the block or nobody does.
@@ -1032,6 +1108,122 @@ fn callEach(a: Allocator, r: *ApiRig) !void {
     dir.deinit();
     var owned = try api.own(r.sid, r.bid, .take);
     owned.deinit();
+    try api.moveBlock(r.sid, r.bid, "block:other", false, true);
+    try api.swapBlocks(r.sid, r.bid, "block:other");
+    try api.moveWindow(r.sid, "window:1", null);
+    try api.floatBlock(r.sid, r.bid, .{ 0.1, 0.1, 0.5, 0.5 });
+    try api.raiseLayer(r.sid, "layer:1");
+    try api.setLayerState(r.sid, "layer:1", true, false);
+    try api.resizeLayer(r.sid, "layer:1", .{ 0.2, 0.2, 0.4, 0.4 });
+    try api.newLayer(r.sid, null, .{ 0.15, 0.1, 0.7, 0.75 }, true);
+}
+
+test "live: C2/C3 pane moves, tab reorder, and floating layer operations (needs REX_SOCKET)" {
+    const a = testing.allocator;
+    const sock = std.testing.environ.getAlloc(a, "REX_SOCKET") catch return error.SkipZigTest;
+    defer a.free(sock);
+    if (sock.len == 0) return error.SkipZigTest;
+    const ctl = try Control.open(a, testing.io, .{ .socket_path = sock });
+    defer ctl.close();
+    var api = Api.init(a, ctl);
+    defer api.deinit();
+
+    var made = try api.createSession("rweb-test-panes-060");
+    defer made.deinit();
+    const sid = made.value.session_id;
+    const w1 = made.value.window_id;
+    const b1 = made.value.block_id;
+    defer api.destroySession(sid) catch {};
+    try api.attach(sid);
+
+    // C2: split, swap, move_block, new window + move_window.
+    try api.newSplit(sid, b1, false);
+    var b2_buf: [200]u8 = undefined;
+    var b2: []const u8 = "";
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        try testing.expectEqual(@as(usize, 2), v.value.windows[0].panes.len);
+        for (v.value.windows[0].panes) |p| if (!std.mem.eql(u8, p.block_id, b1)) {
+            @memcpy(b2_buf[0..p.block_id.len], p.block_id);
+            b2 = b2_buf[0..p.block_id.len];
+        };
+        try testing.expect(b2.len > 0);
+    }
+    try api.swapBlocks(sid, b1, b2);
+    try api.moveBlock(sid, b2, b1, true, true);
+
+    var nt = try api.newTerminal(sid, false);
+    defer nt.deinit();
+    const w2 = nt.value.window_id;
+    try api.moveWindow(sid, w2, w1);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        try testing.expectEqual(@as(usize, 2), v.value.windows.len);
+        try testing.expectEqualStrings(w2, v.value.windows[0].window_id);
+    }
+    try api.moveWindow(sid, w2, null);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        try testing.expectEqualStrings(w1, v.value.windows[0].window_id);
+    }
+
+    // C3: float, resize, newLayer, raise, minimize, check focusBlock on minimized layer, restore, dock.
+    try api.floatBlock(sid, b2, .{ 0.15, 0.1, 0.5, 0.5 });
+    var l1_buf: [200]u8 = undefined;
+    var l1: []const u8 = "";
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        const win = v.value.windows[0];
+        for (win.panes) |p| if (std.mem.eql(u8, p.block_id, b2)) {
+            try testing.expect(p.floating and !p.minimized);
+            const lid = win.layers[p.layer].layer_id;
+            @memcpy(l1_buf[0..lid.len], lid);
+            l1 = l1_buf[0..lid.len];
+        };
+        try testing.expect(l1.len > 0);
+    }
+    try api.resizeLayer(sid, l1, .{ 0.2, 0.2, 0.45, 0.45 });
+    try api.newLayer(sid, w1, .{ 0.3, 0.25, 0.4, 0.4 }, true);
+    try api.raiseLayer(sid, l1);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        const win = v.value.windows[0];
+        try testing.expectEqualStrings(l1, win.layers[win.layers.len - 1].layer_id);
+    }
+    try api.setLayerState(sid, l1, true, false);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        const win = v.value.windows[0];
+        for (win.panes) |p| if (std.mem.eql(u8, p.block_id, b2)) try testing.expect(p.minimized);
+    }
+    // Live C3 check (rev 24): focusing a block inside a minimized layer succeeds and un-minimizes it.
+    try api.focusBlock(sid, b2);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        for (v.value.windows[0].panes) |p| if (std.mem.eql(u8, p.block_id, b2)) try testing.expect(!p.minimized);
+    }
+    // Re-minimize so `setLayerState` restore is exercised from minimized -> normal.
+    try api.setLayerState(sid, l1, true, false);
+    try api.setLayerState(sid, l1, false, true);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        for (v.value.windows[0].panes) |p| if (std.mem.eql(u8, p.block_id, b2)) try testing.expect(!p.minimized);
+    }
+    // Dock b2 back onto b1 via moveBlock.
+    try api.moveBlock(sid, b2, b1, false, false);
+    {
+        var v = try api.view(sid);
+        defer v.deinit();
+        for (v.value.windows[0].panes) |p| if (std.mem.eql(u8, p.block_id, b2)) try testing.expect(!p.floating);
+    }
 }
 
 test "api: every answer type, and every call the fake answers, fail cleanly at each allocation" {

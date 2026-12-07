@@ -1079,6 +1079,75 @@ pub const Fake = struct {
             };
             f.last_focus_len = (rec catch return f.respondError(c, id, "bad_request", 400, "id too long")).len;
             return f.respond(c, id, .{ .revision = 4 });
+        } else if (std.mem.eql(u8, method, "session.move_block")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const bid = strField(p, "block_id") orelse return f.respondError(c, id, "bad_request", 400, "block_id required");
+            const anchor = strField(p, "anchor_block_id") orelse return f.respondError(c, id, "bad_request", 400, "anchor_block_id required");
+            const dir = strField(p, "direction") orelse "horizontal";
+            const side = strField(p, "side") orelse "after";
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "move {s} {s} {s} {s}", .{ bid, anchor, dir, side }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .created_split_id = "split:moved", .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.swap_blocks")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const bid = strField(p, "block_id") orelse return f.respondError(c, id, "bad_request", 400, "block_id required");
+            const other = strField(p, "other_block_id") orelse return f.respondError(c, id, "bad_request", 400, "other_block_id required");
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "swap {s} {s}", .{ bid, other }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.move_window")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const wid = strField(p, "window_id") orelse return f.respondError(c, id, "bad_request", 400, "window_id required");
+            const before = strField(p, "before_window_id") orelse "end";
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "move_window {s} {s}", .{ wid, before }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.float_block")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const bid = strField(p, "block_id") orelse return f.respondError(c, id, "bad_request", 400, "block_id required");
+            const bv = p.get("bounds") orelse return f.respondError(c, id, "bad_request", 400, "bounds required");
+            if (bv != .array or bv.array.items.len != 4) return f.respondError(c, id, "bad_request", 400, "bad bounds");
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "float {s}", .{bid}) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .layer_id = "layer:floated", .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.raise_layer")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const lid = strField(p, "layer_id") orelse return f.respondError(c, id, "bad_request", 400, "layer_id required");
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "raise {s}", .{lid}) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.set_layer_state")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const lid = strField(p, "layer_id") orelse return f.respondError(c, id, "bad_request", 400, "layer_id required");
+            const st = strField(p, "state") orelse return f.respondError(c, id, "bad_request", 400, "state required");
+            if (!std.mem.eql(u8, st, "normal") and !std.mem.eql(u8, st, "minimized")) return f.respondError(c, id, "bad_request", 400, "bad state");
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "state {s} {s}", .{ lid, st }) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.resize_layer")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const lid = strField(p, "layer_id") orelse return f.respondError(c, id, "bad_request", 400, "layer_id required");
+            const bv = p.get("bounds") orelse return f.respondError(c, id, "bad_request", 400, "bounds required");
+            if (bv != .array or bv.array.items.len != 4) return f.respondError(c, id, "bad_request", 400, "bad bounds");
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "place {s}", .{lid}) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .revision = 5 });
+        } else if (std.mem.eql(u8, method, "session.new_layer")) {
+            const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
+            _ = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");
+            const bv = p.get("bounds") orelse return f.respondError(c, id, "bad_request", 400, "bounds required");
+            if (bv != .array or bv.array.items.len != 4) return f.respondError(c, id, "bad_request", 400, "bad bounds");
+            const wid = strField(p, "window_id") orelse "active";
+            const rec = std.fmt.bufPrint(&f.last_focus_buf, "new_layer {s}", .{wid}) catch return f.respondError(c, id, "bad_request", 400, "id too long");
+            f.last_focus_len = rec.len;
+            return f.respond(c, id, .{ .layer_id = "layer:new", .block_ids = .{"block:new-float"}, .revision = 5 });
         } else if (std.mem.eql(u8, method, "session.set_label")) {
             const sid = strField(p, "session_id") orelse return f.respondError(c, id, "bad_request", 400, "session_id required");
             const s = f.findSession(sid) orelse return f.respondError(c, id, "session_not_found", 404, "session not found");

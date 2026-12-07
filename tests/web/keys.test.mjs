@@ -1065,3 +1065,63 @@ test('floating layers keep Rex stacking order, assign distinct z-levels, and sep
   const d = K.splitDecision({w: oneAndFloat, setting: 'auto', view: 'desktop', kindOk: true, W: 1600, H: 1000, sizes: new Map([['T', {cols: 120, rows: 40}]])});
   assert.equal(d.live, true);
 });
+
+// ---- 0.6.0 C2, C3, C4: pane/tab moves, floating layer bounds, and follow focus ----
+test('dropZone maps edges to move sides and centre to swap, and tabReorderTarget computes before', () => {
+  const box = {x: 100, y: 100, w: 400, h: 200};
+  assert.equal(K.dropZone(300, 200, box), 'center');
+  assert.equal(K.dropZone(120, 200, box), 'left');
+  assert.equal(K.dropZone(480, 200, box), 'right');
+  assert.equal(K.dropZone(300, 110, box), 'top');
+  assert.equal(K.dropZone(300, 290, box), 'bottom');
+  assert.equal(K.dropZone(50, 200, box), null);
+  assert.deepEqual(K.dropHighlightBox(box, 'left'), {x: 100, y: 100, w: 200, h: 200});
+  assert.deepEqual(K.dropHighlightBox(box, 'bottom'), {x: 100, y: 200, w: 400, h: 100});
+  assert.deepEqual(K.dropHighlightBox(box, 'center'), box);
+
+  const wins = ['w1', 'w2', 'w3'];
+  assert.deepEqual(K.tabReorderTarget(wins, 'w3', 'w1', false), {window: 'w3', before: 'w1'});
+  assert.deepEqual(K.tabReorderTarget(wins, 'w1', 'w3', true), {window: 'w1', before: null});
+  assert.deepEqual(K.tabReorderTarget(wins, 'w1', 'w2', true), {window: 'w1', before: 'w3'});
+  assert.equal(K.tabReorderTarget(wins, 'w1', 'w2', false), null); // already before w2
+  assert.equal(K.tabReorderTarget(wins, 'w2', 'w1', true), null);  // already after w1
+  assert.equal(K.tabReorderTarget(wins, 'w1', 'w1', false), null);
+});
+
+test('floating layer bounds clamp strictly inside [0, 1] for move and resize', () => {
+  assert.deepEqual(K.clampLayerBounds([-0.2, -0.1, 0.5, 0.4]), [0, 0, 0.5, 0.4]);
+  assert.deepEqual(K.clampLayerBounds([0.8, 0.8, 0.5, 0.5]), [0.5, 0.5, 0.5, 0.5]);
+  assert.deepEqual(K.clampLayerBounds([0.2, 0.2, 0.01, 0.01]), [0.2, 0.2, 0.05, 0.05]);
+  const moved = K.moveLayerBounds([0.2, 0.2, 0.4, 0.4], 0.5, -0.3);
+  assert.deepEqual(moved, [0.6, 0, 0.4, 0.4]);
+  assert.ok(moved[0] + moved[2] <= 1 && moved[1] + moved[3] <= 1);
+  const grown = K.resizeLayerBounds([0.3, 0.3, 0.4, 0.4], 0.5, 0.5);
+  assert.deepEqual(grown, [0.3, 0.3, 0.7, 0.7]);
+  const shrunk = K.resizeLayerBounds([0.3, 0.3, 0.4, 0.4], -0.9, -0.9);
+  assert.deepEqual(shrunk, [0.3, 0.3, 0.05, 0.05]);
+});
+
+test('followFocusDecision is opt-in, switches on external focus change, ignores own echo, and guards typing', () => {
+  const mkTree = (focused, activeWin = 'w1') => [{
+    id: 's1',
+    blocks: [{id: 'b1', label: 'sh1'}, {id: 'b2', label: 'sh2'}],
+    windows: [
+      {id: 'w1', active: activeWin === 'w1', focused: activeWin === 'w1' ? focused : 'b1'},
+      {id: 'w2', active: activeWin === 'w2', focused: activeWin === 'w2' ? focused : 'b2'},
+    ],
+  }];
+  const cur = {session: 's1', block: 'b1'};
+  const prev = mkTree('b1'), next = mkTree('b2');
+  // Off by default: does nothing.
+  assert.deepEqual(K.followFocusDecision({enabled: false, prevTree: prev, nextTree: next, current: cur, ownFocus: null, lastKeyMs: 0, nowMs: 5000}), {act: 'none'});
+  // On and idle: switches without echoing focus.
+  assert.deepEqual(K.followFocusDecision({enabled: true, prevTree: prev, nextTree: next, current: cur, ownFocus: null, lastKeyMs: 1000, nowMs: 5000}), {act: 'switch', session: 's1', block: 'b2'});
+  // Unchanged focus on a routine tree refresh: does nothing.
+  assert.deepEqual(K.followFocusDecision({enabled: true, prevTree: next, nextTree: next, current: cur, ownFocus: null, lastKeyMs: 0, nowMs: 5000}), {act: 'none'});
+  // Echo of our own focus request: ignored and cleared.
+  assert.deepEqual(K.followFocusDecision({enabled: true, prevTree: prev, nextTree: next, current: cur, ownFocus: {session: 's1', block: 'b2', at: 4500}, lastKeyMs: 0, nowMs: 5000}), {act: 'none', clearOwn: true});
+  // Key sent within the last second: shows notice instead of switching.
+  assert.deepEqual(K.followFocusDecision({enabled: true, prevTree: prev, nextTree: next, current: cur, ownFocus: null, lastKeyMs: 4500, nowMs: 5000}), {act: 'notice', session: 's1', block: 'b2'});
+  // Active window change also triggers switch.
+  assert.deepEqual(K.followFocusDecision({enabled: true, prevTree: mkTree('b1', 'w1'), nextTree: mkTree('b2', 'w2'), current: cur, ownFocus: null, lastKeyMs: 0, nowMs: 5000}), {act: 'switch', session: 's1', block: 'b2'});
+});
