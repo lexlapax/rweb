@@ -1024,6 +1024,11 @@ test('after a split or a border drag, only the panes that moved are sized, at th
   assert.deepEqual(K.paneSizeRequests(rects, after, null), []);
   assert.deepEqual(K.paneSizeRequests({}, {panes: [{b: 'A', r: [0, 0, 0.001, 0.001]}]}, {cols: 100, rows: 30}), [{b: 'A', cols: 2, rows: 1}]);
   assert.deepEqual(K.paneSizeRequests({}, {panes: [{b: 'A', r: [0, 0, 1, 1]}]}, {cols: 5000, rows: 5000}), [{b: 'A', cols: 1000, rows: 1000}]);
+  // Resizing a floating pane also requests a new terminal size for it, and windowGrid falls back to floating panes.
+  const flBefore = {id: 'w', panes: [{b: 'T', r: [0, 0, 1, 1], f: false, m: false}, {b: 'F', r: [0.2, 0.2, 0.4, 0.4], f: true, m: false}]};
+  const flAfter = {id: 'w', panes: [{b: 'T', r: [0, 0, 1, 1], f: false, m: false}, {b: 'F', r: [0.2, 0.2, 0.6, 0.5], f: true, m: false}]};
+  assert.deepEqual(K.windowGrid(flBefore, new Map([['F', {cols: 40, rows: 16}]])), {cols: 100, rows: 40});
+  assert.deepEqual(K.paneSizeRequests(K.paneRects(flBefore), flAfter, {cols: 100, rows: 40}), [{b: 'F', cols: 60, rows: 20}]);
 });
 
 // ---- 0.6.0 C1: floating layers ----

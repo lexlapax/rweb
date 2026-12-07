@@ -1346,6 +1346,7 @@ function dockPane(s, w, bid) {
 function newFloatingPane(s, w) {
   if (!s || state.observe) return;
   state.pendingNew = {session: s.id, count: s.blocks.length, viewGen: state.viewGen, at: Date.now()};
+  notePaneChange(s, w);
   send({t: 'float_new', session: s.id, ...(w ? {window: w.id} : {})});
 }
 function buildMovePaneMenu(pop, s, b) {
@@ -1383,7 +1384,7 @@ function phoneMore(pop) {
         closePop(); send({t: 'layer', session: s.id, block: b.id, action: p.m ? 'restore' : 'minimize'});
       }).disabled = state.observe;
     } else if (p) {
-      item(pop, 'Float pane', () => { closePop(); send({t: 'float', session: s.id, block: b.id}); }).disabled = state.observe;
+      item(pop, 'Float pane', () => { closePop(); notePaneChange(s, w); send({t: 'float', session: s.id, block: b.id}); }).disabled = state.observe;
     }
     for (const ml of fl.minimized) {
       const first = ml.panes.find(x => x.t !== false) || ml.panes[0];
@@ -1632,7 +1633,10 @@ function renderSplit() {
       chip.title = `Restore floating pane: ${names}`;
       chip.onclick = () => {
         if (!first) return;
-        if (!state.observe) send({t: 'layer', session: sw.info.s.id, block: first.b, action: 'restore'});
+        if (!state.observe) {
+          notePaneChange(sw.info.s, w);
+          send({t: 'layer', session: sw.info.s.id, block: first.b, action: 'restore'});
+        }
         if (first.t !== false) openBlock(sw.info.s.id, first.b);
       };
       bar.append(chip);
@@ -1778,6 +1782,8 @@ $('stage').addEventListener('pointerdown', e => {
     rz.removeEventListener('pointermove', move); rz.removeEventListener('pointerup', end); rz.removeEventListener('pointercancel', end);
     delete rz.dataset.dragging;
     if (ev.type === 'pointerup' && bounds.some((v, i) => Math.abs(v - layer.b[i]) >= 0.005)) {
+      const ses = state.tree.find(x => x.id === sid);
+      notePaneChange(ses, ses && K.windowOf(ses, layer.panes[0].b));
       send({t: 'place_layer', session: sid, block: layer.panes[0].b, bounds});
     } else renderSplit();
   };
@@ -2154,7 +2160,7 @@ $('tab-menu').onclick = () => openPop($('tab-menu'), pop => {
       closePop(); send({t: 'layer', session: s.id, block: b.id, action: p.m ? 'restore' : 'minimize'});
     }).disabled = state.observe;
   } else if (p) {
-    item(pop, 'Float pane', () => { closePop(); send({t: 'float', session: s.id, block: b.id}); }).disabled = state.observe;
+    item(pop, 'Float pane', () => { closePop(); notePaneChange(s, w); send({t: 'float', session: s.id, block: b.id}); }).disabled = state.observe;
   }
   item(pop, 'New floating pane', () => { closePop(); newFloatingPane(s, w); }).disabled = state.observe;
   if (split.live) item(pop, 'Enlarge this pane', () => { closePop(); splitEnlarge(b.id); });

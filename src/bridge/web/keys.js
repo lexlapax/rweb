@@ -975,24 +975,25 @@
   // every pane of a window the same cell size. Null when no pane's size is known.
   function windowGrid(w, sizes) {
     const get = b => (sizes && (sizes.get ? sizes.get(b) : sizes[b])) || null;
-    const p = splitPanes(w).tiled.find(q => q.t !== false && get(q.b) && q.r[2] > 0 && q.r[3] > 0);
+    const sp = splitPanes(w);
+    const p = [...sp.tiled, ...sp.floating].find(q => q.t !== false && get(q.b) && q.r[2] > 0 && q.r[3] > 0);
     if (!p) return null;
     const k = get(p.b);
     return {cols: k.cols / p.r[2], rows: k.rows / p.r[3]};
   }
-  // Each tiled pane's rect, to compare with the window after the change.
+  // Each visible pane's rect (tiled and floating), to compare with the window after the change.
   function paneRects(w) {
-    const m = {};
-    for (const p of splitPanes(w).tiled) m[p.b] = p.r.slice();
+    const m = {}, sp = splitPanes(w);
+    for (const p of [...sp.tiled, ...sp.floating]) m[p.b] = p.r.slice();
     return m;
   }
-  // The sizes to ask for: every terminal pane of `w` that is new or whose rect moved since `before`,
-  // at the old grid's columns and rows for its new rect (rounded down, within the protocol's bounds).
+  // The sizes to ask for: every visible terminal pane of `w` that is new or whose rect moved since
+  // `before`, at the old grid's columns and rows for its new rect (rounded down, within the protocol's bounds).
   function paneSizeRequests(before, w, grid) {
     if (!w || !grid || !(grid.cols > 0 && grid.rows > 0)) return [];
     const same = (a, b) => Array.isArray(a) && a.length === b.length && a.every((v, i) => Math.abs(v - b[i]) < 1e-4);
-    const out = [];
-    for (const p of splitPanes(w).tiled) {
+    const out = [], sp = splitPanes(w);
+    for (const p of [...sp.tiled, ...sp.floating]) {
       if (p.t === false || same(before[p.b], p.r)) continue;
       const cols = Math.max(2, Math.min(PANE_MAX_CELLS, Math.floor(grid.cols * p.r[2])));
       const rows = Math.max(1, Math.min(PANE_MAX_CELLS, Math.floor(grid.rows * p.r[3])));

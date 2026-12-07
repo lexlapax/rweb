@@ -33,7 +33,7 @@ for every untrusted string.
 | P3 | Arbitrary floating-layer `bounds` (`NaN`, `Infinity`, negative, zero-size, or outside `[0, 1]`) could produce broken layouts or Rex errors | Low | Fixed: `protocol.zig` `optBounds` requires 4 finite numbers with `x >= 0`, `y >= 0`, `w >= 0.05`, `h >= 0.05`, `x + w <= 1.0 + 1e-9` (clamped into `[0, 1]` before forwarding to Rex so IEEE-754 edge sums like `0.28 + 0.72` never fail). Fuzz corpus updated. |
 | P4 | Rate limiting, observe mode, and pane-socket isolation for the 7 new commands | Medium | Checked: all 7 are in `.work` (8/s per viewer), refused in observe mode (`read-only`), and refused on pane sockets (`paneAllows` exhaustive switch, no `else`). `float_new` always uses `com.superlogical.terminal.shell`, never a client-supplied flavor. Covered by hub tests and OOM `oneOfEach`. |
 | P5 | `Follow Rex focus` could divert keystrokes into a newly focused pane or cause focus echo loops | Medium | Designed out: off by default (`followFocus` setting); ignores echoes of the page's own `focus_block`/`focus_window`; guards active typing for 1,000 ms after any outgoing key/text/paste (shows a notice instead of switching); calls `openBlock` without echoing focus back. Terminal output cannot change Rex focus. |
-| P6 | Live check of `focus_block` on a minimized floating layer (plan C3) | Info | Checked live on Rex rev 24: `session.focus_block` succeeds and un-minimizes the layer. Consistent with `focus_block` already being `.work`, refused in observe mode and on pane sockets. |
+| P6 | Live check of `focus_block` on a minimized floating layer (plan C3) | Info | Checked live on Rex revisions 24 and 31: `session.focus_block` succeeds and un-minimizes the layer. Consistent with `focus_block` already being `.work`, refused in observe mode and on pane sockets. |
 | P7 | Saving an upload body whose viewer left mid-PUT (A4) | Low | Accepted: the one-time token was issued to an authenticated non-observing viewer on that terminal and validated before reading the body; the saved file uses the same size cap, safe name, and locked `.part` file; `pasteUpload` is still gated on `mayUpload` / `view_gen`, so the path is never typed into a different view (`pasted: false`). |
 | P8 | Floating layer frames, chips, and move-pane menu render Rex labels | Low | Checked: every label in `.fchip`, `.phdr`, `buildMovePaneMenu`, and `followRexFocus` notices is written via `textContent` / `createTextNode`, never HTML. |
 | P9 | Tree frame growth from `TreeWindow.layers` | Low | Checked: bounded by `view.max_windows` (64) × `view.max_layers` (16) and `view.max_panes_per_view` (512); empty floating layers are omitted. |
@@ -41,7 +41,8 @@ for every untrusted string.
 ## Checks
 
 - `zig build test` (Debug and ReleaseSafe), `zig build fuzz -Doptimize=ReleaseSafe` (18 targets including new protocol seeds)
-- `REX_SOCKET=... zig build test -Doptimize=ReleaseSafe` against live Rex (revision 24) including `live: C2/C3`
+- `REX_SOCKET=... zig build test -Doptimize=ReleaseSafe` against live Rex revision 24 (`desktop-mac`) and `zig build rex-test -Doptimize=ReleaseSafe` against live Rex revision 31 (`linux-box`, 140/140 pass, 3 skip), both including `live: C2/C3`
+- Simulator checks against ReleaseSafe test bridges and scratch Rex servers: iPhone simulator (Mobile Safari), iPad simulator (Mobile Safari live split, stacked floating layers, raise, resize, minimize/restore, tab drag), and Android emulator (Chrome phone C2/C3/C4 menus plus A4 throttled 16 KB/s upload across mid-PUT WebSocket drop)
 - `node --test tests/web/keys.test.mjs` (72/72 passing)
 - `zig build -Dtarget=x86_64-windows-gnu` and `zig build bridge-test-bin -Dtarget=x86_64-windows-gnu`
 - `zig fmt --check src build.zig tools`

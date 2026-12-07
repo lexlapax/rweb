@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-06 (0.6.0 implementation complete in worktree `wt/next-060`, ready to test; 0.5.0 released and deployed).
+Last updated: 2026-12-07 (0.6.0 complete and verified on live Rex rev 24/31 plus iOS and Android simulators in worktree `wt/next-060`; 0.5.0 released and deployed).
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -26,7 +26,7 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-05.
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-07.
 
 **Released and deployed: 0.5.0** (tag `v0.5.0`): GitHub Release with signed `SHA256SUMS`; Homebrew tap and
 AUR `rweb-bin` at 0.5.0; deployed on every machine through `setup-repo` and checked through Serve; the
@@ -47,9 +47,11 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 (it did on 2026-12-06); the ticket's replies come by email to the owner.
 
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
-all code and security review work is complete in the worktree
-`~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`): Part A (A1–A6), Part B (B1–B6),
-Part C (C1–C4; C5 dropped), and the 0.6.0 security review ([docs/security-review-2026-12-06-060.md](../docs/security-review-2026-12-06-060.md)).
-Not merged to `main` and not pushed. **Next:** owner interactive testing (desktop, phone, Windows A5
-runtime check, and Linux rev 31 live check if desired), then merge `wt/next-060` to `main` and run the
+all code, security review, live Rex checks (rev 24 on `desktop-mac` and rev 31 on `linux-box`, 140/140 pass),
+and simulator checks (iPhone + iPad Mobile Safari, Android Chrome including throttled A4 mid-PUT WebSocket
+drop) are complete in the worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`):
+Part A (A1–A6), Part B (B1–B6), Part C (C1–C4; C5 dropped), the floating-pane sizing fix found on the iPad
+simulator, and the 0.6.0 security review ([docs/security-review-2026-12-06-060.md](../docs/security-review-2026-12-06-060.md)).
+Not merged to `main` and not pushed. **Next:** owner manual/real-device check (real soft keyboards,
+Tailscale Serve, Windows A5 runtime check if desired), then merge `wt/next-060` to `main` and run the
 0.6.0 release workflow.
