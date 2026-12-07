@@ -165,6 +165,18 @@ job profile). Nothing to take in before new work.
 The `rex` commands are unchanged since the last check (1.0.1 on the Macs, 1.0.1-preview.1 on the Linux
 machines, preview.27 on Windows); no server has restarted onto them.
 
+**2026-12-07, after 0.6.0** (the Rex half on both Macs and the Linux host; the network half against GitHub,
+ziglang.org and npm). Nothing to take in before new work.
+
+| Item | Pinned | Found | To do |
+| --- | --- | --- | --- |
+| `rex-api-revision` | 31 | 24 on both Macs (running servers 0.1.0-preview.25), 31 on `linux-box` (preview.27) | nothing |
+| `rex-llms.txt` | preview.25, preview.27 | `same` on both Macs and `linux-box` | nothing |
+| `ghostty-vt` | 1.0.2 | 1.0.2 | nothing |
+| `zig` | 0.17.1 | 0.17.1 | nothing |
+| `@xterm/xterm`, `@xterm/addon-fit`, `@wterm/core`, `@wterm/dom`, `@wterm/ghostty` | 6.0.0, 0.11.0, 0.6.1 ×3 | the same | nothing |
+| `esbuild` | 0.25.12 | 0.28.2 | nothing: kept, as above |
+
 ## 2026-12-04: Zig 0.17.1's build runner crashes on a first fetch; `tools/release.sh` fetches first
 
 The first `tools/release.sh` run for 0.4.1 stopped before the tests: the build runner (`maker`) ended

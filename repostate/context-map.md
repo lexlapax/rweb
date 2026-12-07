@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-07 (0.6.0 complete and verified on live Rex rev 24/31 plus iOS and Android simulators in worktree `wt/next-060`; 0.5.0 released and deployed).
+Last updated: 2026-12-07 (0.6.0 released, packaged for Homebrew/AUR, and post-release upstream check recorded; ready to deploy through `setup-repo`).
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -28,9 +28,11 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 
 Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-07.
 
-**Released and deployed: 0.5.0** (tag `v0.5.0`): GitHub Release with signed `SHA256SUMS`; Homebrew tap and
-AUR `rweb-bin` at 0.5.0; deployed on every machine through `setup-repo` and checked through Serve; the
-owner's own phone check passed. The post-release upstream check is recorded (nothing to take in).
+**Released: 0.6.0** (tag `v0.6.0` at `8faabc8`): GitHub Release with signed `SHA256SUMS` / `SHA256SUMS.sig`
+(macOS ARM64, Linux x86-64, Windows x86-64), Homebrew tap (`942178d`) and AUR `rweb-bin` (`7bbffbb`) at
+0.6.0, winget manifests generated. The post-release upstream check is recorded in
+[docs/upstream-check.md](../docs/upstream-check.md) (nothing to take in). **Next:** deploy `0.6.0` across
+machines through `setup-repo` and verify through Serve.
 
 **History rewritten** (owner's decision, 2026-12-05): private details were removed from every commit, the
 seven tags re-pointed, `main` and the tags force-pushed. Commit IDs before that date no longer exist;
@@ -46,12 +48,4 @@ run by `.githooks/pre-commit` and `.githooks/commit-msg`).
 before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still answers while they are served
 (it did on 2026-12-06); the ticket's replies come by email to the owner.
 
-**In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
-all code, security review, live Rex checks (rev 24 on `desktop-mac` and rev 31 on `linux-box`, 140/140 pass),
-simulator checks (iPhone + iPad Mobile Safari, Android Chrome including throttled A4 mid-PUT WebSocket drop),
-owner manual testing over Tailscale Serve, and full documentation pass (`README.md` streamlined, `CHANGELOG.md`,
-`docs/user-guide.md`, `docs/architecture.md`, `docs/file-transfer.md`, `docs/README.md`, `SECURITY.md`,
-`docs/PLAN.md`) are complete in the worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch
-`wt/next-060`). Not merged to `main` and not pushed. **Next:** tear down test bridges/Serve entries, merge
-`wt/next-060` into `main`, and run the 0.6.0 release workflow (reproducible signed archives, GitHub Release,
-Homebrew/AUR packaging, post-release upstream check, and `setup-repo` deployment) upon owner go-ahead.
+**In flight:** none. All 0.6.0 work ([docs/plan-0.6.0.md](../docs/plan-0.6.0.md)) is merged and released.

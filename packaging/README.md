@@ -29,6 +29,13 @@ At a release, after `tools/release.sh` and the GitHub Release:
    GitHub Release `.zip` URL must already be live so automated validation can fetch and hash it). Once
    merged, `winget install lexlapax.rweb` installs `rweb.exe` as a portable command alias (`rweb`).
 
+**0.6.0, 2026-12-07:** from the signed release (`v0.6.0` at `8faabc8`; `SHA256SUMS` signed with the
+release key and verified against `tools/release-signers`). Homebrew passes `brew readall --os=all --arch=all`,
+`brew style`, `brew audit --strict`, and `brew fetch` (in temporary tap `lexlapax/rweb-check`), pushed as
+`942178d`. `rweb-bin` 0.6.0 builds on Arch (`makepkg -f`, both checksums pass, binary reports `rweb 0.6.0`
+at `8faabc8`, `vt-1.0.2`, Rex API 18-31), pushed as `7bbffbb`. winget manifests generated, not submitted:
+the 0.4.0 pull request (`#496491`) is still open.
+
 **0.5.0, 2026-12-05:** from the signed release (`v0.5.0` at `915b82b`; `SHA256SUMS` signed with the
 release key and verified, also after downloading the release back). Homebrew 7.0.19 would not tap the
 earlier formula: `brew tap` loads a formula for every OS and architecture and refused one with no URL for
