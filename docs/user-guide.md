@@ -398,15 +398,23 @@ each has its own token and its own sign-in, and each `/s/<id>/` address is as se
   their last lines, and a dot per session underneath. The pill at the bottom shows the tab's panes; **+**
   splits the pane on screen to the right. Swipe sideways on the terminal for the next pane (past the last one, a
   swipe splits a new pane, as **+** does), on the header for the next tab. The key row has three groups: **Esc** and **^C**; **Enter**, **⌃ ⌥ ⇧ ⇥** and **⋯** for the extra keys, which scrolls; and at the right the arrow **joystick** (drag
-  from its centre for an arrow, hold to repeat) and the keyboard key, which hides or shows the keyboard. Picking a pane or a tab also moves Rex's focus there, as the app does.
+  from its centre for an arrow, hold to repeat) and the keyboard key, which hides or shows the keyboard. The `⋯` menu also holds **Move pane…**, **Float pane** / **Dock pane**, **Minimize** / **Restore**, and **New floating pane**. Picking a pane or a tab moves Rex's focus there, as the app does.
 - **Tablet.** Like the desktop, with the list docked on the left, open at first and collapsible.
-- **Split windows (tablet and desktop).** A Rex window with several panes is drawn as Rex lays it out
+- **Split windows and floating panes (tablet and desktop).** A Rex window with several panes is drawn as Rex lays it out
   when every pane can be read at its size (at least 9 px text, at most 8 terminals); otherwise one pane at
   a time, switched with the tabs. The focused pane (accent header) takes typing; click another to focus
-  it, or **Ctrl+Alt+arrow**. **⤢** in a pane's header (or a double-click) enlarges it; **⊞** in the tab row
-  returns. Drag a border to move it; **Split right** and **Split below** are in the tab's ⋯ menu.
-  `Layout` in the ⋯ menu can keep a split window to one pane at a time. A split or a border move made in
-  the page resizes the panes it touched to their new space; a pane another client controls keeps its size.
+  it, or press **Ctrl+Alt+arrow**. **⤢** in a pane's header (or a double-click) enlarges it; **⊞** in the tab row
+  returns. Drag a border to resize a split; drag a tiled pane's header onto another pane's edges to move,
+  onto its centre to swap (or press **Ctrl+Alt+Shift+arrow**), or onto another tab to move it there; drag tabs in
+  the tab bar to reorder windows. Floating panes draw in Rex's stacking order above the split: click to raise,
+  drag the header to move, drag the bottom-right corner handle to resize, click **—** to minimize to a chip at
+  bottom-left (click the chip to restore), or click **⬓** to dock. **Split right**, **Split below**,
+  **Float** / **Dock**, **Minimize** / **Restore**, and **New floating pane** are in the tab's ⋯ menu.
+  `Layout` in the ⋯ menu can keep a split window to one pane at a time. Layout changes made in the page
+  resize the panes they touched to their new space; a pane another client controls keeps its size.
+- **Follow Rex focus (opt-in).** Off by default in Settings (`⋯` menu). When enabled, opening a pane in another
+  Rex client switches this page to that pane unless you typed or pasted within the last second (in which case
+  the page stays put and shows a notice).
 - **Sessions and terminals.** On desktop, a full-height left sidebar lists your Rex sessions and their
   terminals (with hover-revealed `+`, rename, and close actions); on phones and narrow screens it collapses
   into the **☰** slide-over drawer. The top bar shows the session, running program, folder, and listening
@@ -472,10 +480,13 @@ UNC paths `\\...`/`//...`), and with `--upload-dir DIR` upload into that one fol
 folder private if it is missing (`0700` on Unix; protected owner/`SYSTEM`/`Administrators` NTFS DACL with
 a Medium integrity label on Windows). It must be yours, closed to other users and on a trusted local disk,
 and the folders above it must pass the checks in section 12 ("Files and folders rweb checks"). Uploaded
-files never replace an existing one (names starting with `-` or Windows reserved device names are prefixed
-with `_`), and their quoted path (POSIX single-quoted on Unix, PowerShell single-quoted on Windows) is
-pasted at the prompt of the terminal you chose them for (if you switch terminals or turn on "View only"
-while it is on its way, the upload is refused). A file appears in the folder only when all of it has
+files never replace an existing one (duplicates number up to `name (99).ext`, then fall back to a random
+suffix; names starting with `-` or Windows reserved device names are prefixed with `_`), and their quoted
+path (POSIX single-quoted on Unix, PowerShell single-quoted on Windows) is pasted at the prompt of the
+terminal you chose them for. If you switch terminals or turn on "View only" before an upload starts, it is
+refused; if you switch, turn read-only, or lose the WebSocket while bytes are already uploading, the
+in-flight file finishes saving to the upload folder without pasting its path into any terminal (and queued
+files are dropped with a notice). A file appears in the folder only when all of it has
 arrived and is on disk; until then it is in `.rweb-partial/` inside the folder, which is rweb's own (what
 a stopped rweb left there is removed at the next start; do not keep files in it). `--max-transfer-mb N`
 limits the size (default 256). Turn it on only if you want the browser to have that reach. Design and
@@ -603,7 +614,7 @@ failure. It never prints the backend secret or the token.
 
 ```
 $ rweb doctor
-rweb doctor: checking rweb tailscale (rweb 0.5.0)
+rweb doctor: checking rweb tailscale (rweb 0.6.0)
   ok    Rex answers at /run/user/1000/rex/server.sock, API revision 31 (rweb speaks 18 to 31)
   ok    a bridge is listening on unix:/run/user/1000/rweb/bridge.sock
   ok    Tailscale: box.example.ts.net, signed in as you@example.com (/usr/bin/tailscale)
@@ -612,7 +623,7 @@ rweb doctor: checking rweb tailscale (rweb 0.5.0)
         if Tailscale Serve is not set up for rweb yet, run this once:
         sudo tailscale serve --bg --https=12443 unix:/run/user/1000/rweb/bridge.sock
         …
-  ok    rweb 0.5.0 is the latest release
+  ok    rweb 0.6.0 is the latest release
 rweb doctor: 5 passed, 0 notes, 1 failed
 ```
 

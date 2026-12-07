@@ -24,16 +24,17 @@
   updates them.
 - [Native Windows](windows.md): native Windows architecture, named-pipe transport, NTFS security checks, `.zip` packaging, and live Tailscale Serve verification (shipped in 0.4.0).
 - [Split layout](split-layout.md): 0.5.0's plan and record: the three views, drawing a Rex window's splits in the browser, splitting and moving borders, and how each step was checked.
+- [Plan for 0.6.0](plan-0.6.0.md): 0.6.0's analysis, steps and verification (file transfer edge cases, Zig audit leftovers, moving and floating panes, optional focus following).
 - [Upstream check](upstream-check.md): what changed upstream of rweb's pins (Rex, Ghostty, Zig, the
   vendored packages), what to do about each, and the results after each release.
 
 ## How it was reviewed
 
 Before the first release: a security review of the design, then six rounds on the release candidate;
-a seventh before 0.3.0; and a dedicated Windows security review plus round eight before 0.4.0. Each round had an external static security scan, a release-readiness review and an internal adversarial
-review in several parts. Every finding was checked against the code, and every fix has a test. Before
-each release the candidate is run live on macOS, Linux and Windows and tested from the simulators and a phone;
-the round's document records those runs.
+a seventh before 0.3.0; a dedicated Windows security review plus round eight before 0.4.0; and focused
+reviews for the 0.5.0 split-layout surface and 0.6.0 pane/transfer changes. Each round checks findings
+against the code, adds tests for every fix, and verifies candidates live on macOS, Linux, Windows, and
+simulators/phones.
 
 - [Security review](security-review-2026-11-23.md) and [security hardening](security-hardening-2026-11-23.md)
   (before Phase 4): the threat model, every finding and its fix and test.
@@ -61,6 +62,8 @@ the round's document records those runs.
   `rweb ssh` fixes, split token/cookie rate limiting, and build/release script hardening.
 - [Split layout review](security-review-2026-12-05-split.md): the 0.5.0 surface: the new browser messages,
   pane sockets, the tree frame's windows and the raised connection caps.
+- [0.6.0 review](security-review-2026-12-06-060.md): the 0.6.0 surface: moving/swapping panes, tab
+  reordering, floating layer operations, opt-in focus following, and the upload-disconnect rule change.
 - [Zig idiom audit](zig-idiom-audit-2026-11-26.md): the code against Zig's own practice, a 38-item
   checklist, and Phase B, done in 0.2.0 and after.
 

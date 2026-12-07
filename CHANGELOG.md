@@ -4,16 +4,40 @@ Versions follow [semantic versioning](https://semver.org). Newest first. `rweb -
 version, the commit it was built from, the build mode and target, the Ghostty (libghostty-vt) tag and
 the Rex API revisions it speaks.
 
-## Unreleased
+## 0.6.0 (2026-12-07)
 
-- The repository's history was rewritten to remove private details
-  ([docs/history-rewrite-2026-12-05.md](docs/history-rewrite-2026-12-05.md)): every commit ID changed and the
-  tags were moved; release archives are unchanged.
-- Commits are checked against the maintainer's private-term list, kept outside the repository
-  (`tools/private-terms-check.sh`, run by the pre-commit and commit-msg hooks).
-- `BUILDINFO` no longer records the path of the Zig used.
-- Docs: a split or border move made in the page resizes the panes it touched (the user guide said
-  otherwise); winget is marked as awaiting review; the plan's open items reviewed.
+- **Floating panes (tablet, desktop and phone):**
+  - Floating layers are drawn in Rex's stacking order with frames, distinct z-levels, and minimized restore
+    chips at the bottom-left of the stage; floating pane headers add minimize (`—`) and dock (`⬓`).
+  - Click a floating pane to raise it, drag its header to move, drag the corner handle to resize, minimize
+    to a chip, restore from the chip or menu, dock into the tiled layout, or start a new floating shell
+    (`float`, `layer`, `place_layer`, `float_new`; no `close_layer` so panes close one at a time).
+  - Floating-pane sizing (`paneRects`, `paneSizeRequests`, `windowGrid`) includes visible floating panes so
+    floating, restoring, resizing and docking size the affected terminals cleanly.
+- **Moving panes & reordering tabs:**
+  - Desktop/tablet: drag a tiled pane header onto another pane's edges (move) or centre (swap) or onto
+    another window's tab; press `Ctrl+Alt+Shift+arrow` to swap panes; drag tabs in the tab bar to reorder.
+  - Phone: `Move pane…`, `Float pane` / `Dock pane`, `Minimize` / `Restore`, and `New floating pane` in the
+    `⋯` menu; phone middle key capsule reordered to `Enter`, `⌃`, `⌥`, `⇧`, `⇥`, `⋯`.
+- **Optional focus following:** opt-in `Follow Rex focus` setting (off by default) opens the pane focused
+  in another Rex client, ignores own focus echoes, and holds the current pane with a notice if you typed or
+  pasted in the last second.
+- **File transfer edge cases:**
+  - Random suffix fallback (`stem-<8 hex>.ext`) after 100 colliding filenames.
+  - Transfer duration cap scales with size (`max(30 min, size / 32 KiB/s)`), and idle timeout resets on
+    every read (`peekGreedy(1)`).
+  - A mid-upload WebSocket drop keeps the in-flight `PUT` running, drops only queued files with a clear
+    notice, and saves the finished file unpasted (`pasted: false`) without typing its path into another
+    terminal.
+  - Windows part files re-check delete-pending / link state (`fileIsLinked`) after acquiring the byte-range
+    lock; browser retries upload `PUT` refusals on status `0` or `429`.
+- **Zig internals & verification:** single-parse Rex events (`src/rex/event.zig`, `alert.fromValue`),
+  `std.Deque` input queue, condition-based test synchronization, 18-target ReleaseSafe fuzz pass
+  (`tools/fuzz-long.sh`), `TerminalStream` rename with test-only `src/rex_fake.zig`, live Ghostty log-filter
+  check, and 0.6.0 security review ([docs/security-review-2026-12-06-060.md](docs/security-review-2026-12-06-060.md)).
+- **Repository & release hygiene:** history rewritten to remove private details
+  ([docs/history-rewrite-2026-12-05.md](docs/history-rewrite-2026-12-05.md)), pre-commit private-term hook
+  (`tools/private-terms-check.sh`), and `BUILDINFO` no longer records the Zig binary path.
 
 ## 0.5.0 (2026-12-05)
 

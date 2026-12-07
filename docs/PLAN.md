@@ -401,11 +401,11 @@ their exit conditions and the open questions are in [split-layout.md](split-layo
 become Rex windows; a split is drawn live only where every pane stays legible; a phone shows one pane
 and the layout as a tappable map; rweb draws Rex's layout and does not move Rex's focus.
 
-### Next minor release (0.6.0)
+### Minor release 0.6.0 (built & verified, ready for release)
 
-Planned (owner, 2026-12-06): file transfer edge cases, the Zig audit's leftovers, and the pane features
+Scoped (owner, 2026-12-06): file transfer edge cases, the Zig audit's leftovers, and the pane features
 0.5.0 left out (moving panes, floating panes, following focus as an option); load testing dropped and the
-watch strip dropped. Analysis, steps and order: [plan-0.6.0.md](plan-0.6.0.md).
+watch strip dropped. Analysis, steps, security review and simulator/live checks: [plan-0.6.0.md](plan-0.6.0.md).
 
 ### Later, not planned in detail
 
@@ -427,15 +427,14 @@ watch strip dropped. Analysis, steps and order: [plan-0.6.0.md](plan-0.6.0.md).
 | Rex ships its own web client | The project is small by design; stop if that happens. |
 | Licence terms forbid third-party clients | None found; ask the vendor before any public release. |
 
-## Open items (reviewed 2026-12-05)
+## Open items (reviewed 2026-12-07)
 
 The build's first open questions are answered: Serve's own-address identity behaves as read (Phase 2:
 403 for the node's own address through Serve), a terminal opens with its last 1,000 lines and the rest on
 request (Phase 2), and the DEL that Gboard sent after Enter in Phase 0 did not recur in Phase 2 or since
-wterm became the default terminal. GitHub has no open issues; these are the items still open:
+wterm became the default terminal. GitHub has no open issues; 0.6.0 closes file transfer edge cases, the Zig
+audit leftovers, moving/floating panes, and opt-in focus following. Remaining open items:
 
-- **Planned for 0.6.0** ([plan-0.6.0.md](plan-0.6.0.md)): file transfer edge cases, the Zig audit's
-  leftovers, moving and floating panes, following focus as an option.
 - **Dropped (owner, 2026-12-06):** load and stress testing (rweb serves one or two people); the watch strip
   (split-layout S5).
 - **Upstream code:** no audit of wterm, xterm.js or the wasm core (the page's CSP keeps `unsafe-inline` and

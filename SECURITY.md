@@ -15,7 +15,7 @@ and credit you in the release notes if you wish.
 
 ## Supported Versions
 
-Only the latest minor release line (`0.4.x`) receives security fixes.
+Only the latest minor release line (`0.6.x`) receives security fixes.
 
 ## Scope and Threat Model
 
@@ -61,9 +61,9 @@ On Windows (PowerShell):
 
 ```powershell
 Get-Content -Raw SHA256SUMS | ssh-keygen -Y verify -f rweb-release-signers -I rweb-release -n file -s SHA256SUMS.sig
-(Get-FileHash -Algorithm SHA256 rweb-0.4.0-windows-x86_64.zip).Hash.ToLower()
+(Get-FileHash -Algorithm SHA256 rweb-<version>-windows-x86_64.zip).Hash.ToLower()
 Select-String windows-x86_64.zip SHA256SUMS
 ```
 
 Security review records for every release are indexed in `docs/README.md` (in the source
-repository), including the latest pre-release audit in `docs/security-review-2026-12-03-round8.md`.
+repository), including the latest pre-release audit in `docs/security-review-2026-12-06-060.md`.

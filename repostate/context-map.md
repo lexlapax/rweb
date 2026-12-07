@@ -48,11 +48,10 @@ before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still an
 
 **In flight: 0.6.0** (owner's scope, 2026-12-06), planned in [docs/plan-0.6.0.md](../docs/plan-0.6.0.md):
 all code, security review, live Rex checks (rev 24 on `desktop-mac` and rev 31 on `linux-box`, 140/140 pass),
-and simulator checks (iPhone + iPad Mobile Safari, Android Chrome including throttled A4 mid-PUT WebSocket
-drop) are complete in the worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`):
-Part A (A1–A6), Part B (B1–B6), Part C (C1–C4; C5 dropped), the floating-pane sizing fix found on the iPad
-simulator, version bump to `0.6.0` in `build.zig.zon`, phone key-row middle capsule reordered to
-`Enter, ⌃, ⌥, ⇧, ⇥, ⋯` (owner, 2026-12-07), and the 0.6.0 security review ([docs/security-review-2026-12-06-060.md](../docs/security-review-2026-12-06-060.md)).
-Not merged to `main` and not pushed. **Next:** owner manual/real-device check (real soft keyboards,
-Tailscale Serve, Windows A5 runtime check if desired), then merge `wt/next-060` to `main` and run the
-0.6.0 release workflow.
+simulator checks (iPhone + iPad Mobile Safari, Android Chrome including throttled A4 mid-PUT WebSocket drop),
+owner manual testing over Tailscale Serve, and full documentation pass (`README.md` streamlined, `CHANGELOG.md`,
+`docs/user-guide.md`, `docs/architecture.md`, `docs/file-transfer.md`, `docs/README.md`, `SECURITY.md`,
+`docs/PLAN.md`) are complete in the worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch
+`wt/next-060`). Not merged to `main` and not pushed. **Next:** tear down test bridges/Serve entries, merge
+`wt/next-060` into `main`, and run the 0.6.0 release workflow (reproducible signed archives, GitHub Release,
+Homebrew/AUR packaging, post-release upstream check, and `setup-repo` deployment) upon owner go-ahead.

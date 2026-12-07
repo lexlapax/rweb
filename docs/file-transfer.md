@@ -1,7 +1,8 @@
 # File transfer: design, threat model, and what was measured
 
 Status: built and tested on macOS, 2026-11-23; updated for native Windows support and Round 8 hardening
-in 0.4.0 (2026-12-03). **Off unless the owner starts the bridge with
+in 0.4.0 (2026-12-03), and for slow-link, naming, disconnect and Windows lock-race edge cases in 0.6.0
+(2026-12-07). **Off unless the owner starts the bridge with
 `--enable-file-transfer`.** This is the separate design and review that
 [security-hardening-2026-11-23.md](security-hardening-2026-11-23.md) asked for before the feature existed.
 
@@ -94,7 +95,7 @@ into requesting**:
 
 - No per-folder allow-list for downloads, and no download of directories.
 - Transfers are not resumable and run one at a time per page.
-- Not tested through Tailscale Serve or on a phone (the transport is plain HTTP on the same origin as the
-  page, so Serve passes it through, but the 4-concurrent limit and large uploads over a slow link are untested).
+- Throttled uploads across a mid-PUT WebSocket drop were verified on the Android emulator (16 KB/s uplink);
+  multi-gigabyte or 4-concurrent transfers over Tailscale Serve remain untested.
 - A file Rex reports as larger than it is (the stream may carry more or fewer bytes than `size`) is cut at
   the limit, not at the announced size.

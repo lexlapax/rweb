@@ -293,26 +293,32 @@ mouse-wheel reports (or ↑/↓ keys if the program did not ask for the mouse).
 ## The browser protocol
 
 WebSocket at `/ws`. JSON text frames carry commands and notices; binary frames carry terminal output.
-Browser to rweb: `tree`, `open`, `close_view`, `in`, `key`, `paste`, `fit`, `redraw`, `more_history`,
-`text`, `info`, `clip`, `observe`, `new_session`, `new_terminal`, `rename_session`, `rename_block`,
-`close_block`, `destroy_session`, `term_action`, transfer requests (`ls`, `dl`, `ul`), `ping`, and `dbg`
-(keyboard diagnostics, logged only with `--debug-input`). rweb to browser: `tree`, `opened`, `theme`, `exited`, `closed`, `alert` (waiting-for-input, bell and OSC 9/777 notifications across all sessions via `event_scope: "all"` and `alert.zig`, sanitized and rate-limited per terminal and hub-wide), `mode` (what
-this page may do, `version`, this rweb's, and `update`, a newer release), `rex` (Rex up or down), `info`, `text`, `clip`, `ls`,
-`xfer`, `notice`, `error`, `pong`; a resize reaches the page as a fresh redraw. Every message is bounded
-and validated; the full list is at the top of `src/bridge/protocol.zig`.
+Browser to rweb: `pane` (secondary read-only pane socket), `tree`, `open`, `close_view`, `in`, `key`, `paste`,
+`fit`, `redraw`, `more_history`, `text`, `info`, `clip`, `peek`, `observe`, `focus_block`, `focus_window`,
+`new_session`, `new_terminal`, `rename_session`, `rename_block`, `close_block`, `destroy_session`,
+`split`, `resize_split`, `size_pane`, `move_pane`, `swap_panes`, `move_tab`, `float`, `layer`, `place_layer`,
+`float_new`, `term_action`, transfer requests (`ls`, `dl`, `ul`), `ping`, and `dbg` (keyboard diagnostics,
+logged only with `--debug-input`). rweb to browser: `tree` (including per-window splits, panes, and floating
+`layers`), `opened`, `theme`, `exited`, `closed`, `alert` (waiting-for-input, bell and OSC 9/777 notifications
+across all sessions via `event_scope: "all"` and `alert.zig`, sanitized and rate-limited per terminal and
+hub-wide), `mode` (what this page may do, `version`, this rweb's, and `update`, a newer release), `rex` (Rex
+up or down), `info`, `text`, `clip`, `peek`, `ls`, `xfer`, `notice`, `error`, `pong`; a resize reaches the
+page as a fresh redraw. Every message is bounded and validated; the full list is at the top of
+`src/bridge/protocol.zig`.
 
 ## Source layout
 
 | Path | What it is |
 | --- | --- |
-| `src/rex/` | Rex client library: `ws.zig` (WebSocket over a unix socket or Windows named pipe), `pipe_win.zig` (Windows overlapped named-pipe transport and peer SID verification), `control.zig` (hello, revisions, calls, events, reconnect), `api.zig` (typed calls), `data.zig` and `rex1.zig` (output streams), `mirror.zig` (libghostty-vt terminal), `input.zig` (ordered input), `transfer.zig` (downloads), `wire.zig` (handshake parsers), `escape.zig` (where a terminal write may end without splitting an escape sequence), `sync.zig` (lock checks for assertions), `fake.zig` (a fake Rex for tests); for measurements only, `counting.zig` (a counting allocator) and `measure.zig` (what one Rex call costs) |
-| `src/bridge/` | The program: `main.zig` (start-up, `--version`), `cli.zig` (commands and options), `layout.zig` (the two commands' defaults, the files they make, the next step they print), `access.zig` (who may talk to it), `server.zig` (HTTP and WebSocket), `protocol.zig` (browser protocol and paste sanitization), `alert.zig` (Rex alert parsing, sanitization, cooldown and rate-limit tracker), `hub.zig` (sessions, terminals, viewers), `xfer.zig` (file transfer, and the checks and explanations for files and folders), `fsparse.zig` (pure parsers of Linux's mount and ACL reports), `proc.zig` and `proc_win.zig` (bounded child-process runners for `tailscale`), `sys.zig`, `sys_win.zig` and `win_sec.zig` (POSIX and Windows OS / NTFS security primitives), `doctor.zig` (`rweb doctor`), `update.zig` (the update check), `assets.zig` (embedded page; `asset_table.zig` lists it, `tools/assetgen.zig` makes its ETags and gzip bodies at build time), `windows_smoke.zig` (standalone Windows smoke fixture), `bench.zig` (the fixed workload that measures the bridge; runs only with `RWEB_BENCH`) |
+| `src/rex/` | Rex client library: `ws.zig` (WebSocket over a unix socket or Windows named pipe), `pipe_win.zig` (Windows overlapped named-pipe transport and peer SID verification), `control.zig` (hello, revisions, calls, single-parse events, reconnect), `event.zig` (std-only event classification), `api.zig` (typed calls), `view.zig` (bounded `session.view` parser for splits and floating layers), `data.zig` (`TerminalStream`) and `rex1.zig` (output streams), `mirror.zig` (libghostty-vt terminal), `input.zig` (`std.Deque` ordered input), `transfer.zig` (downloads), `wire.zig` (handshake parsers), `escape.zig` (where a terminal write may end without splitting an escape sequence), `sync.zig` (lock checks for assertions); for measurements only, `counting.zig` (a counting allocator) and `measure.zig` (what one Rex call costs) |
+| `src/rex_fake.zig` | Test-only fake Rex server (kept out of the `rex` library module) |
+| `src/bridge/` | The program: `main.zig` (start-up, `--version`), `cli.zig` (commands and options), `layout.zig` (the two commands' defaults, the files they make, the next step they print), `access.zig` (who may talk to it), `server.zig` (HTTP and WebSocket), `protocol.zig` (browser protocol and paste sanitization), `alert.zig` (Rex alert parsing from parsed JSON trees, sanitization, cooldown and rate-limit tracker), `peek.zig` (bounded terminal tail thumbnails for the phone switcher), `hub.zig` (sessions, terminals, viewers), `xfer.zig` (file transfer, and the checks and explanations for files and folders), `fsparse.zig` (pure parsers of Linux's mount and ACL reports), `proc.zig` and `proc_win.zig` (bounded child-process runners for `tailscale`), `sys.zig`, `sys_win.zig` and `win_sec.zig` (POSIX and Windows OS / NTFS security primitives), `doctor.zig` (`rweb doctor`), `update.zig` (the update check), `assets.zig` (embedded page; `asset_table.zig` lists it, `tools/assetgen.zig` makes its ETags and gzip bodies at build time), `windows_smoke.zig` (standalone Windows smoke fixture), `bench.zig` (the fixed workload that measures the bridge; runs only with `RWEB_BENCH`) |
 | `src/bridge/web/` | The page: `index.html`, `app.js`, `app.css`, `keys.js` (pure key, touch, alert, path and theme-derivation logic, tested with Node), `wterm-shim.js`, `diag.js`, `manifest.webmanifest`; `login.html`, `login.js`, `login.css` (the token form); `lab.html`, `lab.js`, `labsel.html`, `labsel.js` (the transport and selection labs, served only with `--enable-lab`); `icons/` holds the favicons and app icons; `vendor/` holds xterm.js and wterm with their licences and checksums |
 | `src/fuzz.zig` | Fuzz targets for every parser that reads outside bytes (`zig build fuzz --fuzz`) |
 | `tests/web/` | Tests for the page's logic (`zig build web-test`) |
 | `assets/logo/` | The logo's SVG sources, the social preview and `build.sh`, which exports the rasters (the page's icons are in `src/bridge/web/icons/`) |
 | `assets/screenshots/` | The README's and the user guide's screenshots (also in the release archives) |
-| `tools/` | `dist.sh` and `release.sh` (release archives, signed; `release-base.test.sh` checks its folder rules; `release-signers` holds the release key), `packaging.sh` (the Homebrew formula, AUR package, and Windows winget manifests from a release), `upstream-check.sh` and `upstream.lock` (what changed upstream of the pins; `upstream-check.test.sh` checks its Rex half), `vendor/` (rebuilds the vendored browser code), `assetgen.zig` (the page's table, ETags and gzip bodies, run by the build), `gitcommit.zig` (pure-Zig commit stamper), `notices.py` (third-party notices; `licenses/` holds licence texts a package does not ship) |
+| `tools/` | `dist.sh` and `release.sh` (release archives, signed; `release-base.test.sh` checks its folder rules; `release-signers` holds the release key), `packaging.sh` (the Homebrew formula, AUR package, and Windows winget manifests from a release), `upstream-check.sh` and `upstream.lock` (what changed upstream of the pins; `upstream-check.test.sh` checks its Rex half), `fuzz-long.sh` (logged 18-target ReleaseSafe fuzz runner), `private-terms-check.sh` (pre-commit/commit-msg check against an external private-term list), `vendor/` (rebuilds the vendored browser code), `assetgen.zig` (the page's table, ETags and gzip bodies, run by the build), `gitcommit.zig` (pure-Zig commit stamper), `notices.py` (third-party notices; `licenses/` holds licence texts a package does not ship) |
 | `packaging/`, `contrib/` | The Homebrew formula, AUR, and Windows winget templates; the systemd unit and LaunchAgent shipped in the archive |
 
 ## Pinned dependencies
@@ -333,4 +339,4 @@ and validated; the full list is at the top of `src/bridge/protocol.zig`.
 - [SECURITY.md](../SECURITY.md) and [security-hardening-2026-11-23.md](security-hardening-2026-11-23.md): security policy, threat model, and early hardening.
 - [file-transfer.md](file-transfer.md): file transfer design and limits.
 - [vendored-browser-code.md](vendored-browser-code.md): where each vendored browser file comes from.
-- [The security review rounds](README.md), including the [Windows review](security-review-2026-12-02-windows.md) and the latest [round 8](security-review-2026-12-03-round8.md).
+- [The security review rounds](README.md), including the [Windows review](security-review-2026-12-02-windows.md), [split layout review](security-review-2026-12-05-split.md), and [0.6.0 review](security-review-2026-12-06-060.md).
