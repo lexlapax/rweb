@@ -56,6 +56,11 @@ test('the key rows are what the owner asked for, and every entry is usable', () 
     K.ROW_MAIN.slice(0, 4).map(k => [k.label, k.tone || null]),
     [['Enter', 'primary'], ['^C', 'danger'], ['Esc', 'warn'], ['Tab', null]],
   );
+  // Phone collapsed capsule order: Esc, ^C | Enter, ⌃, ⌥, ⇧, ⇥ (, ⋯).
+  assert.deepEqual(
+    K.ROW_MAIN.filter(k => k.po).sort((a, b) => a.po - b.po).map(k => k.label),
+    ['Esc', '^C', 'Enter', 'Ctrl', 'Alt', 'Shift', 'Tab'],
+  );
   for (const k of [...K.ROW_MAIN, ...K.ROW_MORE]) {
     assert.ok(k.label && (k.latch || k.key), `entry ${k.label} does something`);
     if (k.latch) assert.ok(['ctrl', 'alt', 'shift'].includes(k.latch));

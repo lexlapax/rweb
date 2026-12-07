@@ -51,7 +51,8 @@ all code, security review, live Rex checks (rev 24 on `desktop-mac` and rev 31 o
 and simulator checks (iPhone + iPad Mobile Safari, Android Chrome including throttled A4 mid-PUT WebSocket
 drop) are complete in the worktree `~/projects/lexlapax/.worktrees/rweb/next-060` (branch `wt/next-060`):
 Part A (A1–A6), Part B (B1–B6), Part C (C1–C4; C5 dropped), the floating-pane sizing fix found on the iPad
-simulator, and the 0.6.0 security review ([docs/security-review-2026-12-06-060.md](../docs/security-review-2026-12-06-060.md)).
+simulator, version bump to `0.6.0` in `build.zig.zon`, phone key-row middle capsule reordered to
+`Enter, ⌃, ⌥, ⇧, ⇥, ⋯` (owner, 2026-12-07), and the 0.6.0 security review ([docs/security-review-2026-12-06-060.md](../docs/security-review-2026-12-06-060.md)).
 Not merged to `main` and not pushed. **Next:** owner manual/real-device check (real soft keyboards,
 Tailscale Serve, Windows A5 runtime check if desired), then merge `wt/next-060` to `main` and run the
 0.6.0 release workflow.

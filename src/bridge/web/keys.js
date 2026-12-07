@@ -72,15 +72,15 @@
   // send text; `repeat` keys repeat while held.
   // Enter, ^C and Esc come first (emphasized as primary action keys) so they show without scrolling.
   const ROW_MAIN = [
-    // `po` is the key's place in the phone's row and `sym` its label there, in Rex for iOS's order and
-    // symbols (the owner's screenshot, 2026-12-05): Esc and ^C (rweb's), then ⌃ ⌥ ⇧ ⇥ and Enter.
-    {label: 'Enter', key: 'enter', tone: 'primary', po: 14},
+    // `po` is the key's place in the phone's row and `sym` its label there: Esc and ^C on the left,
+    // then Enter, ⌃ ⌥ ⇧ ⇥ and ⋯ in the middle capsule (owner, 2026-12-07).
+    {label: 'Enter', key: 'enter', tone: 'primary', po: 10},
     {label: '^C', key: 'key_c', mods: {ctrl: true}, title: 'Ctrl+C', tone: 'danger', po: 2},
     {label: 'Esc', key: 'escape', tone: 'warn', po: 1},
-    {label: 'Tab', key: 'tab', po: 13, sym: '⇥'},
-    {label: 'Ctrl', latch: 'ctrl', po: 10, sym: '⌃'},
-    {label: 'Alt', latch: 'alt', po: 11, sym: '⌥'},
-    {label: 'Shift', latch: 'shift', po: 12, sym: '⇧'},
+    {label: 'Tab', key: 'tab', po: 14, sym: '⇥'},
+    {label: 'Ctrl', latch: 'ctrl', po: 11, sym: '⌃'},
+    {label: 'Alt', latch: 'alt', po: 12, sym: '⌥'},
+    {label: 'Shift', latch: 'shift', po: 13, sym: '⇧'},
     {label: '↑', key: 'arrow_up', repeat: true, title: 'Up'},
     {label: '↓', key: 'arrow_down', repeat: true, title: 'Down'},
     {label: '←', key: 'arrow_left', repeat: true, title: 'Left'},

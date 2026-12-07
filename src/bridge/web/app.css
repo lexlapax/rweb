@@ -901,6 +901,7 @@ dialog input, dialog textarea {
 :root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="1"],
 :root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="10"] { border-radius: 19px 0 0 19px; padding-left: 8px; }
 :root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="10"] { margin-left: 8px; }
+:root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="10"][data-w="wide"] { width: 56px; }
 :root[data-view="phone"] #keys:not(.expanded) #keys-main button[data-po="2"],
 :root[data-view="phone"] #keys:not(.expanded) [data-pos="toggle"] { border-radius: 0 19px 19px 0; padding-right: 8px; }
 :root[data-view="phone"] #keys:not(.expanded) [data-pos="toggle"] { box-shadow: none; margin-right: 8px; }
