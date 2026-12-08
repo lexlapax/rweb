@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-07 (0.6.0 released, packaged for Homebrew/AUR, and post-release upstream check recorded; ready to deploy through `setup-repo`).
+Last updated: 2026-12-08 (re-vendored repostate 1.9.4; 0.6.0 released, packaged for Homebrew/AUR, and post-release upstream check recorded; ready to deploy through `setup-repo`).
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -26,7 +26,7 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-07.
+Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-08 (workflow tooling: re-vendored public-safe `repostate/repostate.py` 1.8.0 -> 1.9.4; no Zig or JS code changed; `zig fmt --check`, `repostate verify`, and `private-terms-check` passed).
 
 **Released: 0.6.0** (tag `v0.6.0` at `8faabc8`): GitHub Release with signed `SHA256SUMS` / `SHA256SUMS.sig`
 (macOS ARM64, Linux x86-64, Windows x86-64), Homebrew tap (`942178d`) and AUR `rweb-bin` (`7bbffbb`) at

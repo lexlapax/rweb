@@ -36,34 +36,41 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tomllib
 from collections import deque
+from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any, Callable
 
-ENGINE_VERSION = "1.8.0"
+ENGINE_VERSION = "1.9.4"
+IS_WINDOWS = os.name == "nt"
 
 PRIVACY_LEVELS = ("general", "personal", "private")
 VISIBILITY_LEVELS = ("public", "private")
 TRUST_LEVELS = ("trusted", "web_tainted", "outside_tainted")
-SESSION_ENV_KEYS = (
-    "REX_BLOCK",
-    "REX_PANE_ID",
-    "REX_SESSION_ID",
+CONVERSATION_ENV_KEYS = (
     "ANTIGRAVITY_CONVERSATION_ID",
     "AGY_CONVERSATION_ID",
     "CLAUDE_SESSION_ID",
     "CODEX_THREAD_ID",
     "CODEX_SESSION_ID",
     "PI_SESSION_ID",
+)
+REX_ENV_KEYS = ("REX_BLOCK", "REX_PANE_ID", "REX_SESSION_ID")
+TERMINAL_ENV_KEYS = (
+    *REX_ENV_KEYS,
     "TMUX_PANE",
     "TERM_SESSION_ID",
     "KITTY_WINDOW_ID",
     "WEZTERM_PANE",
+    "WT_SESSION",
     "WINDOWID",
 )
+SESSION_ENV_KEYS = CONVERSATION_ENV_KEYS + TERMINAL_ENV_KEYS
 AGENT_SESSION_ENV_KEYS = (
     "ANTIGRAVITY_CONVERSATION_ID",
     "ANTIGRAVITY_AGENT",
@@ -135,6 +142,8 @@ def run_git(repo: Path, *args: str, check: bool = False) -> subprocess.Completed
         cwd=repo,
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if check and proc.returncode != 0:
         detail = (proc.stdout + proc.stderr).strip()
@@ -349,17 +358,26 @@ def effective_reads(flat: dict[str, dict[str, Any]], state_id: str) -> list[str]
 # ------------------------------------------------------------------ orthogonal IFC trust state
 
 
+_hook_conversation: ContextVar[str | None] = ContextVar("hook_conversation", default=None)
+
+
 def resolve_session_id() -> str:
     """Derive a session ID scoped to the active harness or terminal pane."""
     explicit = os.environ.get("REPOSTATE_SESSION_ID")
     if explicit:
         return explicit
-    for key in SESSION_ENV_KEYS:
+    if native := _hook_conversation.get():
+        return native
+    # Hook payloads already use the native conversation ID verbatim.
+    for key in CONVERSATION_ENV_KEYS:
+        if value := os.environ.get(key):
+            return value
+    for key in TERMINAL_ENV_KEYS:
         val = os.environ.get(key)
         if val:
             return f"{key.lower()}-{val}"
     try:
-        if sys.stdin.isatty():
+        if sys.stdin.isatty() and hasattr(os, "ttyname"):  # no ttyname on Windows
             tty = os.ttyname(0)
             return f"tty-{Path(tty).name}"
     except OSError:
@@ -367,11 +385,11 @@ def resolve_session_id() -> str:
     return f"ppid-{os.getppid()}"
 
 
-def session_file_path() -> Path:
+def session_file_path(session_id: str | None = None) -> Path:
     explicit = os.environ.get("REPOSTATE_SESSION_FILE")
     if explicit:
         return Path(explicit)
-    session_id = resolve_session_id()
+    session_id = session_id or resolve_session_id()
     safe = re.sub(r"[^a-zA-Z0-9._-]", "_", session_id)
     base = Path(os.environ.get("REPOSTATE_SESSION_DIR", str(DEFAULT_SESSION_DIR)))
     return base / f"{safe}.json"
@@ -391,11 +409,62 @@ def _session_expired(updated_at: str | None) -> bool:
     return age > ttl_hours * 3600
 
 
+def legacy_session_records(session_id: str) -> Iterator[tuple[str, str, dict]]:
+    """Read only exact old CLI names. Unowned v1 Rex records age out in place."""
+    if os.environ.get("REPOSTATE_SESSION_FILE"):
+        return
+    aliases = [f"{key.lower()}-{session_id}" for key in CONVERSATION_ENV_KEYS]
+    # The old CLI checked Rex before native identity. Plain terminal sessions
+    # keep their own files. Explicit worker identities do not inherit a pane.
+    pane = None
+    if _hook_conversation.get() == session_id or any(os.environ.get(key) == session_id for key in CONVERSATION_ENV_KEYS):
+        pane = next((f"{key.lower()}-{os.environ[key]}" for key in REX_ENV_KEYS if os.environ.get(key)), None)
+        if pane:
+            aliases.append(pane)
+    for alias in aliases:
+        path = session_file_path(alias)
+        if not path.is_file() or path == session_file_path(session_id):
+            continue
+        record = read_json(path)
+        if _session_expired(record.get("updated_at")) or (alias == pane and record.get("version", 1) >= 2):
+            continue
+        digest = hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
+        yield alias, digest, record
+
+
+def inherit_trust(state: dict, previous: dict) -> None:
+    """Retain restrictions from both sides of a previously split identity."""
+    levels = (state["integrity"], previous.get("integrity", "trusted"))
+    if any(level not in TRUST_LEVELS for level in levels):
+        raise RepostateError("Unrecognized legacy trust level.", exit_code=2)
+    for field in ("shared_context", "profile"):
+        value = previous.get(field)
+        if value and state.get(field) not in (None, value):
+            raise RepostateError(f"Conflicting active trust records for {field}.", exit_code=2)
+        if value:
+            state[field] = value
+    if levels == ("web_tainted", "web_tainted"):
+        if state.get("allowed_target_repo") != previous.get("allowed_target_repo"):
+            raise RepostateError("Conflicting active web pins for this conversation.", exit_code=2)
+        if state.get("allowed_target_cluster") != previous.get("allowed_target_cluster"):
+            state["allowed_target_cluster"] = None
+    elif levels == ("trusted", "web_tainted"):
+        for field in ("allowed_target_repo", "allowed_target_cluster"):
+            state[field] = previous.get(field)
+    state["integrity"] = max(levels, key=TRUST_LEVELS.index)
+    for field in ("private_read", "recall_untrusted"):
+        state[field] = bool(state.get(field) or previous.get(field))
+    for source in previous.get("private_read_sources") or []:
+        if source not in state["private_read_sources"]:
+            state["private_read_sources"].append(source)
+
+
 def load_trust_state() -> dict[str, Any]:
-    path = session_file_path()
+    session_id = resolve_session_id()
+    path = session_file_path(session_id)
     fresh = {
-        "version": 1,
-        "session_id": resolve_session_id(),
+        "version": 2,
+        "session_id": session_id,
         "integrity": "trusted",
         "allowed_target_repo": None,
         "allowed_target_cluster": None,
@@ -404,20 +473,31 @@ def load_trust_state() -> dict[str, Any]:
         "private_read_sources": [],
         "updated_at": utc_now(),
     }
-    if not path.is_file():
-        return fresh
-    data = read_json(path)
+    data = read_json(path) if path.is_file() else fresh
     if _session_expired(data.get("updated_at")):
-        return fresh
-    data.setdefault("session_id", resolve_session_id())
-    data.setdefault("allowed_target_cluster", None)
-    data.setdefault("private_read", False)
-    data.setdefault("private_read_sources", [])
+        data = fresh
+    data = {**fresh, **data}
+    acknowledged = data.get("legacy_reset", {})
+    for alias, digest, record in legacy_session_records(session_id):
+        if acknowledged.get(alias) != digest:
+            inherit_trust(data, record)
     return data
 
 
+def restricted_recall() -> bool:
+    """Select readable stores before searching any private paths or returning metadata."""
+    if os.environ.get("REPOSTATE_PROFILE") == "web":
+        return True
+    try:
+        trust = load_trust_state()
+        return trust.get("integrity") != "trusted" or bool(trust.get("shared_context"))
+    except (OSError, ValueError, AttributeError, RepostateError):
+        return True
+
+
 def save_trust_state(trust: dict[str, Any]) -> None:
-    trust["session_id"] = trust.get("session_id") or resolve_session_id()
+    trust.setdefault("version", 2)
+    trust["session_id"] = resolve_session_id()
     trust["updated_at"] = utc_now()
     write_json(session_file_path(), trust)
 
@@ -697,7 +777,7 @@ def guard_context_map_exists(ctx: EvalContext) -> tuple[bool, str]:
 def guard_no_attribution_in_staged(ctx: EvalContext) -> tuple[bool, str]:
     if not ctx.machine.get("policy", {}).get("attribution_scan", True):
         return True, "attribution scan disabled"
-    diff = run_git(ctx.repo, "diff", "--cached", "--unified=0")
+    diff = run_git(ctx.repo, "diff", "--cached", "--unified=0", "--", ".", ":!repostate/machine.json")
     if diff.returncode != 0:
         return False, "failed to read staged diff"
     added = "\n".join(
@@ -756,7 +836,31 @@ def _check_env_for_command(cmd: str) -> dict[str, str]:
         if keep_index and key == "GIT_INDEX_FILE":
             continue
         env.pop(key, None)
+    if IS_WINDOWS:
+        env.setdefault("MSYS", "winsymlinks:nativestrict")  # Git bash `ln -s` makes real links
     return env
+
+
+def git_bash() -> str | None:
+    """Git for Windows' bash.exe next to git.exe (never WSL's System32 bash); None elsewhere."""
+    if not IS_WINDOWS:
+        return None
+    git_exe = shutil.which("git")
+    if not git_exe:
+        return None
+    for parent in list(Path(git_exe).resolve().parents)[:3]:
+        candidate = parent / "bin" / "bash.exe"
+        if candidate.is_file():
+            return str(candidate)
+    return None
+
+
+def shell_run_args(cmd: str) -> tuple[list[str] | str, bool]:
+    """Check commands are POSIX shell lines; on Windows they run under Git bash, not cmd.exe."""
+    bash = git_bash()
+    if bash:
+        return [bash, "-c", cmd], False
+    return cmd, True
 
 
 def _staged_paths(repo: Path) -> list[str]:
@@ -837,13 +941,16 @@ def guard_run_checks_and_record_receipt(ctx: EvalContext) -> tuple[bool, str]:
         return True, f"would run {len(checks)} check command(s)"
     results: list[dict[str, Any]] = []
     for cmd in checks:
+        run_args, use_shell = shell_run_args(cmd)
         proc = subprocess.run(
-            cmd,
+            run_args,
             cwd=ctx.repo,
             env=_check_env_for_command(cmd),
-            shell=True,
+            shell=use_shell,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         results.append({"command": cmd, "returncode": proc.returncode})
         if proc.returncode != 0:
@@ -1047,6 +1154,7 @@ def _record_private_read(
     forbid_web = (
         bool(policy.get("forbid_web_in_session"))
         or explicit_path_privacy
+        or repo_name == "proposals"
     )
     allow_cluster_web = bool(policy.get("allow_cluster_web_research")) and not explicit_path_privacy
     sources = trust.setdefault("private_read_sources", [])
@@ -1083,12 +1191,30 @@ def _record_private_read(
     save_trust_state(trust)
 
 
+def _private_history_dir() -> Path | None:
+    """Optional local history archive directory provided by the companion profiles module when installed."""
+    tools_dir = Path(__file__).resolve().parent
+    if not (tools_dir / "profiles.py").is_file():
+        return None
+    try:
+        if str(tools_dir) not in sys.path:
+            sys.path.insert(0, str(tools_dir))
+        import profiles as _profiles
+        fn = getattr(_profiles, "history_dir", None)
+        return fn() if callable(fn) else None
+    except Exception:
+        return None
+
+
 def guard_pre_read(
     target_path: Path,
     clusters_dir: Path | None = None,
     session_id: str | None = None,
 ) -> tuple[bool, str]:
     """Deterministic pre-read IFC gate: records private-store reads when trusted; blocks private reads when tainted."""
+    hdir = _private_history_dir()
+    if hdir is not None and target_path.expanduser().resolve().is_relative_to(hdir):
+        return False, "Private history archive. Use the aggregate retrospective or the local operator review."
     repo = find_enclosing_repostate_repo(target_path)
     if repo is None:
         return True, "outside repostate-managed repository"
@@ -1109,13 +1235,14 @@ def guard_pre_read(
         trust = load_trust_state()
         machine = load_machine(repo, clusters_dir=clusters_dir)
         shared = trust.get("shared_context")
-        if shared and str(machine.get("repo") or repo.name) != shared:
+        target_repo_name = str(machine.get("repo") or repo.name)
+        if shared and not _shared_context_allows(shared, repo, target_repo_name):
             privacy, _ = resolve_path_privacy(machine, rel_str)
             if privacy == "private":
                 return (
                     False,
                     f"Blocked by IFC trust policy: this session works in '{shared}', a repo other people write, "
-                    f"so it cannot read private store '{machine.get('repo') or repo.name}"
+                    f"so it cannot read private store '{target_repo_name}"
                     f"{':' + rel_str.split('/', 1)[0] if rel_str else ''}'. Use a session started in the index repo.",
                 )
         if trust.get("integrity", "trusted") == "trusted":
@@ -1162,7 +1289,8 @@ def guard_pre_web(
             return (
                 False,
                 "Blocked by session profile: this is a private-profile session, which never reads the web "
-                "directly. Run the lookup in an isolated web worker or start a web-profile session.",
+                "directly. Run the lookup in an isolated web worker or start a "
+                "web-profile session (profile run web).",
             )
 
         raw_sources = trust.get("private_read_sources") or []
@@ -1283,6 +1411,9 @@ def guard_pre_edit(
     session_id: str | None = None,
 ) -> tuple[bool, str]:
     """Deterministic pre-edit gate: enforces IFC trust, worktree policy, and workflow entry."""
+    hdir = _private_history_dir()
+    if hdir is not None and target_path.expanduser().resolve().is_relative_to(hdir):
+        return False, "Private history archive. Use the aggregate retrospective or the local operator review."
     repo = find_enclosing_repostate_repo(target_path)
     if repo is None:
         return True, "outside repostate-managed repository"
@@ -1662,8 +1793,7 @@ def route_prompt(
         if not sname or not triggers:
             continue
         if any(re.search(pat, text_lower) for pat in triggers if isinstance(pat, str)):
-            is_research_skill = bool(skill.get("project_scoped_research"))
-            if is_research_skill and (matched_non_concierge_repos or cwd_non_concierge):
+            if skill.get("project_scoped_outside_concierge") and (matched_non_concierge_repos or cwd_non_concierge):
                 target_list = ", ".join(matched_non_concierge_repos or [cwd_non_concierge or ""])
                 lines.append(
                     f"- Skill match: {sname} (project-scoped for {target_list}) — "
@@ -1671,7 +1801,7 @@ def route_prompt(
                 )
             else:
                 lines.append(f"- Skill match: {sname} — {hint}")
-            if is_research_skill:
+            if skill.get("warn_on_forbid_web_private_read"):
                 forbidden_priv = sorted({
                     str(s.get("scope") or s.get("repo"))
                     for s in (trust.get("private_read_sources") or [])
@@ -1743,11 +1873,16 @@ WEB_TOOLS_BY_HARNESS: dict[str, frozenset[str]] = {
 }
 
 
-SHELL_TOOL_NAMES = frozenset({"Bash", "bash", "shell", "exec_command", "run_shell_command", "run_command"})
+SHELL_TOOL_NAMES = frozenset({
+    "Bash", "bash", "shell", "exec_command", "run_shell_command", "run_command", "PowerShell", "powershell",
+})
 # Shell commands that fetch from the network. A heuristic: it catches ordinary use, not a determined
 # model (`python -c ...`); OS-enforced session profiles are the boundary.
 WEB_COMMAND_RE = re.compile(
-    r"(?:^|[\s;&|(`$])(?:curl|wget|httpie|xh|lynx|w3m|elinks|aria2c|http|https)(?=\s|$)"
+    r"(?:^|[\s;&|(`$])(?:(?:curl|wget|httpie|xh|lynx|w3m|elinks|aria2c|http|https)(?:\.exe)?"
+    # Windows: PowerShell cmdlets and aliases, BITS, and the .NET web clients.
+    r"|(?i:invoke-webrequest|invoke-restmethod|iwr|irm|start-bitstransfer|bitsadmin(?:\.exe)?))(?=\s|$)"
+    r"|(?i:\bnet\.webclient\b|\bnet\.http\.httpclient\b)"
 )
 WEB_MCP_HINTS = ("chrome", "browser", "fetch", "web", "search", "navigate")
 
@@ -1772,19 +1907,38 @@ def shell_command_text(targs: Any) -> str:
     return ""
 
 
+def _shell_text(command: str) -> str:
+    """On Windows, backslashes in commands are path separators (PowerShell, cmd), not escapes.
+
+    Reading them as `/` keeps `C:\\Users\\x` one path; a bash escape read as a separator only makes
+    the guard see more paths, never fewer."""
+    return command.replace("\\", "/") if IS_WINDOWS else command
+
+
+def expand_shell_path(raw: str) -> str:
+    """Expand ~, $HOME, ${VAR}, PowerShell $env:VAR and cmd %VAR%, and Git bash /c/... drives."""
+    text = re.sub(r"\$env:(\w+)", lambda m: os.environ.get(m.group(1), m.group(0)), raw, flags=re.IGNORECASE)
+    if IS_WINDOWS:
+        text = re.sub(r"%(\w+)%", lambda m: os.environ.get(m.group(1), m.group(0)), text)
+        text = re.sub(r"^/([a-zA-Z])(?=/|$)", lambda m: m.group(1).upper() + ":", text)
+    text = os.path.expandvars(text)
+    return os.path.expanduser(text)
+
+
 def shell_command_paths(command: str, cwd: Path, limit: int = 64) -> list[str]:
-    """Paths a shell command names: tokens with a slash or ~, or existing names in cwd."""
+    """Paths a shell command names: tokens with a slash, ~ or a variable, or existing names in cwd."""
+    text = _shell_text(command)
     try:
-        tokens = shlex.split(command, posix=True)
+        tokens = shlex.split(text, posix=True)
     except ValueError:
-        tokens = command.split()
+        tokens = text.split()
     found: list[str] = []
     for tok in tokens[: limit * 4]:
         tok = tok.strip().lstrip("<>").rstrip(";|&)")
         if not tok or tok.startswith("-") or "=" in tok.split("/", 1)[0]:
             continue
-        if "/" in tok or tok.startswith("~"):
-            found.append(tok)
+        if "/" in tok or tok.startswith(("~", "$", "%")):
+            found.append(expand_shell_path(tok))
         elif re.fullmatch(r"[\w.@+-]+", tok) and (cwd / tok).exists():
             found.append(tok)
         if len(found) >= limit:
@@ -1792,25 +1946,104 @@ def shell_command_paths(command: str, cwd: Path, limit: int = 64) -> list[str]:
     return found
 
 
-# git subcommands that print stored content, names or messages from history.
-GIT_HISTORY_SUBCOMMANDS = frozenset({
-    "show", "log", "diff", "cat-file", "grep", "archive", "bundle", "format-patch", "blame", "annotate",
-    "whatchanged", "ls-tree", "rev-list", "shortlog", "reflog", "ls-files", "difftool",
+# git calls that print file contents from history (names, subjects and stats are allowed).
+GIT_CONTENT_ALWAYS = frozenset({
+    "show", "cat-file", "grep", "archive", "bundle", "format-patch", "blame", "annotate", "difftool", "range-diff",
+})
+GIT_PATCH_LOGS = frozenset({"log", "whatchanged", "reflog", "diff-tree", "diff-index", "diff-files"})
+GIT_NAME_ONLY_FLAGS = frozenset({
+    "--stat", "--name-only", "--name-status", "--shortstat", "--numstat", "--dirstat", "--summary", "--quiet",
+    "--exit-code", "--compact-summary", "--no-patch", "-s", "--raw",
+})
+_GIT_VALUE_OPTS = frozenset({
+    "-n", "--max-count", "--skip", "--since", "--after", "--until", "--before",
+    "--author", "--committer", "--grep", "--format", "--pretty", "--date",
+    "-S", "-G", "-L", "-e", "-f", "-o", "--output", "-U", "--unified",
+    "--diff-filter", "--sort", "--color", "--abbrev", "-O", "--relative",
+    "--src-prefix", "--dst-prefix", "--inter-hunk-context", "--max-depth",
 })
 _SHELL_OPS = frozenset({";", "&&", "||", "|", "&", "(", ")", "|&", ";;", "\n"})
 
 
-def git_history_reads(command: str, cwd: Path) -> list[tuple[Path, list[str]]]:
-    """Each git call in a shell command that reads history: (repo dir, paths it is limited to).
+def _git_split_args(args: list[str]) -> tuple[list[str], list[str], bool]:
+    if "--" in args:
+        idx = args.index("--")
+        return args[:idx], args[idx + 1:], True
+    return args, [], False
 
-    An empty path list means the whole repository (no pathspec). `rev:path` counts as that path.
+
+def _git_positional(before_dd: list[str]) -> list[str]:
+    pos: list[str] = []
+    j = 0
+    while j < len(before_dd):
+        a = before_dd[j]
+        if a in _GIT_VALUE_OPTS:
+            j += 2
+            continue
+        if a.startswith("-"):
+            j += 1
+            continue
+        pos.append(a)
+        j += 1
+    return pos
+
+
+def _extract_rev_path(token: str) -> tuple[bool, str | None]:
+    """Parse git `rev:path` / `:[0-3]:path` / `:/search`. Returns (is_rev_spec, narrow_path_or_none)."""
+    if ":" not in token or "://" in token:
+        return False, None
+    if token.startswith(":/"):
+        return True, None
+    if re.match(r"^:[0-3]:", token):
+        rel = token[3:]
+        return True, rel or None
+    rel = token.split(":", 1)[1]
+    return True, rel or None
+
+
+def _is_safe_narrow_path(path_arg: str) -> bool:
+    """True only when a git pathspec names a concrete relative path (not `.`, glob, magic, or escape)."""
+    p = path_arg.strip()
+    if not p or p in (".", "./") or p.startswith(("/", ":")):
+        return False
+    if any(c in p for c in "*?["):
+        return False
+    parts = Path(p).parts
+    if not parts or all(seg == "." for seg in parts) or ".." in parts:
+        return False
+    return True
+
+
+def _git_prints_content(sub: str, args: list[str]) -> bool:
+    if sub not in GIT_CONTENT_ALWAYS and sub not in GIT_PATCH_LOGS and sub != "diff":
+        return False
+    before_dd, _, _ = _git_split_args(args)
+    if any(_extract_rev_path(a)[0] for a in _git_positional(before_dd)):
+        return True  # rev:path
+    if sub in GIT_CONTENT_ALWAYS:
+        return True
+    patch = any(a in ("-p", "-u", "-c", "--patch", "--patch-with-stat", "--full-diff", "--cc") or
+                a.startswith(("-L", "-U", "--unified", "--word-diff", "-S", "-G", "--pickaxe", "--patch"))
+                for a in before_dd)
+    if sub in GIT_PATCH_LOGS:
+        return patch
+    if sub == "diff":
+        return patch or not any(a in GIT_NAME_ONLY_FLAGS or a.startswith("--stat=") for a in before_dd)
+    return False
+
+
+def git_history_reads(command: str, cwd: Path) -> list[tuple[Path, list[str]]]:
+    """Each git call in a shell command that prints file contents: (repo dir, paths it is limited to).
+
+    An empty path list means the whole repository (no safe path narrowing). `rev:path` counts as that path.
     A heuristic like the rest of the shell checks; the profiles' denied `.git` is the boundary."""
+    text = _shell_text(command)
     try:
-        lex = shlex.shlex(command, posix=True, punctuation_chars=True)
+        lex = shlex.shlex(text, posix=True, punctuation_chars=True)
         lex.whitespace_split = True
         tokens = list(lex)
     except ValueError:
-        tokens = command.split()
+        tokens = text.split()
     segments: list[list[str]] = [[]]
     for tok in tokens:
         if tok in _SHELL_OPS:
@@ -1820,41 +2053,75 @@ def git_history_reads(command: str, cwd: Path) -> list[tuple[Path, list[str]]]:
     found: list[tuple[Path, list[str]]] = []
     for seg in segments:
         if len(seg) >= 2 and seg[0] in ("cd", "pushd"):
-            cwd = cwd / Path(seg[1]).expanduser()
+            cwd = cwd / Path(expand_shell_path(seg[1]))
             continue
         i = 0
         while i < len(seg) and (re.fullmatch(r"\w+=.*", seg[i]) or seg[i] in ("command", "exec", "env", "time")):
             i += 1
-        if i >= len(seg) or Path(seg[i]).name != "git":
+        if i >= len(seg) or Path(seg[i]).name.lower() not in ("git", "git.exe"):
             continue
         i += 1
         repo_dir = cwd
         while i < len(seg) and seg[i].startswith("-"):
             opt = seg[i]
             if opt == "-C" and i + 1 < len(seg):
-                repo_dir = (repo_dir / Path(seg[i + 1]).expanduser())
+                repo_dir = repo_dir / Path(expand_shell_path(seg[i + 1]))
                 i += 2
                 continue
-            if opt in ("-c", "--git-dir", "--work-tree", "--namespace") and i + 1 < len(seg):
+            if opt.startswith("-C") and len(opt) > 2:
+                repo_dir = repo_dir / Path(expand_shell_path(opt[2:]))
+                i += 1
+                continue
+            if opt == "--git-dir" and i + 1 < len(seg):
+                gd = repo_dir / Path(expand_shell_path(seg[i + 1]))
+                repo_dir = gd.parent if gd.name == ".git" else gd
+                i += 2
+                continue
+            if opt.startswith("--git-dir="):
+                gd = repo_dir / Path(expand_shell_path(opt.split("=", 1)[1]))
+                repo_dir = gd.parent if gd.name == ".git" else gd
+                i += 1
+                continue
+            if opt in ("-c", "--work-tree", "--namespace") and i + 1 < len(seg):
                 i += 2
                 continue
             i += 1
-        if i >= len(seg) or seg[i] not in GIT_HISTORY_SUBCOMMANDS:
+        if i >= len(seg):
             continue
+        sub = seg[i]
         args = seg[i + 1:]
+        if not _git_prints_content(sub, args):
+            continue
+        before_dd, after_dd, has_dd = _git_split_args(args)
+        pos = _git_positional(before_dd)
+        rev_paths: list[str] = []
+        other_pos: list[str] = []
+        whole_repo = False
+        for a in pos:
+            is_rev, rel = _extract_rev_path(a)
+            if is_rev:
+                if rel is not None and _is_safe_narrow_path(rel):
+                    rev_paths.append(rel)
+                elif not (has_dd and a.startswith(":/")):
+                    whole_repo = True
+            else:
+                other_pos.append(a)
         paths: list[str] = []
-        if "--" in args:
-            paths = [a for a in args[args.index("--") + 1:] if a]
-        else:
-            for a in args:
-                if a.startswith("-"):
-                    continue
-                if ":" in a and "://" not in a:
-                    rel = a.split(":", 1)[1]
-                    if rel:
-                        paths.append(rel)
-                elif (repo_dir / a).exists():
-                    paths.append(a)
+        if has_dd:
+            dd_paths = [a for a in after_dd if a]
+            if not whole_repo and dd_paths and all(_is_safe_narrow_path(p) for p in dd_paths):
+                paths = rev_paths + dd_paths
+        elif not whole_repo:
+            cand = other_pos
+            if sub == "grep" and not any(
+                a in ("-e", "-f") or a.startswith(("-e", "-f", "--file=")) for a in before_dd
+            ):
+                cand = other_pos[1:]  # first positional arg is the search pattern, not a pathspec
+            existing = [a for a in cand if _is_safe_narrow_path(a) and (repo_dir / a).exists()]
+            if sub == "show" and len(existing) != len(other_pos):
+                paths = []  # bare rev alongside rev:path prints the full commit
+            else:
+                paths = rev_paths + existing
         found.append((repo_dir, paths))
     return found
 
@@ -1877,12 +2144,21 @@ def guard_git_history(repo_dir: Path, clusters_dir: Path | None = None,
         private = sorted(p for p, lvl in (policy.get("path_privacy") or {}).items() if lvl == "private")
         name = str(machine.get("repo") or repo.name)
         if not private:
+            shared = trust.get("shared_context")
+            if shared and not _shared_context_allows(shared, repo, name):
+                privacy, _ = resolve_path_privacy(machine, None)
+                if privacy == "private":
+                    return (
+                        False,
+                        f"Blocked by IFC trust policy: this session works in '{shared}', a repo other people write, "
+                        f"so it cannot read private store '{name}'. Use a session started in the index repo.",
+                    )
             return check_ifc_access(machine, trust, write=False, rel_path=None)
         return (
             False,
-            f"Blocked by IFC trust policy: this git command reads the whole history of '{name}', which holds "
+            f"Blocked by IFC trust policy: this git command prints file contents from '{name}', which holds "
             f"private paths ({', '.join(p.rstrip('/*') for p in private)}). Name the paths it may read after "
-            f"`--` (for example `git diff -- tools/`).",
+            f"`--` (for example `git diff -- tools/`); `git log`, `--stat` and `--name-only` are fine.",
         )
     finally:
         if session_id:
@@ -1906,19 +2182,17 @@ def _index_registry() -> dict[str, Any]:
         return {}
 
 
-def shared_repo_for(cwd: Path) -> str | None:
-    """Name of the repos.toml repo with `writers = "shared"` that contains cwd, if any."""
+def _registry_repo_for(path: Path) -> dict[str, Any] | None:
+    """The repos.toml entry whose checkout or worktree contains path, if any."""
     reg = _index_registry()
     if not reg:
         return None
     base = Path(os.environ.get("REPOSTATE_PROJECTS_ROOT") or Path(__file__).resolve().parent.parent.parent).expanduser()
     try:
-        here = cwd.expanduser().resolve(strict=False)
+        here = path.expanduser().resolve(strict=False)
     except OSError:
         return None
     for repo in reg.get("repo", []):
-        if repo.get("writers") != "shared":
-            continue
         raw = repo.get("path") or repo.get("dir") or repo.get("name")
         if not raw:
             continue
@@ -1931,8 +2205,41 @@ def shared_repo_for(cwd: Path) -> str | None:
             except OSError:
                 continue
             if here == root or root in here.parents:
-                return str(repo["name"])
+                return repo
     return None
+
+
+def shared_repo_for(cwd: Path) -> str | None:
+    """Name of the repos.toml repo with `writers = "shared"` that contains cwd, if any."""
+    entry = _registry_repo_for(cwd)
+    if entry and entry.get("writers") == "shared" and entry.get("name"):
+        return str(entry["name"])
+    return None
+
+
+def _shared_context_allows(shared_repo: str, target_repo_path: Path, target_repo_name: str) -> bool:
+    """True when a session anchored in shared_repo may read target_repo_path.
+
+    The boundary comes strictly from repos.toml (never from a shared repo's own machine.json):
+    either the same repo or another `writers = "shared"` repo with the same non-empty `shared_group`.
+    """
+    reg = _index_registry()
+    if not reg:
+        return target_repo_name == shared_repo
+    target_entry = _registry_repo_for(target_repo_path)
+    if target_entry is None:
+        return False
+    if str(target_entry.get("name") or "") == shared_repo:
+        return True
+    if target_entry.get("writers") != "shared":
+        return False
+    target_group = target_entry.get("shared_group")
+    if not isinstance(target_group, str) or not target_group.strip():
+        return False
+    for entry in reg.get("repo", []):
+        if str(entry.get("name") or "") == shared_repo and entry.get("writers") == "shared":
+            return entry.get("shared_group") == target_group
+    return False
 
 
 def apply_session_context(cwd: Path | None, session_id: str | None = None) -> None:
@@ -1972,6 +2279,24 @@ def apply_session_context(cwd: Path | None, session_id: str | None = None) -> No
                 os.environ["REPOSTATE_SESSION_ID"] = prev_session
 
 
+def observe_local_history(harness, event, raw, rc, output):
+    # The vendored single-file engine has no history adapter. Only the canonical pilot can collect.
+    home = Path.home()
+    hdir = _private_history_dir()
+    if (sys.platform != "darwin" or Path(__file__).resolve() != (home / ".local/bin/repostate").resolve()
+            or hdir is None or not (hdir / "history.sqlite3").is_file()):
+        return
+    try:
+        import live_history
+        payload = json.loads(raw)
+        if isinstance(payload, dict):
+            denied = harness == "antigravity" and event == "pre-tool-use" and json.loads(output or "{}").get("decision") == "deny"
+            live_history.observe(harness, event, payload, rc, denied, live_history.session_restricted)
+    except Exception as exc:
+        # Preserve guard decisions when storage, optional adapters or hook payloads fail.
+        print(f"History receipt unavailable ({type(exc).__name__}).", file=sys.stderr)
+
+
 def handle_harness_hook(
     harness: str,
     event: str,
@@ -1993,6 +2318,15 @@ def handle_harness_hook(
     if not isinstance(session_id, str) or not session_id.strip():
         session_id = None
 
+    token = _hook_conversation.set(session_id)
+    try:
+        return _dispatch_hook(harness, event, payload, resolve_session_id(), clusters_dir, router_path)
+    finally:
+        _hook_conversation.reset(token)
+
+
+def _dispatch_hook(harness: str, event: str, payload: dict, session_id: str,
+                   clusters_dir: Path | None, router_path: Path | None) -> tuple[int, str, str]:
     if event == "prompt-route":
         prompt_text = (
             payload.get("prompt")
@@ -2258,6 +2592,8 @@ def action_git_commit(ctx: EvalContext) -> str:
         input=msg + "\n",
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     if proc.returncode != 0:
         raise RepostateError(f"git commit failed: {(proc.stdout + proc.stderr).strip()}")
@@ -3081,6 +3417,16 @@ def main(argv: list[str] | None = None) -> int:
             return 0 if ok else 1
 
         if ns.cmd == "trust":
+            if ns.trust_cmd == "reset":
+                # A reset belongs to this conversation. Other clients may still
+                # be using the old files, especially an ambiguous Rex pane.
+                acknowledged = {alias: digest for alias, digest, _ in legacy_session_records(resolve_session_id())}
+                if acknowledged:
+                    save_trust_state({"integrity": "trusted", "legacy_reset": acknowledged})
+                else:
+                    session_file_path().unlink(missing_ok=True)
+                print("trust: reset to trusted")
+                return 0
             trust = load_trust_state()
             if ns.trust_cmd == "status":
                 out = dict(trust)
@@ -3101,12 +3447,6 @@ def main(argv: list[str] | None = None) -> int:
                 trust["recall_untrusted"] = True
                 save_trust_state(trust)
                 print("trust: outside_tainted (private stores and direct writes blocked)")
-                return 0
-            if ns.trust_cmd == "reset":
-                p = session_file_path()
-                if p.exists():
-                    p.unlink()
-                print("trust: reset to trusted")
                 return 0
 
         if ns.cmd == "guard" and ns.guard_cmd == "pre-edit":
@@ -3145,11 +3485,13 @@ def main(argv: list[str] | None = None) -> int:
             return 0
 
         if ns.cmd == "hook":
-            stdin_text = "" if sys.stdin.isatty() else sys.stdin.read()
+            # Harnesses send UTF-8 JSON; the locale codec (cp1252 on Windows) would garble paths.
+            stdin_text = "" if sys.stdin.isatty() else sys.stdin.buffer.read().decode("utf-8", errors="replace")
             rpath = Path(ns.router_config).resolve() if getattr(ns, "router_config", None) else None
             rc, out, err = handle_harness_hook(
                 ns.harness, ns.hook_event, stdin_text, clusters_dir=clusters_dir, router_path=rpath
             )
+            observe_local_history(ns.harness, ns.hook_event, stdin_text, rc, out)
             if out:
                 sys.stdout.write(out)
             if err:
@@ -3309,4 +3651,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    if os.name == "nt":  # Windows pipes default to the ANSI code page; output carries UTF-8 text
+        for _stream in (sys.stdout, sys.stderr):
+            _stream.reconfigure(encoding="utf-8", errors="replace")
     sys.exit(main())
