@@ -714,6 +714,20 @@ test "mirror: snapshot, then output, fed one byte at a time" {
     try testing.expect(std.mem.indexOf(u8, text, "second red") != null);
 }
 
+test "mirror: resumes a v1 snapshot with Win32 input mode enabled" {
+    const a = testing.allocator;
+    const stream = try makeStream(a, 1, 40, 5, "\x1b[?9001hready");
+    defer a.free(stream);
+    const m = try Mirror.init(a, testing.io, 1);
+    defer m.deinit();
+
+    try m.feed(stream);
+    try testing.expectEqual(Status.live, m.getStatus());
+    try testing.expect(m.emu.?.term.modes.get(.win32_input));
+    try m.feed(" for input");
+    try expectText(m, "ready for input");
+}
+
 test "mirror: output before the snapshot completes is not lost" {
     const a = testing.allocator;
     const stream = try makeStream(a, 4, 20, 3, "snap\r\n");

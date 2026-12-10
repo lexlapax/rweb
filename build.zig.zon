@@ -3,8 +3,8 @@
     .version = "0.6.0",
     .dependencies = .{
         .ghostty = .{
-            .url = "https://github.com/ghostty-org/ghostty/archive/refs/tags/vt-1.0.2.tar.gz",
-            .hash = "ghostty-1.4.1-dev-5UdBCxbdqAWvTbEDu8LHIX61u3JHpYit3s8zjCphO4mh",
+            .url = "https://github.com/ghostty-org/ghostty/archive/refs/tags/vt-1.1.0.tar.gz",
+            .hash = "ghostty-1.4.1-dev-5UdBC9VIsAXr_WTePhvqdPvkznxtDut6pE0flQdofJ-u",
         },
     },
     .minimum_zig_version = "0.17.1",

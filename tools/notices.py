@@ -5,7 +5,7 @@ Run from the repository root after `zig build` has fetched the packages (zig-pkg
 pin changes (Ghostty in build.zig.zon, Zig itself, the vendored browser code); review the diff.
 Usage: python3 tools/notices.py [ZIG_ROOT]   (default: found from `zig env`)
 """
-import glob, json, os, subprocess, sys
+import filecmp, glob, json, os, subprocess, sys
 
 def zig_root():
     if len(sys.argv) > 1:
@@ -17,8 +17,11 @@ def zig_root():
         lib = [l.split('"')[1] for l in out.splitlines() if l.strip().startswith(".lib_dir")][0]
     return os.path.dirname(os.path.dirname(os.path.abspath(lib)))
 
-def one(pattern):
+def one(pattern, *, identical_text_ok=False):
     hits = sorted(glob.glob(pattern))
+    # A full Zig fetch includes uucode from an optional tool as well as the linked copy.
+    if identical_text_ok and hits and all(filecmp.cmp(hits[0], path, shallow=False) for path in hits[1:]):
+        return hits[0]
     if len(hits) != 1:
         sys.exit(f"notices: expected one file for {pattern}, found {hits}")
     return hits[0]
@@ -34,7 +37,7 @@ parts = [
     ("simdutf", "Apache-2.0 or MIT; used under MIT", "Linked into the binary (vendored in Ghostty).", f"{ghostty}/pkg/simdutf/vendor/LICENSE-MIT"),
     ("Highway", "Apache-2.0 or BSD-3-Clause; used under BSD-3-Clause", "Linked into the binary.", one("zig-pkg/*/LICENSE-BSD3")),
     ("Wuffs", "MIT and Apache-2.0", "Linked into the binary.", one("zig-pkg/*/LICENSE-MIT").rsplit("/", 1)[0] + "/LICENSE"),
-    ("uucode", "MIT", "Linked into the binary.", one("zig-pkg/uucode-*/LICENSE.md")),
+    ("uucode", "MIT", "Linked into the binary.", one("zig-pkg/uucode-*/LICENSE.md", identical_text_ok=True)),
     ("Unicode Character Database (through uucode)", "Unicode License V3", "Data compiled into the binary.", "tools/licenses/uucode-LICENSE_unicode"),
     ("UTF-8 decoder by Bjoern Hoehrmann (through uucode)", "MIT", "Linked into the binary.", "tools/licenses/uucode-LICENSE_Bjoern_Hoehrmann"),
     ("Zig standard library and runtime", "MIT", "Compiled into the binary.", f"{zr}/LICENSE"),

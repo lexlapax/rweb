@@ -8,3 +8,5 @@ rex-llms 0.1.0-preview.25 24 a0953db7b42c54ad09572e8c0b7eb863f3d4a15c573e9c7bb6f
 # preview.27: checked 2026-12-01 on Linux (the Macs were still on preview.25). rweb asked for 24 until
 # 0.4.0 and asks for 31 from 0.4.1 (2026-12-04: nothing it reads differs between the two documents).
 rex-llms 0.1.0-preview.27 31 dffe75b15a8bf8220d3186c6d19d1d9d665f3e9812813f04d57e1a417774e425
+# 2026-12-10: both Linux servers; rweb negotiates revision 31.
+rex-llms 1.0.2-preview.1 37 ae3e7242b253a51e83d41a6ac9445bf2b26f9d9f662df8bce3197a77acd86ff9

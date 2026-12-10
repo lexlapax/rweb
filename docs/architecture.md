@@ -326,8 +326,8 @@ page as a fresh redraw. Every message is bounded and validated; the full list is
 | | Pin | Why it matters |
 | --- | --- | --- |
 | Zig | 0.17.1 | Builds everything, including Ghostty's C++ |
-| libghostty-vt | Ghostty tag `vt-1.0.2` (by hash in `build.zig.zon`) | Decodes Rex's snapshot format; rweb refuses an unknown snapshot version |
-| Rex API | revisions 18–31 (tested against Rex 0.1.0-preview.25–preview.27; preview.25 is served at 24 and preview.27 at 31) | Rex refuses clients outside its supported range |
+| libghostty-vt | Ghostty tag `vt-1.1.0` (by hash in `build.zig.zon`) | Decodes Rex's snapshot format; rweb refuses an unknown snapshot version |
+| Rex API | revisions 18–31 (preview.25 negotiated 24, and servers advertising 31 and 37 negotiated 31) | Rex refuses clients outside its supported range |
 | wterm, xterm.js | wterm 0.6.1, xterm.js 6.0.0 with `@xterm/addon-fit` 0.11.0 (checksums in `vendor/SHA256SUMS`, checked by a test; rebuilt byte for byte from npm by `tools/vendor/rebuild.sh`) | The browser terminals |
 
 ## Further reading (in the source repository)

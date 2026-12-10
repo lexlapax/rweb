@@ -9,7 +9,7 @@ Status: **shipped in 0.4.0 (2026-12-03)**. Plan, progress ledger, and verificati
 | --- | --- |
 | Remote-access layouts | Support both `rweb tailscale` (loopback TCP + `--backend-secret-file`, matching macOS because Tailscale Serve on Windows forwards to TCP only) and `rweb ssh` (loopback TCP + `--token-file`, with the same single-user local-port warning as advanced TCP mode), plus advanced `--listen-tcp`. |
 | Default config directory | `%LOCALAPPDATA%\rweb` (idiomatic Windows, private per-user ACL by default). |
-| Build target | `x86_64-windows-gnu` with the repository's pinned Zig (`0.17.1`) and `libghostty-vt` (`vt-1.0.2`), cross-buildable from macOS/Linux and natively buildable on Windows x64. |
+| Build target | `x86_64-windows-gnu` with the repository's pinned Zig (`0.17.1`) and `libghostty-vt` (`vt-1.1.0`), cross-buildable from macOS/Linux and natively buildable on Windows x64. |
 | Release gating | Production release archives include Windows only after Phases W0–W4 and the Windows security review pass. |
 
 ## Verified Windows Rex facts (2026-12-02)

@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated: 2026-12-08 (re-vendored repostate 1.9.4; 0.6.0 released, packaged for Homebrew/AUR, and post-release upstream check recorded; ready to deploy through `setup-repo`).
+Last updated 2026-12-10. The upstream intake is on main. The latest release is 0.6.0.
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -26,26 +26,15 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 
 ## Handoff
 
-Rewritten before every commit (AGENTS.md); read it first. State at 2026-12-08 (workflow tooling: re-vendored public-safe `repostate/repostate.py` 1.8.0 -> 1.9.4; no Zig or JS code changed; `zig fmt --check`, `repostate verify`, and `private-terms-check` passed).
+**2026-12-10.** The unreleased upstream intake on `main` takes libghostty-vt 1.1.0 and records Rex
+revision 37. Live Debug and ReleaseSafe suites passed on macOS and Linux, both negotiating 31.
+[Upstream results](../docs/upstream-check.md) cover the build change, protocol decisions and checks.
+Hold the next release for further work and the owner's go-ahead.
 
-**Released: 0.6.0** (tag `v0.6.0` at `8faabc8`): GitHub Release with signed `SHA256SUMS` / `SHA256SUMS.sig`
-(macOS ARM64, Linux x86-64, Windows x86-64), Homebrew tap (`942178d`) and AUR `rweb-bin` (`7bbffbb`) at
-0.6.0, winget manifests generated. The post-release upstream check is recorded in
-[docs/upstream-check.md](../docs/upstream-check.md) (nothing to take in). **Next:** deploy `0.6.0` across
-machines through `setup-repo` and verify through Serve.
+**Last release.** `v0.6.0` at `8faabc8` has signed checksums, Homebrew and AUR packages, and generated
+winget manifests. Deployment of 0.6.0 and verification through Serve were left to the setup repository.
+The winget 0.4.0 submission awaits review in `microsoft/winget-pkgs` (#496491) before 0.5.0.
 
-**History rewritten** (owner's decision, 2026-12-05): private details were removed from every commit, the
-seven tags re-pointed, `main` and the tags force-pushed. Commit IDs before that date no longer exist;
-[docs/history-rewrite-2026-12-05.md](../docs/history-rewrite-2026-12-05.md) maps the tags. Release
-binaries and archives were not rebuilt: they still report the old commit IDs. Commits are now also
-checked against the owner's private-term list, kept outside the repository (`tools/private-terms-check.sh`,
-run by `.githooks/pre-commit` and `.githooks/commit-msg`).
-
-**Waiting on others:** winget: the 0.4.0 package awaits review in `microsoft/winget-pkgs` (#496491);
-0.5.0 follows once it is accepted (`tools/packaging.sh` already makes its manifests).
-
-**Waiting on GitHub support:** ticket #5106249 (opened 2026-12-06) asks GitHub to purge the commits from
-before the rewrite. Check: `gh api repos/lexlapax/rweb/commits/915b82b` still answers while they are served
-(it did on 2026-12-06); the ticket's replies come by email to the owner.
-
-**In flight:** none. All 0.6.0 work ([docs/plan-0.6.0.md](../docs/plan-0.6.0.md)) is merged and released.
+**Still open.** GitHub support ticket #5106249 concerns removal of pre-rewrite commits. The owner
+receives the replies. The [history rewrite record](../docs/history-rewrite-2026-12-05.md) maps old tags
+to new commits and explains the commit IDs embedded in previously released binaries.

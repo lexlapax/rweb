@@ -36,6 +36,8 @@ pub const Options = struct {
     /// (Rex 0.1.0-preview.27) add device pairing, `idempotency_key` on the calls that create, and
     /// more fields in resume records and tunnels, none of which this library uses, and change none
     /// of the shapes it reads; rweb asks for 31 since 0.4.1 (docs/upstream-check.md).
+    /// Revision 37 also offers atomic terminal input, ranged formatting and extra layer/event fields.
+    /// The existing input calls and snapshot stream still work at 31.
     api_max: u32 = api_max_supported,
     api_min: u32 = api_min_supported,
     client_name: []const u8 = "rweb",

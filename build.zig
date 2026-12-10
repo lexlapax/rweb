@@ -26,7 +26,11 @@ fn commitFile(b: *std.Build, given: ?[]const u8) std.Build.LazyPath {
 const Modules = struct { rex: *std.Build.Module, bridge: *std.Build.Module };
 
 fn bridgeModules(b: *std.Build, target: std.Build.ResolvedTarget, optimize: std.lang.Optimize, opts: *std.Build.Step.Options, commit: std.Build.LazyPath, asset_gen: std.Build.LazyPath, strip: ?bool, with_fake: bool) Modules {
-    const ghostty = b.dependency("ghostty", .{ .target = target, .optimize = optimize });
+    const ghostty = b.dependency("ghostty", .{
+        .target = target,
+        .optimize = optimize,
+        .@"app-runtime" = .none,
+    });
     const rex = b.createModule(.{ .root_source_file = b.path("src/rex/root.zig"), .target = target, .optimize = optimize });
     rex.addImport("ghostty-vt", ghostty.module("ghostty-vt"));
     // libc: the bridge calls it directly (getpwuid, umask, ACLs on macOS); said here, not left to the
@@ -65,7 +69,7 @@ fn bridgeExe(b: *std.Build, m: *std.Build.Module) *std.Build.Step.Compile {
     return exe;
 }
 
-/// "vt-1.0.2" from Ghostty's tag URL in build.zig.zon.
+/// Extract the vt-* tag from Ghostty's archive URL in build.zig.zon.
 fn ghosttyTag(url: []const u8) []const u8 {
     const start = (std.mem.indexOf(u8, url, "/tags/") orelse return url) + "/tags/".len;
     const end = std.mem.indexOfPos(u8, url, start, ".tar.gz") orelse url.len;

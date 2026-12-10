@@ -177,6 +177,55 @@ ziglang.org and npm). Nothing to take in before new work.
 | `@xterm/xterm`, `@xterm/addon-fit`, `@wterm/core`, `@wterm/dom`, `@wterm/ghostty` | 6.0.0, 0.11.0, 0.6.1 ×3 | the same | nothing |
 | `esbuild` | 0.25.12 | 0.28.2 | nothing: kept, as above |
 
+**2026-12-10, unreleased.** Adopted libghostty-vt 1.1.0 and checked the Rex protocol served by five
+machines. The browser assets and Zig toolchain still match their pins.
+
+- **Ghostty.** The mirror benefits from fixes to restoring long grapheme clusters and hyperlinks,
+  resizing dense screens, and redrawing wrapped prompts. The `GHOSTSNP` envelope stays at version 1
+  with the same record headers and finish tag. The terminal record can now carry Win32 input mode
+  (DEC 9001). A mirror regression test restores that bit and checks subsequent output.
+  rweb uses plain text and VT for browser redraw and copy, so the HTML formatter changes do
+  not affect those paths.
+  rweb uses Ghostty's Zig terminal module. Selecting its `none` application runtime explicitly
+  fixes a macOS configure failure when the build graph also defines the Linux target, whose default
+  GTK runtime requires system font libraries.
+  [Upstream release notes](https://github.com/ghostty-org/ghostty/blob/vt-1.1.0/dist/doxygen/pages/release-notes.md)
+- **Rex.** Both Linux servers run `1.0.2-preview.1`, revision 37, and serve the same new protocol
+  document. Both Macs run `1.0.1` and Windows runs `0.1.0-preview.27`, all serving the known
+  revision-31 document. All five fingerprints match the updated lock. rweb keeps its 18–31 range.
+- **Zig and npm.** The sandbox network check found Zig 0.17.1, xterm.js 6.0.0, addon-fit 0.11.0
+  and all three wterm packages at 0.6.1. esbuild 0.28.2 is available. Keep 0.25.12 for
+  reproducible browser bundles until wterm needs rebuilding.
+
+| Revision 37 change | Effect on rweb at revision 31 |
+| --- | --- |
+| Close operations take an undo duration in place of a Boolean. Block lifecycle events can carry creator, flavor, label and close reason. | rweb omits the undo option for closes and does not restore closed sessions. Its event handling needs none of the new fields. |
+| Atomic terminal input combines text, paste and keys. The paste documentation clarifies when a trailing newline submits a command. | Keep the existing ordered input queue and separate Enter action. Atomic paste-and-submit would be a distinct browser feature. |
+| Terminal formatting can select a range. Block and target lookups can include a layer ID. | Existing format requests omit the range, and layout still comes from the session view. |
+| Built-in Tailscale can enable outbound connections. Some client-scoped methods accept the caller's own ID. | Neither capability is exposed by the browser protocol, which maps messages to fixed Rex calls. |
+
+Live verification used Zig 0.17.1 with `REX_SOCKET` set, in private clones of the same source.
+Both `zig build test --test-timeout 60s --summary all` and the same command with
+`-Doptimize=ReleaseSafe` negotiated revision 31. No throwaway Rex session remained on either host.
+
+| Host and running Rex | Result in each build mode |
+| --- | --- |
+| macOS ARM64, 1.0.1 (revision 31) | 528 passed, 9 skipped |
+| Linux x86-64, 1.0.2-preview.1 (revision 37) | 419 passed, 9 skipped in the rerun. Zig reused the parser test step (108 passed, 1 skipped in the preceding run). |
+
+On Windows x64, the ReleaseSafe Rex test binary built with `zig build rex-test-bin
+-Dtarget=x86_64-windows-gnu -Doptimize=ReleaseSafe` and filters for the Win32 snapshot and live
+mirror passed all three selected tests (including the root import test). The mirror matched Rex's
+own capture over the named pipe on preview.27.
+
+The ReleaseSafe macOS binary reports `vt-1.1.0` and Rex API 18–31. ReleaseSafe cross-builds
+for `x86_64-linux-musl` (static PIE) and `x86_64-windows-gnu` succeeded. `zig build web-test`
+passed 72 tests. `zig build fuzz -Doptimize=ReleaseSafe --fuzz=100K` completed 1,811,302 runs
+across the parser targets. `sh tools/upstream-check.test.sh`, Zig formatting and repostate
+verification passed. `python3 tools/notices.py` regenerated all 11 notices byte-for-byte in both
+a normal build tree and a full dependency fetch. The latter includes a second uucode licence for
+an optional tool. The generator accepts multiple matches there only when their contents are identical.
+
 ## 2026-12-04: Zig 0.17.1's build runner crashes on a first fetch; `tools/release.sh` fetches first
 
 The first `tools/release.sh` run for 0.4.1 stopped before the tests: the build runner (`maker`) ended
