@@ -327,10 +327,10 @@ fn failedRun(r: *Report, comptime what: []const u8, ts: []const u8, e: anyerror)
     r.fail(what ++ " could not be run ({t})", .{ ts, e });
 }
 
-/// Whether a newer rweb is released, asked once (`update.checkOnce`), and how to upgrade this one.
+/// Whether a newer rweb is released, asked once (`update.checkLatest`), and how to upgrade this one.
 fn checkRelease(gpa: Allocator, io: Io, r: *Report) !void {
     const current = update.Version.parse(build_options.version) orelse return;
-    const latest = update.checkOnce(gpa, io, update.latest_url, current) catch |e| {
+    const latest = update.checkLatest(gpa, io, current) catch |e| {
         if (e == error.OutOfMemory) return error.OutOfMemory;
         return r.warn("could not ask GitHub for rweb's latest release: {s}; it is asked again next time", .{update.errorText(e)});
     } orelse return r.warn("GitHub names no released version of rweb", .{});

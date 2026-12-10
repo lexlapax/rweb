@@ -22,10 +22,7 @@ pub const release_page = "https://github.com/lexlapax/rweb/releases/tag/v";
 pub const first_check_ms: u64 = 10 * 60 * 1000;
 pub const interval_ms: u64 = 24 * 60 * 60 * 1000;
 pub const max_spread_ms: u64 = 60 * 60 * 1000;
-/// The deadline for one check. It holds while connecting, in TLS and while reading, and on Linux (Zig's
-/// own resolver) while looking up the name. On macOS std looks the name up with the system's
-/// `getaddrinfo`, which cannot be cancelled, so a stalled resolver holds a check until it gives up; the
-/// bridge's checker runs in a task of its own, and only `rweb doctor` waits that long.
+/// Deadline for the release request, including name resolution.
 pub const timeout_ms: u64 = 10 * 1000;
 pub const max_answer = 64 * 1024;
 
@@ -96,9 +93,54 @@ pub fn errorText(e: CheckError) []const u8 {
     };
 }
 
+// macOS resolves hostnames through a blocking libc call. Run the fixed HTTPS request in a
+// child so the parent can enforce its deadline and reap a stalled resolver on cancellation.
+pub const worker_arg = "--internal-check-release";
+const worker_bad_answer = 2;
+const worker_out_of_memory = 3;
+
+pub fn checkLatest(gpa: Allocator, io: Io, current: Version) CheckError!?Version {
+    if (@import("builtin").os.tag != .macos) return checkOnce(gpa, io, latest_url, current);
+    var path: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const len = std.process.executablePath(io, &path) catch |e| {
+        if (e == error.Canceled) return error.Canceled;
+        return error.Failed;
+    };
+    return checkWorker(gpa, io, &.{ path[0..len], worker_arg }, timeout_ms);
+}
+
+fn checkWorker(gpa: Allocator, io: Io, argv: []const []const u8, limit_ms: u32) CheckError!?Version {
+    const result = @import("proc.zig").run(gpa, io, .{ .argv = argv, .timeout_ms = limit_ms, .output_max = 1024 }) catch |e| switch (e) {
+        error.Timeout, error.Canceled, error.OutOfMemory => |err| return err,
+        else => return error.Failed,
+    };
+    defer gpa.free(result.stdout);
+    defer gpa.free(result.stderr);
+    if (result.term != .exited) return error.Failed;
+    switch (result.term.exited) {
+        0 => return if (result.stdout.len == 0) null else Version.parse(result.stdout) orelse error.BadAnswer,
+        worker_bad_answer => return error.BadAnswer,
+        worker_out_of_memory => return error.OutOfMemory,
+        else => return error.Failed,
+    }
+}
+
+/// The child accepts no URL or credentials. Its stdout carries only a validated version.
+pub fn workerMain(gpa: Allocator, io: Io, current: Version) u8 {
+    const latest = fetch(gpa, io, latest_url, current) catch |e| switch (e) {
+        error.BadAnswer => return worker_bad_answer,
+        error.OutOfMemory => return worker_out_of_memory,
+        error.Timeout, error.Canceled, error.Failed => return 1,
+    } orelse return 0;
+    var buf: [32]u8 = undefined;
+    const version = std.fmt.bufPrint(&buf, "{f}", .{latest}) catch unreachable; // three u32s and two dots
+    Io.File.stdout().writeStreamingAll(io, version) catch return 1;
+    return 0;
+}
+
 /// Ask `url` once for the latest release, within `timeout_ms`. `current` names this rweb in the
 /// User-Agent.
-pub fn checkOnce(gpa: Allocator, io: Io, url: []const u8, current: Version) CheckError!?Version {
+fn checkOnce(gpa: Allocator, io: Io, url: []const u8, current: Version) CheckError!?Version {
     var buf: [2]Race = undefined;
     var select: Io.Select(Race) = .init(io, &buf);
     select.concurrent(.answer, fetch, .{ gpa, io, url, current }) catch return error.Failed;
@@ -169,7 +211,6 @@ pub const Checker = struct {
     gpa: Allocator,
     io: Io,
     current: Version,
-    url: []const u8 = latest_url,
     ctx: *anyopaque,
     found: *const fn (ctx: *anyopaque, v: Version) void,
     /// The newest release already told about.
@@ -178,7 +219,7 @@ pub const Checker = struct {
     pub fn run(c: *Checker) void {
         c.io.sleep(.fromMilliseconds(first_check_ms), .awake) catch return;
         while (true) {
-            c.checkAndTell() catch |e| if (e == error.Canceled) return;
+            c.checkAndTell(checkLatest(c.gpa, c.io, c.current)) catch |e| if (e == error.Canceled) return;
             var r: [8]u8 = undefined;
             c.io.random(&r);
             const now = Io.Clock.awake.now(c.io).toMilliseconds();
@@ -187,8 +228,8 @@ pub const Checker = struct {
         }
     }
 
-    fn checkAndTell(c: *Checker) error{Canceled}!void {
-        const latest = checkOnce(c.gpa, c.io, c.url, c.current) catch |e| {
+    fn checkAndTell(c: *Checker, result: CheckError!?Version) error{Canceled}!void {
+        const latest = result catch |e| {
             if (e == error.Canceled) return error.Canceled;
             log.debug("update check failed: {s}; the next is in a day", .{errorText(e)});
             return;
@@ -364,9 +405,22 @@ test "update: a newer release is told once, an older or equal one never" {
         defer s.server.deinit(io);
         var task = try io.concurrent(TestServer.serveOne, .{ &s, io });
         defer task.cancel(io);
-        c.url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/latest", .{s.port});
-        try c.checkAndTell();
+        const url = try std.fmt.bufPrint(&url_buf, "http://127.0.0.1:{d}/latest", .{s.port});
+        try c.checkAndTell(checkOnce(c.gpa, io, url, c.current));
     }
     try testing.expectEqual(@as(u32, 2), seen.n); // 0.2.1 once, then 0.3.0
     try testing.expect(seen.last.?.eql(.{ .major = 0, .minor = 3, .patch = 0 }));
+}
+
+test "update: macOS reaps a stalled check worker and reads only a valid release" {
+    if (@import("builtin").os.tag != .macos) return error.SkipZigTest;
+    const gpa = testing.allocator;
+    const io = testing.io;
+    const start = Io.Clock.awake.now(io).toMilliseconds();
+    try testing.expectError(error.Timeout, checkWorker(gpa, io, &.{ "/bin/sleep", "30" }, 150));
+    try testing.expect(Io.Clock.awake.now(io).toMilliseconds() - start < 3000);
+    const version = try checkWorker(gpa, io, &.{ "/usr/bin/printf", "0.7.1" }, 3000);
+    try testing.expect(version.?.eql(Version.parse("0.7.1").?));
+    try testing.expectError(error.BadAnswer, checkWorker(gpa, io, &.{ "/usr/bin/printf", "unexpected" }, 3000));
+    try testing.expect(try checkWorker(gpa, io, &.{"/usr/bin/true"}, 3000) == null);
 }

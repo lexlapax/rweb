@@ -31,7 +31,7 @@ release itself, and a limit of std on macOS.
 | A-S4 | Stale lines in the context map | Should-fix | Fixed |
 | A-S5 | The docs index missed the new docs and called Phase B left over | Should-fix | Fixed |
 | A-N1..N5 | Round 6's fixes under round 5's changelog heading; doctor printed Zig error names; no Homebrew or AUR uninstall; the plan's date; the fit addon's version in the notices | Nit | Fixed |
-| I1 | On macOS a hung name lookup holds a check past its 10 s deadline: std uses the system `getaddrinfo`, which it cannot cancel (`Io/Threaded.zig`, its own TODO), and `Select.cancel` waits for the task | Low | Recorded: in `update.zig` and the user guide. The bridge's checker runs in its own task; only `rweb doctor` waits. Linux (static musl, Zig's resolver) is cancellable |
+| I1 | On macOS a hung name lookup holds a check past its 10 s deadline: std uses the system `getaddrinfo`, which it cannot cancel (`Io/Threaded.zig`, its own TODO), and `Select.cancel` waits for the task | Low | Fixed on 2026-12-10. See the macOS deadline check below. |
 | I2 | `rweb doctor` printed names, logins and states from `tailscale ... --json` raw, so a control character in them reached the terminal | Low | Fixed |
 | I3 | `tools/packaging.sh` piped the fill into the header strip: a failed step or a header that no longer matched gave an empty formula or PKGBUILD reported as made | Low | Fixed; also `tools/dist.sh`'s `tar | gzip` |
 
@@ -103,3 +103,22 @@ subject keeps the sandbox tool's name.
   gives (HTTPS) and the same `X-Forwarded-Host` as before, but it is checked in the release's live run, as
   every release is.
 - A Homebrew install of the updated formula, for the reason above.
+
+## macOS deadline check (2026-12-10)
+
+The scheduled checker and doctor now run the release request in a child on macOS. The parent uses
+the existing subprocess deadline to stop and reap it. The child makes the same fixed HTTPS request
+with the Zig client, validates the response within the 64 KiB cap and returns only the version.
+
+Built with `zig build` on macOS ARM64 using Zig 0.17.1. For the end-to-end check, a test-only
+replacement for `getaddrinfo` recorded the worker PID and began a 45-second sleep when asked for
+the GitHub hostname. With that fixture loaded, `rweb doctor ssh --config-dir <scratch> --rex-socket <absent>`
+reported its 10-second release timeout and exited in 10.355 seconds. The worker PID was gone.
+The missing socket and scratch configuration account for the doctor's overall exit status of 1.
+The regression in `src/bridge/update.zig` also covers a stalled worker, a version, an empty
+response and malformed output.
+
+`zig build test --test-timeout 90s --summary all` passed in Debug. With `REX_SOCKET` set to the
+local server, `zig build test -Doptimize=ReleaseSafe --test-timeout 90s --summary all` passed
+529 of 538 tests with 9 skipped. The installed Rex CLI was 1.0.1 and the live suite negotiated
+API revision 31.

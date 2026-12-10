@@ -1,6 +1,6 @@
 # Agent context map
 
-Last updated 2026-12-10. The upstream intake is on main. The latest release is 0.6.0.
+Last updated 2026-12-10. The macOS update deadline and upstream intake are on main. The latest release is 0.6.0.
 Read first; load linked context lazily. Keep this file short: the handoff and where things are. Durable
 evidence goes in `docs/`; Git history holds what happened. This repository is public: nothing about the
 owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md). Operational detail
@@ -26,13 +26,15 @@ owner's machines, tailnet, accounts or private repositories goes here (AGENTS.md
 
 ## Handoff
 
-**2026-12-10.** The unreleased upstream intake on `main` takes libghostty-vt 1.1.0 and records Rex
-revision 37. Live Debug and ReleaseSafe suites passed on macOS and Linux, both negotiating 31.
-[Upstream results](../docs/upstream-check.md) cover the build change, protocol decisions and checks.
-Hold the next release for further work and the owner's go-ahead.
+**2026-12-10.** The unreleased work for the next version includes the
+[libghostty-vt 1.1.0 intake and Rex revision 37 review](../docs/upstream-check.md) and a
+[10-second deadline for stalled macOS DNS lookups](../docs/security-review-2026-11-27-round7.md#macos-deadline-check-2026-12-10).
+The Debug suite passed. The ReleaseSafe suite against live Rex passed 529 tests with 9 skips.
+A real doctor process timed out and reaped its worker during a simulated 45-second lookup. Keep collecting
+changes on `main` until the owner requests a release.
 
 **Last release.** `v0.6.0` at `8faabc8` has signed checksums, Homebrew and AUR packages, and generated
-winget manifests. Deployment of 0.6.0 and verification through Serve were left to the setup repository.
+winget manifests. Deployment records and Serve verification belong to the setup repository.
 The winget 0.4.0 submission awaits review in `microsoft/winget-pkgs` (#496491) before 0.5.0.
 
 **Still open.** GitHub support ticket #5106249 concerns removal of pre-rewrite commits. The owner

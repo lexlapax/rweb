@@ -439,8 +439,6 @@ audit leftovers, moving/floating panes, and opt-in focus following. Remaining op
   (split-layout S5).
 - **Upstream code:** no audit of wterm, xterm.js or the wasm core (the page's CSP keeps `unsafe-inline` and
   `wasm-unsafe-eval`).
-- **macOS update check:** a hung name lookup can outlast its 10 s deadline (a limit of Zig's standard
-  library; round 7).
 - **Zig 0.17.1's build-runner crash** on a first fetch: worked around in `tools/release.sh`, not reported
   upstream.
 - **Rex:** the machines have newer `rex` binaries than their running servers; when a server restarts, run

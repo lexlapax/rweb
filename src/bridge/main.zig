@@ -294,6 +294,8 @@ fn commandLine(init: std.process.Init, arena: std.mem.Allocator) !struct { argv:
     var it = try init.minimal.args.iterateAllocator(arena);
     _ = it.next();
     while (it.next()) |a| try argv.append(arena, a);
+    if (builtin.os.tag == .macos and argv.items.len == 1 and std.mem.eql(u8, argv.items[0], update.worker_arg))
+        std.process.exit(update.workerMain(init.gpa, io, this_version));
     const env_map = init.environ_map;
     const env: layout.Env = .{
         .home = env_map.get("HOME"),

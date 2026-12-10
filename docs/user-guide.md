@@ -608,8 +608,8 @@ an SSH tunnel; add the options you start rweb with, such as `--config-dir`) and 
 checks for rweb's security headers, so another program on the port fails instead of looking like rweb), and for Tailscale whether it is signed
 in, has HTTPS certificates on, and has a Serve entry that forwards to this bridge with Funnel off. Last, it
 asks GitHub whether a newer rweb is released, as the bridge does once a day (section 11), and says how to
-upgrade this one; `--no-update-check` leaves that out. On macOS, when name lookups hang, that last check
-can take as long as the system's resolver does before it gives up. It changes nothing and exits 1 when a check fails. A file rweb makes at its first start is a note, not a
+upgrade this one. `--no-update-check` skips the release check. Its 10-second deadline includes DNS
+resolution on macOS. The doctor changes nothing and exits 1 when a check fails. A file rweb makes at its first start is a note, not a
 failure. It never prints the backend secret or the token.
 
 ```
